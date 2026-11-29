@@ -64,6 +64,11 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   stone: { name: 'Stone', weight: 2 },
   chest: { name: 'Chest', weight: 6 },
   wall: { name: 'Wood Wall', weight: 2 },
+  stick: { name: 'Stick', weight: 0.2 },
+  woodAxe: { name: 'Wood Axe', weight: 2 },
+  woodSword: { name: 'Wood Sword', weight: 2 },
+  woodPickaxe: { name: 'Wood Pickaxe', weight: 2 },
+  woodHammer: { name: 'Wood Hammer', weight: 2 },
 };
 
 /** Crafting recipes: what you need and what you get. A bed takes
@@ -80,6 +85,14 @@ const RECIPES: { id: string; name: string; needs: { id: string; count: number }[
   // A wood wall is a placeable barrier — 1 wood makes 1 wall. It
   // blocks movement (unlike the plank floor) so you can build rooms.
   { id: 'wall', name: 'Wood Wall', needs: [{ id: 'wood', count: 1 }], makes: { id: 'wall', count: 1 } },
+  // Sticks come from logs — 1 wood makes 2 sticks. Tools need wood
+  // and sticks: axe 4 wood + 2 sticks, sword 3 wood + 1 stick,
+  // pickaxe 3 wood + 2 sticks, hammer 2 wood + 3 sticks.
+  { id: 'stick', name: 'Stick', needs: [{ id: 'wood', count: 1 }], makes: { id: 'stick', count: 2 } },
+  { id: 'woodAxe', name: 'Wood Axe', needs: [{ id: 'wood', count: 4 }, { id: 'stick', count: 2 }], makes: { id: 'woodAxe', count: 1 } },
+  { id: 'woodSword', name: 'Wood Sword', needs: [{ id: 'wood', count: 3 }, { id: 'stick', count: 1 }], makes: { id: 'woodSword', count: 1 } },
+  { id: 'woodPickaxe', name: 'Wood Pickaxe', needs: [{ id: 'wood', count: 3 }, { id: 'stick', count: 2 }], makes: { id: 'woodPickaxe', count: 1 } },
+  { id: 'woodHammer', name: 'Wood Hammer', needs: [{ id: 'wood', count: 2 }, { id: 'stick', count: 3 }], makes: { id: 'woodHammer', count: 1 } },
 ];
 
 interface SaveData {
@@ -119,13 +132,32 @@ interface SaveData {
   placedChests: { x: number; y: number; items: { id: string; name: string; count: number }[] }[];
   placedWalls: [number, number][];
   boulders: [string, number][];
-  kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null } | null;
+  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null }[];
 }
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 72;
-const RECENT_UPDATE = 'Wood walls are in the Crafting tab — 1 wood each, darker reddish-brown logs, they block movement so you can build with them.';
+/** The four wooden tools — the items that show in a hand when
+ * selected, and that Eve / your child hold while working. */
+const TOOL_IDS = new Set(['woodAxe', 'woodSword', 'woodPickaxe', 'woodHammer']);
+
+/** Cached icon images for the tools, so the world can draw one in
+ * a hand. Loads lazily from the same paths the Bag uses. */
+const toolIconCache = new Map<string, HTMLImageElement>();
+function toolIcon(id: string): HTMLImageElement | null {
+  const src = ITEM_ICON_SRC[id];
+  if (!src) return null;
+  let img = toolIconCache.get(id);
+  if (!img) {
+    img = new Image();
+    img.src = src;
+    toolIconCache.set(id, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+const HOLLOWVALE_VERSION = 73;
+const RECENT_UPDATE = 'Sticks and wooden tools are in — craft sticks from wood, then an axe (4 wood + 2 sticks), sword (3 + 1), pickaxe (3 + 2) or hammer (2 wood + 3 sticks). The axe fells a tree in 2 hits. Eve can have more than one child now.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -165,6 +197,8 @@ interface Npc {
  * the starting area like Eve does. */
 interface Kid {
   name: string;
+  /** 'male' or 'female' — picked at random when the baby is born. */
+  gender: 'male' | 'female';
   tile: { x: number; y: number };
   bornTick: number;
   prevTile: { x: number; y: number };
@@ -220,7 +254,8 @@ const NPC_SEEK_RADIUS = 20;
 const NPC_MAX_CARRY = 20;
 const NPC_DEPOSIT_AT = 16;
 
-const KID_NAMES = ['Rowan', 'Ash', 'Willow', 'Sage', 'Briar', 'Fern', 'Juniper', 'Wren'];
+const KID_BOY_NAMES = ['Rowan', 'Ash', 'Briar', 'Juniper', 'Sage', 'Finn', 'Leo', 'Milo', 'Theo', 'Ezra'];
+const KID_GIRL_NAMES = ['Willow', 'Fern', 'Wren', 'Ivy', 'Luna', 'Maya', 'Nora', 'Ruby', 'Hazel', 'Poppy'];
 
 /** Favor is rated 1-10. */
 const NPC_FAVOR_MAX = 10;
@@ -302,9 +337,14 @@ class Game {
    * Darker reddish-brown than the light plank floor, so the two read
    * differently at a glance. They save with the game. */
   private placedWalls: { x: number; y: number }[] = [];
-  /** Your child with Eve (null until you spend the night with her
-   * at 10 hearts with a bed placed). Stays where it was born. */
-  private kid: Kid | null = null;
+  /** Your children with Eve — one per night spent together at 10
+   * hearts with a bed placed. Eve can have as many as you like;
+   * the night button never disappears after the first. */
+  private kids: Kid[] = [];
+  /** The child whose dialogue panel is open right now (set when you
+   * tap a child to talk). The panel's needs, growth and work
+   * buttons all act on this child. */
+  private activeKid: Kid | null = null;
   /** Hold-to-place: while set, the finger is held down with a
    * placeable item (a bed, a sapling, a crafting table) in hand,
    * and the tile under it highlights yellow until release. */
@@ -475,6 +515,7 @@ class Game {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
@@ -511,6 +552,7 @@ class Game {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
@@ -641,6 +683,7 @@ class Game {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
@@ -686,6 +729,7 @@ class Game {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
@@ -706,6 +750,7 @@ class Game {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
@@ -785,14 +830,33 @@ class Game {
     return true;
   }
 
-  /** Your child's growth stage, from the ticks since birth. Null
-   * until a child is born. */
-  private kidStage(): 'Child' | 'Teen' | 'Adult' | null {
-    if (!this.kid) return null;
-    const age = this.clock.tick - this.kid.bornTick;
+  /** A child's growth stage, from the ticks since birth. Null if
+   * there is no such child. */
+  private kidStage(kid: Kid | null): 'Child' | 'Teen' | 'Adult' | null {
+    if (!kid) return null;
+    const age = this.clock.tick - kid.bornTick;
     if (age < KID_GROW_TICKS) return 'Child';
     if (age < KID_GROW_TICKS * 2) return 'Teen';
     return 'Adult';
+  }
+
+  /** The father's last name, if his name has one (the part after
+   * the last space). A child keeps it as their surname; if the
+   * father has no last name, the child goes by first name only. */
+  private fatherLastName(): string | null {
+    const parts = this.name.trim().split(/\s+/).filter(Boolean);
+    return parts.length > 1 ? parts[parts.length - 1] : null;
+  }
+
+  /** A random baby name: a boy or girl name at random, plus the
+   * father's last name if he has one. Returns the name and the
+   * gender it was picked from. */
+  private randomKidName(): { name: string; gender: 'male' | 'female' } {
+    const gender: 'male' | 'female' = Math.random() < 0.5 ? 'male' : 'female';
+    const list = gender === 'male' ? KID_BOY_NAMES : KID_GIRL_NAMES;
+    const first = list[Math.floor(Math.random() * list.length)];
+    const last = this.fatherLastName();
+    return { name: last ? `${first} ${last}` : first, gender };
   }
 
   /** A free tile near a spot (not water, tree, boulder, bed, Eve,
@@ -810,7 +874,7 @@ class Game {
           if (x === this.eve.tile.x && y === this.eve.tile.y) continue;
           if (x === this.tile.x && y === this.tile.y) continue;
           if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) continue;
-          if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) continue;
+          if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) continue;
           return { x, y };
         }
       }
@@ -818,44 +882,46 @@ class Game {
     return null;
   }
 
-  /** Spend the night with Eve. Needs 10 hearts, a placed bed, and
-   * no child yet. A baby is born by the bed, named at random, and
-   * added to the logbook. Returns false if it cannot happen. */
+  /** Spend the night with Eve. Needs 10 hearts and a placed bed.
+   * A baby is born by the bed — a boy or girl name at random, with
+   * your last name if you have one — and added to the logbook.
+   * Eve can have as many children as you like; the button does not
+   * disappear after the first. Returns false if it cannot happen. */
   private spendNightWithEve(): boolean {
     if (this.eve.favor < NPC_FAVOR_MAX) return false;
     if (this.placedBeds.length === 0) return false;
-    if (this.kid) return false;
     const tile = this.findFreeTileNear(this.eve.tile);
     if (!tile) return false;
-    const name = KID_NAMES[Math.floor(Math.random() * KID_NAMES.length)];
-    this.kid = {
-      name, tile, bornTick: this.clock.tick,
+    const { name, gender } = this.randomKidName();
+    const kid: Kid = {
+      name, gender, tile, bornTick: this.clock.tick,
       prevTile: { ...tile }, lastRenderTile: { ...tile },
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
       work: null, workTarget: null, carried: [],
     };
+    this.kids.push(kid);
     this.npcs.push({
-      id: 'kid', name, title: 'Your child',
-      detail: 'Your child with Eve. Born by the bed you placed.',
+      id: `kid-${this.kids.length}`, name, title: 'Your child',
+      detail: `Your ${gender === 'male' ? 'son' : 'daughter'} with Eve. Born by the bed you placed.`,
       favor: 5, met: true,
     });
     setText('eve-greeting', `The night passes... and a baby is born. Meet ${name}, our child.`);
-    const nightBtn = document.getElementById('eve-night') as HTMLButtonElement | null;
-    if (nightBtn) nightBtn.hidden = true;
     this.renderMenuTab();
     return true;
   }
 
-  /** Talk to your child (within 2 tiles): opens their dialogue.
-   * Returns false if there is no child or it is out of reach. */
-  private talkToKid(): boolean {
-    if (!this.kid) return false;
-    if (Math.max(Math.abs(this.kid.tile.x - this.tile.x), Math.abs(this.kid.tile.y - this.tile.y)) > 2) return false;
-    const stage = this.kidStage() ?? 'Child';
+  /** Talk to one of your children (within 2 tiles): opens their
+   * dialogue. The panel that opens is that child's — their needs,
+   * growth and work buttons all act on them. Returns false if the
+   * child is out of reach. */
+  private talkToKid(kid: Kid): boolean {
+    if (Math.max(Math.abs(kid.tile.x - this.tile.x), Math.abs(kid.tile.y - this.tile.y)) > 2) return false;
+    this.activeKid = kid;
+    const stage = this.kidStage(kid) ?? 'Child';
     const lines: Record<string, string[]> = {
       Child: [
-        `Hi! I'm ${this.kid.name}. Mom says you're my dad!`,
+        `Hi! I'm ${kid.name}. Mom says you're my dad!`,
         `I like the grass. It's soft. Can we play?`,
         `Mom says I grow up fast. I want to be big like you!`,
       ],
@@ -872,7 +938,7 @@ class Game {
     };
     const arr = lines[stage];
     const line = arr[Math.floor(Math.random() * arr.length)];
-    setText('kid-name', `${this.kid.name} · ${stage}`);
+    setText('kid-name', `${kid.name} · ${stage}`);
     setText('kid-greeting', line);
     // The berry option: only when you carry a berry. Giving it
     // feeds them (+15 hunger).
@@ -896,8 +962,13 @@ class Game {
     if (this.isPlacedWall(x, y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (self === 'eve') {
-      if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) return false;
-    } else if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+      if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+    } else {
+      if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+      // A child never steps onto another child's tile.
+      if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+    }
     return true;
   }
 
@@ -1374,10 +1445,13 @@ class Game {
   /** Chop the tree at (tx, ty): 1 HP + 10 Woodcutting XP. When it
    * falls you get 1 wood, and sometimes a sapling in your bag.
    * Each hit also has a chance to drop a sapling that plants
-   * itself on a free tile near the tree and grows into a new one. */
+   * itself on a free tile near the tree and grows into a new one.
+   * With a wood axe in either hand, each hit does 2 damage, so a
+   * tree falls in 2 hits instead of 3. */
   chopAt(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
-    if (!World.chopTree(tx, ty)) return false;
+    const dmg = (this.hands.left?.id === 'woodAxe' || this.hands.right?.id === 'woodAxe') ? 2 : 1;
+    if (!World.chopTree(tx, ty, dmg)) return false;
     this.gainSkillXp('Woodcutting', 10);
     // A hit can drop a sapling that plants itself nearby (25%).
     if (Math.random() < 0.25) this.dropSaplingNear(tx, ty);
@@ -1422,7 +1496,7 @@ class Game {
     if (World.isSapling(x, y) || this.isPlacedBed(x, y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
-    if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
@@ -1579,8 +1653,9 @@ class Game {
   /** Give your child a berry from their dialogue. Their hunger
    * rises 15. Returns false if you do not have one. */
   giveBerryToKid(): boolean {
-    if (!this.kid || !this.takeBerry()) return false;
-    this.kid.hunger = Math.min(100, this.kid.hunger + 15);
+    const kid = this.activeKid ?? this.kids[0];
+    if (!kid || !this.takeBerry()) return false;
+    kid.hunger = Math.min(100, kid.hunger + 15);
     setText('kid-greeting', 'A berry! Yummy. Thank you, Dad!');
     this.syncNpcNeeds();
     const berryBtn = document.getElementById('kid-berry') as HTMLButtonElement | null;
@@ -1603,11 +1678,12 @@ class Game {
     setBar('eve-thirst-fill', this.eve.thirst);
     setBar('eve-energy-fill', this.eve.energy);
     setTextById('eve-needs-text', this.npcNeedsText(this.eve));
-    if (this.kid) {
-      setBar('kid-hunger-fill', this.kid.hunger);
-      setBar('kid-thirst-fill', this.kid.thirst);
-      setBar('kid-energy-fill', this.kid.energy);
-      setTextById('kid-needs-text', this.npcNeedsText(this.kid));
+    const kid = this.activeKid ?? this.kids[0];
+    if (kid) {
+      setBar('kid-hunger-fill', kid.hunger);
+      setBar('kid-thirst-fill', kid.thirst);
+      setBar('kid-energy-fill', kid.energy);
+      setTextById('kid-needs-text', this.npcNeedsText(kid));
     }
   }
 
@@ -1681,7 +1757,7 @@ class Game {
    * nearest bush, the berry goes to you). They keep the assignment
    * until you stop it; needs still come first. */
   assignWork(who: 'eve' | 'kid', work: 'wood' | 'berries' | 'stone'): boolean {
-    const npc = who === 'eve' ? this.eve : this.kid;
+    const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
     if (!npc) return false;
     npc.work = work;
     npc.workTarget = null;
@@ -1694,7 +1770,7 @@ class Game {
    * and resume their regular behavior (wandering, eating, drinking,
    * resting). */
   stopWork(who: 'eve' | 'kid'): boolean {
-    const npc = who === 'eve' ? this.eve : this.kid;
+    const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
     if (!npc) return false;
     npc.work = null;
     npc.workTarget = null;
@@ -1717,12 +1793,13 @@ class Game {
     };
     setTextById('eve-work-text', this.npcWorkText(this.eve));
     setHidden('eve-work-stop', !this.eve.work);
-    if (this.kid) {
-      setTextById('kid-work-text', this.npcWorkText(this.kid));
-      setHidden('kid-work-stop', !this.kid.work);
+    const kid = this.activeKid ?? this.kids[0];
+    if (kid) {
+      setTextById('kid-work-text', this.npcWorkText(kid));
+      setHidden('kid-work-stop', !kid.work);
       // Growth: which stage they are in, and how far through it.
-      const stage = this.kidStage() ?? 'Child';
-      const age = this.clock.tick - this.kid.bornTick;
+      const stage = this.kidStage(kid) ?? 'Child';
+      const age = this.clock.tick - kid.bornTick;
       if (stage === 'Adult') setTextById('kid-growth-text', 'Growth: Adult — fully grown.');
       else {
         const next = stage === 'Child' ? 'Teen' : 'Adult';
@@ -1781,7 +1858,7 @@ class Game {
       'A bed of our own. I like the sound of that.',
       'That bed looks comfortable. Come find me when your heart is full — all ten of them.',
     ];
-    const line = this.placedBeds.length > 0 && !this.kid
+    const line = this.placedBeds.length > 0
       ? bedLines[this.eveLine % bedLines.length]
       : lines[this.eveLine % lines.length];
     this.eveLine++;
@@ -1806,7 +1883,7 @@ class Game {
     // The night option: only at 10 hearts, with a bed placed, and
     // no child yet. Spending the night together makes a baby.
     const nightBtn = document.getElementById('eve-night') as HTMLButtonElement | null;
-    if (nightBtn) nightBtn.hidden = !(this.eve.favor >= NPC_FAVOR_MAX && this.placedBeds.length > 0 && !this.kid);
+    if (nightBtn) nightBtn.hidden = !(this.eve.favor >= NPC_FAVOR_MAX && this.placedBeds.length > 0);
     this.showOverlayPanel('eve');
     this.renderMenuTab();
     return true;
@@ -1950,7 +2027,7 @@ class Game {
       placedChests: this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
       placedWalls: this.placedWalls.map((w) => [w.x, w.y] as [number, number]),
       boulders: World.boulderHpEntries(),
-      kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick, hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy, work: this.kid.work } : null,
+      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work })),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -2181,15 +2258,23 @@ class Game {
       this.placedWalls = Array.isArray(save.placedWalls)
         ? save.placedWalls.map(([x, y]) => ({ x, y }))
         : [];
-      this.kid = save.kid ? {
-        name: save.kid.name, tile: { ...save.kid.tile }, bornTick: save.kid.bornTick,
-        prevTile: { ...save.kid.tile }, lastRenderTile: { ...save.kid.tile },
+      // Children save as an array. A save from before v73 kept one
+      // child in `kid` — migrate it into a one-child array.
+      const oldKid = (save as unknown as { kid?: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: string } | null }).kid;
+      const kidRows = Array.isArray(save.kids) ? save.kids : oldKid ? [{
+        name: oldKid.name, gender: 'female' as const, tile: oldKid.tile, bornTick: oldKid.bornTick,
+        hunger: oldKid.hunger, thirst: oldKid.thirst, energy: oldKid.energy, work: oldKid.work,
+      }] : [];
+      this.kids = kidRows.map((sk) => ({
+        name: sk.name, gender: sk.gender === 'male' ? 'male' as const : 'female' as const,
+        tile: { ...sk.tile }, bornTick: sk.bornTick,
+        prevTile: { ...sk.tile }, lastRenderTile: { ...sk.tile },
         facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
-        hunger: save.kid.hunger ?? 100, thirst: save.kid.thirst ?? 100,
-        energy: save.kid.energy ?? 100, seekKind: null,
-        work: save.kid.work === 'wood' || save.kid.work === 'berries' || save.kid.work === 'stone' ? save.kid.work : null,
+        hunger: sk.hunger ?? 100, thirst: sk.thirst ?? 100,
+        energy: sk.energy ?? 100, seekKind: null,
+        work: sk.work === 'wood' || sk.work === 'berries' || sk.work === 'stone' ? sk.work : null,
         workTarget: null, carried: [],
-      } : null;
+      }));
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -2216,11 +2301,11 @@ class Game {
       detail: 'Your companion. She walks the starting area — she likes the golden apple.',
       favor: this.eve.favor, met: true,
     }];
-    // A child born in a saved game is in the logbook too.
-    if (this.kid) {
+    // Children born in a saved game are in the logbook too.
+    for (const k of this.kids) {
       this.npcs.push({
-        id: 'kid', name: this.kid.name, title: 'Your child',
-        detail: `Your child with Eve. Born by the bed you placed.`,
+        id: `kid-${this.kids.indexOf(k) + 1}`, name: k.name, title: 'Your child',
+        detail: `Your ${k.gender === 'male' ? 'son' : 'daughter'} with Eve. Born by the bed you placed.`,
         favor: 5, met: true,
       });
     }
@@ -2362,10 +2447,11 @@ class Game {
       canPlacePlankAt: (x: number, y: number) => this.canPlacePlankAt(x, y),
       placePlankAt: (x: number, y: number) => this.placePlankAt(x, y),
       placeTarget: () => (this.placeTarget ? { ...this.placeTarget } : null),
-      kid: () => (this.kid ? { ...this.kid, tile: { ...this.kid.tile } } : null),
-      kidStage: () => this.kidStage(),
+      kid: () => { const k = this.kids[0]; return k ? { ...k, tile: { ...k.tile } } : null; },
+      kids: () => this.kids.map((k) => ({ ...k, tile: { ...k.tile } })),
+      kidStage: () => this.kidStage(this.kids[0] ?? null),
       spendNightWithEve: () => this.spendNightWithEve(),
-      talkToKid: () => this.talkToKid(),
+      talkToKid: (i = 0) => { const k = this.kids[i]; return k ? this.talkToKid(k) : false; },
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
@@ -2398,20 +2484,21 @@ class Game {
         this.eve.energy = Math.max(0, Math.min(100, e));
         this.eve.seekKind = null;
       },
-      kidNeeds: () => (this.kid ? { hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy, seekKind: this.kid.seekKind } : null),
+      kidNeeds: () => { const k = this.kids[0]; return k ? { hunger: k.hunger, thirst: k.thirst, energy: k.energy, seekKind: k.seekKind } : null; },
       setKidNeeds: (h: number, t: number, e: number) => {
-        if (!this.kid) return false;
-        this.kid.hunger = Math.max(0, Math.min(100, h));
-        this.kid.thirst = Math.max(0, Math.min(100, t));
-        this.kid.energy = Math.max(0, Math.min(100, e));
-        this.kid.seekKind = null;
+        const k = this.kids[0];
+        if (!k) return false;
+        k.hunger = Math.max(0, Math.min(100, h));
+        k.thirst = Math.max(0, Math.min(100, t));
+        k.energy = Math.max(0, Math.min(100, e));
+        k.seekKind = null;
         return true;
       },
       giveBerryToEve: () => this.giveBerryToEve(),
       giveBerryToKid: () => this.giveBerryToKid(),
       hasBerry: () => this.hasBerry(),
       eveWork: () => this.eve.work,
-      kidWork: () => (this.kid ? this.kid.work : null),
+      kidWork: () => (this.kids[0] ? this.kids[0].work : null),
       assignWork: (who: 'eve' | 'kid', work: 'wood' | 'berries' | 'stone') => this.assignWork(who, work),
       stopWork: (who: 'eve' | 'kid') => this.stopWork(who),
       placedChests: () => this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
@@ -2428,25 +2515,26 @@ class Game {
       boulderHpAt: (x: number, y: number) => World.boulderHpAt(x, y),
       mineAt: (x: number, y: number) => this.mineAt(x, y),
       eveCarried: () => this.eve.carried.map((s) => ({ ...s })),
-      kidCarried: () => (this.kid ? this.kid.carried.map((s) => ({ ...s })) : []),
+      kidCarried: () => (this.kids[0] ? this.kids[0].carried.map((s) => ({ ...s })) : []),
       setNpcCarried: (who: 'eve' | 'kid', id: string, n: number) => {
-        const npc = who === 'eve' ? this.eve : this.kid;
+        const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
         if (!npc) return false;
         this.npcAddCarried(npc, id, ITEM_DEFS[id]?.name ?? id, n);
         return true;
       },
       npcCarriedWeight: (who: 'eve' | 'kid') => {
-        const npc = who === 'eve' ? this.eve : this.kid;
+        const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
         return npc ? this.npcCarriedWeight(npc) : 0;
       },
       kidGrowth: () => {
-        if (!this.kid) return null;
-        const stage = this.kidStage() ?? 'Child';
-        const age = this.clock.tick - this.kid.bornTick;
+        const k = this.kids[0];
+        if (!k) return null;
+        const stage = this.kidStage(k) ?? 'Child';
+        const age = this.clock.tick - k.bornTick;
         return { stage, pct: stage === 'Adult' ? 100 : Math.floor(((age % KID_GROW_TICKS) / KID_GROW_TICKS) * 100) };
       },
       eveRender: () => ({ ...this.eve.lastRenderTile }),
-      kidRender: () => (this.kid ? { ...this.kid.lastRenderTile } : null),
+      kidRender: () => { const k = this.kids[0]; return k ? { ...k.lastRenderTile } : null; },
       talkToEve: () => this.talkToEve(),
       equipment: () => ({ ...this.equipment }),
       skills: () => this.skills.map((s) => ({ ...s })),
@@ -2565,7 +2653,7 @@ class Game {
     document.getElementById('eve-work-berries')?.addEventListener('click', () => this.assignWork('eve', 'berries'));
     document.getElementById('eve-work-stone')?.addEventListener('click', () => this.assignWork('eve', 'stone'));
     document.getElementById('eve-work-stop')?.addEventListener('click', () => this.stopWork('eve'));
-    document.getElementById('kid-close')?.addEventListener('click', hideOverlay);
+    document.getElementById('kid-close')?.addEventListener('click', () => { this.activeKid = null; hideOverlay(); });
     document.getElementById('kid-berry')?.addEventListener('click', () => this.giveBerryToKid());
     document.getElementById('kid-work-wood')?.addEventListener('click', () => this.assignWork('kid', 'wood'));
     document.getElementById('kid-work-berries')?.addEventListener('click', () => this.assignWork('kid', 'berries'));
@@ -2768,11 +2856,14 @@ class Game {
         this.openChest(tx, ty);
         return;
       }
-      // Your child gets a tap first (it stands near Eve, and its
-      // radius must win over hers when the two are close).
-      if (this.kid && near(this.kid.tile)) {
-        this.talkToKid();
-        return;
+      // Your children get a tap first (they stand near Eve, and
+      // their radius must win over hers when the two are close).
+      // The one you tapped is the one you talk to.
+      for (const k of this.kids) {
+        if (near(k.tile)) {
+          this.talkToKid(k);
+          return;
+        }
       }
       // Eve gets a wider radius (28px) than the apple: she is the
       // one you tap to talk, and her sprite is the one a finger
@@ -3045,7 +3136,7 @@ class Game {
     // Eve (rose) and your child (green), at their rendered
     // positions so the dots glide while they walk.
     dot(this.eve.lastRenderTile.x, this.eve.lastRenderTile.y, 3, '#c85a6a');
-    if (this.kid) dot(this.kid.lastRenderTile.x, this.kid.lastRenderTile.y, 2.5, '#3a8a4a');
+    for (const k of this.kids) dot(k.lastRenderTile.x, k.lastRenderTile.y, 2.5, '#3a8a4a');
     // Viewport rectangle (what the main view shows right now).
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
     ctx.lineWidth = 1;
@@ -3204,6 +3295,8 @@ class Game {
         // through. You stop at the tile next to her, facing her
         // (the facing was already set above), and tap her to talk.
         if (nx === this.eve.tile.x && ny === this.eve.tile.y) break;
+        // Your children block too.
+        if (this.kids.some((k) => nx === k.tile.x && ny === k.tile.y)) break;
         this.world.ensureTile(nx, ny);
         this.tile = { x: nx, y: ny };
         // Foot traffic: every tile stepped on wears toward dirt.
@@ -3267,7 +3360,7 @@ class Game {
     // alive: they pick a spot nearby, stroll to it, linger a while,
     // then pick another. They never walk away mid-conversation.
     this.wanderNpc(this.eve, 'eve');
-    if (this.kid) this.wanderNpc(this.kid, 'kid');
+    for (const k of this.kids) this.wanderNpc(k, 'kid');
     // The golden apple does NOT auto-pickup: walking onto its tile
     // only shows the Pickup button (and tapping the apple picks it
     // up).
@@ -3475,6 +3568,14 @@ class Game {
    * face the last direction she walked, like you do. Idle: a gentle
    * bob. Walking: she glides between tiles. Talking: she waves
    * (her right arm raises for 1.5s). */
+  /** The tool an NPC holds while working: an axe for chopping wood,
+   * a pickaxe for mining stone. Nothing for other work. */
+  private npcWorkTool(npc: { work: 'wood' | 'berries' | 'stone' | null }): string | null {
+    if (npc.work === 'wood') return 'woodAxe';
+    if (npc.work === 'stone') return 'woodPickaxe';
+    return null;
+  }
+
   private drawEve(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
     const a = this.clock.alpha;
     const fx = this.eve.prevTile.x + (this.eve.tile.x - this.eve.prevTile.x) * a;
@@ -3522,6 +3623,9 @@ class Game {
       ctx.fillText('Eve', cx + 1, top - 5);
       ctx.fillStyle = '#fff';
       ctx.fillText('Eve', cx, top - 6);
+      // While she is working, she holds the tool for the job.
+      const workTool = this.npcWorkTool(this.eve);
+      if (workTool) this.drawHeldTool(ctx, cx, cy, dir, workTool);
       return;
     }
     const top = cy - 14 + idleBob + walkBob; // head top
@@ -3584,6 +3688,9 @@ class Game {
     ctx.fillText('Eve', cx + 1, top - 5);
     ctx.fillStyle = '#fff';
     ctx.fillText('Eve', cx, top - 6);
+    // While she is working, she holds the tool for the job.
+    const workTool = this.npcWorkTool(this.eve);
+    if (workTool) this.drawHeldTool(ctx, cx, cy, dir, workTool);
   }
 
   /** Your child with Eve: a small blocky figure with golden hair
@@ -3592,22 +3699,29 @@ class Game {
    * size — and it walks the starting area like Eve does, gliding
    * between tiles and turning to face where it walks. */
   private drawKid(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
-    if (!this.kid) return;
-    const stage = this.kidStage() ?? 'Child';
+    for (const kid of this.kids) this.drawOneKid(ctx, camX, camY, visW, visH, kid);
+  }
+
+  /** Draw one of your children. Boys and girls look the same at
+   * this size (golden hair, green tunic) — the name label tells
+   * them apart. While a child is working they hold the tool for
+   * the job, like Eve does. */
+  private drawOneKid(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number, kid: Kid): void {
+    const stage = this.kidStage(kid) ?? 'Child';
     const scale = stage === 'Child' ? 0.55 : stage === 'Teen' ? 0.75 : 1;
     const a = this.clock.alpha;
-    const fx = this.kid.prevTile.x + (this.kid.tile.x - this.kid.prevTile.x) * a;
-    const fy = this.kid.prevTile.y + (this.kid.tile.y - this.kid.prevTile.y) * a;
+    const fx = kid.prevTile.x + (kid.tile.x - kid.prevTile.x) * a;
+    const fy = kid.prevTile.y + (kid.tile.y - kid.prevTile.y) * a;
     // Remember where it was last rendered (a fractional tile), so
     // the next step's glide anchors there — the v34 fix.
-    this.kid.lastRenderTile = { x: fx, y: fy };
+    kid.lastRenderTile = { x: fx, y: fy };
     const cx = (fx + 0.5) * TILE;
     const cy = (fy + 0.5) * TILE;
     if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) return;
-    const moving = this.kid.prevTile.x !== this.kid.tile.x || this.kid.prevTile.y !== this.kid.tile.y;
+    const moving = kid.prevTile.x !== kid.tile.x || kid.prevTile.y !== kid.tile.y;
     const bob = moving ? -Math.sin(a * Math.PI) * 2 : Math.sin(performance.now() / 400) * 1.5;
     const top = cy - 14 * scale + bob; // head top
-    const dir = this.kid.facing;
+    const dir = kid.facing;
     const skin = '#f2c89b';
     const hair = '#e8c85a'; // golden hair, like Mom
     const tunic = '#3a8a4a'; // green tunic
@@ -3639,13 +3753,16 @@ class Game {
     ctx.fillStyle = skin;
     ctx.fillRect(cx - 9 * scale, top + 15 * scale, 3 * scale, 8 * scale);
     ctx.fillRect(cx + 6 * scale, top + 15 * scale, 3 * scale, 8 * scale);
+    // While working, they hold the tool for the job.
+    const workTool = this.npcWorkTool(kid);
+    if (workTool) this.drawHeldTool(ctx, cx, cy, dir, workTool, scale);
     // Name label.
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-    ctx.fillText(this.kid.name, cx + 1, top - 5);
+    ctx.fillText(kid.name, cx + 1, top - 5);
     ctx.fillStyle = '#fff';
-    ctx.fillText(this.kid.name, cx, top - 6);
+    ctx.fillText(kid.name, cx, top - 6);
   }
 
   /** Original blocky character, drawn from canvas rects. ~24×28px.
@@ -3654,6 +3771,32 @@ class Game {
    * - up: back view — hair covers the whole head, no face;
    * - left/right: profile — hair covers the back half, one eye, and
    *   only the near arm shows. The body is narrower in profile. */
+  /** The tool the selected hand is holding, if it is a tool. */
+  private selectedToolId(): string | null {
+    if (!this.selectedHand) return null;
+    const id = this.hands[this.selectedHand]?.id;
+    return id && TOOL_IDS.has(id) ? id : null;
+  }
+
+  /** Draw a tool in a character's hand: the icon, at the side the
+   * character faces, tilted like it is being held. (cx, cy) is the
+   * tile centre, facing is the character's facing. */
+  private drawHeldTool(ctx: CanvasRenderingContext2D, cx: number, cy: number, facing: Vec, toolId: string, scale = 1): void {
+    const img = toolIcon(toolId);
+    if (!img) return;
+    // The hand sits at the side you face (right side when facing
+    // down, left side when facing up so it stays visible).
+    const hx = facing.x !== 0 ? cx + facing.x * 14 * scale : cx + 12 * scale;
+    const hy = cy + 2 * scale;
+    const size = 20 * scale;
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.rotate(facing.x === -1 ? -0.6 : 0.6);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, -size / 2, -size / 2, size, size);
+    ctx.restore();
+  }
+
   private drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
     const f = this.facing;
     const side = f.x !== 0; // left/right profile
@@ -3691,6 +3834,9 @@ class Game {
       } else {
         ctx.drawImage(img, cx - drawW / 2, top, drawW, drawH);
       }
+      // A selected hand holding a tool shows it in your hand.
+      const tool = this.selectedToolId();
+      if (tool) this.drawHeldTool(ctx, cx, cy, f, tool);
       return;
     }
 
@@ -3743,6 +3889,9 @@ class Game {
       ctx.fillRect(ex, cy - 11, 2, 3);
     }
     // Back view has no face.
+    // A selected hand holding a tool shows it in your hand.
+    const tool = this.selectedToolId();
+    if (tool) this.drawHeldTool(ctx, cx, cy, f, tool);
   }
 }
 

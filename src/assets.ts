@@ -157,4 +157,9 @@ export const ITEM_ICON_SRC: Record<string, string> = {
   stone: `${BASE}icons-50/16px/ore-copper.png`,
   chest: `${BASE}storage/crate_big.png`,
   wall: `${BASE}tiles/wall_wood_1.png`,
+  stick: 'assets/tools/stick.png',
+  woodAxe: `${BASE}icons-50/16px/axe-wood.png`,
+  woodSword: `${BASE}icons-50/16px/sword-forest.png`,
+  woodPickaxe: `${BASE}icons/copper_pickaxe.png`,
+  woodHammer: 'assets/tools/hammer.png',
 };

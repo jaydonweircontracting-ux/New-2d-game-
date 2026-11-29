@@ -163,7 +163,9 @@ const nightHiddenAfter = await page.evaluate(() => {
   const b = document.querySelector('#eve-night');
   return b ? b.hidden : null;
 });
-if (nightHiddenAfter !== true) fails.push('the night button should hide once a child exists');
+// v73: the night button STAYS after a child is born — Eve can
+// have more than one child, so it never hides for that reason.
+if (nightHiddenAfter !== false) fails.push('the night button should stay after a child is born (Eve can have more)');
 await page.evaluate(() => document.querySelector('#eve-close').click());
 await page.waitForTimeout(200);
 // Logbook lists the kid.
@@ -226,7 +228,7 @@ await page.evaluate(() => document.querySelector('#opt-save').click());
 await page.waitForTimeout(400);
 const saved = await page.evaluate(() => {
   const s = JSON.parse(localStorage.getItem('hollowvale-save-v1') || 'null');
-  return s ? s.kid : null;
+  return s ? (s.kids && s.kids[0]) || null : null;
 });
 console.log('saved kid:', JSON.stringify(saved));
 if (!saved || saved.name !== kid.name) fails.push(`the save should hold the kid: ${JSON.stringify(saved)}`);

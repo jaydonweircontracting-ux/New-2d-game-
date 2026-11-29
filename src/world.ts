@@ -147,10 +147,10 @@ export class World {
 
   /** Chop the tree at (tx, ty): lose 1 HP. Returns true if a tree
    * was there to chop. The caller hands out the wood. */
-  static chopTree(tx: number, ty: number): boolean {
+  static chopTree(tx: number, ty: number, dmg = 1): boolean {
     if (!World.isTree(tx, ty)) return false;
     const key = tx + ',' + ty;
-    const hp = World.treeHpAt(tx, ty) - 1;
+    const hp = World.treeHpAt(tx, ty) - dmg;
     World.treeHp.set(key, hp);
     World.lastChop = { key, at: performance.now() };
     return true;
