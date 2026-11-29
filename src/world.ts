@@ -84,6 +84,17 @@ export class World {
     this.wear.set(k, Math.min((this.wear.get(k) ?? 0) + 1, 50));
   }
 
+  /** Regrowth: every worn tile loses one pass of wear. A path nobody
+   * walks slowly turns back to grass — lightly worn tiles fade in a
+   * couple of minutes, a fully worn path in ~10, a max-worn tile in
+   * ~30. Entries that reach 0 are dropped. */
+  decayWear(): void {
+    for (const [k, v] of this.wear) {
+      if (v <= 1) this.wear.delete(k);
+      else this.wear.set(k, v - 1);
+    }
+  }
+
   /** 0..1: how far tile (tx, ty) has worn from grass toward dirt. */
   wearFraction(tx: number, ty: number): number {
     return Math.min(this.wearAt(tx, ty) / DIRT_WEAR_FULL, 1);
@@ -217,6 +228,41 @@ export class World {
     return World.hash(tx + 2111, ty + 1709) < 0.15;
   }
 
+  /** Boulders (~1% of land) block movement, like trees. Small rocks
+   * (~2%) are walkable scenery. Wild flowers (~5%) are walkable too.
+   * Nothing sits on water or on a tree, and no boulder grows within
+   * 5 tiles of spawn (so you never start stuck). */
+  static isBoulder(tx: number, ty: number): boolean {
+    if (World.isWater(tx, ty) || World.isTree(tx, ty)) return false;
+    if (Math.abs(tx - SPAWN.x) <= TREE_CLEAR_RADIUS && Math.abs(ty - SPAWN.y) <= TREE_CLEAR_RADIUS) return false;
+    return World.hash(tx + 2909, ty + 1709) < 0.01;
+  }
+
+  static isRock(tx: number, ty: number): boolean {
+    if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBoulder(tx, ty)) return false;
+    return World.hash(tx + 3301, ty + 2801) < 0.02;
+  }
+
+  static isFlower(tx: number, ty: number): boolean {
+    if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBush(tx, ty) || World.isTuft(tx, ty) || World.isBoulder(tx, ty) || World.isRock(tx, ty)) return false;
+    return World.hash(tx + 4201, ty + 3901) < 0.05;
+  }
+
+  /** A flower's colour, picked by hash: red, yellow, white or purple. */
+  static flowerColor(tx: number, ty: number): string {
+    const v = World.hash(tx + 5101, ty + 4701);
+    if (v < 0.25) return 'hsl(0, 70%, 55%)';
+    if (v < 0.5) return 'hsl(50, 90%, 55%)';
+    if (v < 0.75) return 'hsl(0, 0%, 92%)';
+    return 'hsl(280, 60%, 62%)';
+  }
+
+  /** ~40% of trees are pines (a triangular evergreen); the rest are
+   * round leafy trees. */
+  static isPine(tx: number, ty: number): boolean {
+    return World.hash(tx + 4001, ty + 3001) < 0.4;
+  }
+
   /** Draw every visible grass tile. Speckles are individual fillRect dots. */
   draw(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number): void {
     const x0 = Math.floor(camX / TILE);
@@ -257,16 +303,78 @@ export class World {
           ctx.fillRect(px + ox, py + oy, 2, 3);
           ctx.fillRect(px + ((ox + 9) % 28), py + ((oy + 13) % 28), 2, 3);
         }
-        // Vegetation on top of the ground: a tree (round canopy),
-        // a low bush, or a tuft of tall grass.
+        // Vegetation on top of the ground. A tree is a trunk with a
+        // canopy — a round leafy crown, or a pine's stacked triangles
+        // — not a shrub: the trunk reads at the bottom of the tile
+        // and the canopy sits above it. Boulders are big grey rocks,
+        // small rocks are pebbles, flowers are a stem + coloured head.
         if (World.isTree(tx, ty)) {
-          ctx.fillStyle = 'hsl(122, 45%, 26%)';
+          // Trunk (brown, at the bottom centre of the tile).
+          ctx.fillStyle = 'hsl(25, 55%, 28%)';
+          ctx.fillRect(px + 14, py + 20, 4, 10);
+          if (World.isPine(tx, ty)) {
+            // Pine: three stacked triangles, dark green, widest at the bottom.
+            ctx.fillStyle = 'hsl(130, 45%, 24%)';
+            ctx.beginPath();
+            ctx.moveTo(px + 16, py + 1);
+            ctx.lineTo(px + 24, py + 14);
+            ctx.lineTo(px + 8, py + 14);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = 'hsl(130, 48%, 28%)';
+            ctx.beginPath();
+            ctx.moveTo(px + 16, py + 7);
+            ctx.lineTo(px + 26, py + 21);
+            ctx.lineTo(px + 6, py + 21);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = 'hsl(130, 50%, 32%)';
+            ctx.beginPath();
+            ctx.moveTo(px + 16, py + 13);
+            ctx.lineTo(px + 25, py + 25);
+            ctx.lineTo(px + 7, py + 25);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            // Leafy tree: a cluster of round canopy circles above the trunk.
+            ctx.fillStyle = 'hsl(122, 45%, 24%)';
+            ctx.beginPath();
+            ctx.arc(px + 16, py + 11, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'hsl(122, 48%, 30%)';
+            ctx.beginPath();
+            ctx.arc(px + 9, py + 16, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(px + 23, py + 16, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'hsl(122, 55%, 38%)';
+            ctx.beginPath();
+            ctx.arc(px + 13, py + 8, 6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (World.isBoulder(tx, ty)) {
+          // Boulder: a big grey rounded rock with a lighter top.
+          ctx.fillStyle = 'hsl(0, 0%, 42%)';
           ctx.beginPath();
-          ctx.arc(px + 16, py + 16, 13, 0, Math.PI * 2);
+          ctx.arc(px + 16, py + 17, 12, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = 'hsl(122, 50%, 36%)';
+          ctx.fillStyle = 'hsl(0, 0%, 58%)';
           ctx.beginPath();
-          ctx.arc(px + 13, py + 13, 8, 0, Math.PI * 2);
+          ctx.arc(px + 12, py + 13, 7, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (World.isRock(tx, ty)) {
+          // Small rocks: a few grey pebbles.
+          ctx.fillStyle = 'hsl(0, 0%, 55%)';
+          ctx.beginPath();
+          ctx.arc(px + 12, py + 20, 4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(px + 20, py + 22, 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'hsl(0, 0%, 65%)';
+          ctx.beginPath();
+          ctx.arc(px + 17, py + 16, 3, 0, Math.PI * 2);
           ctx.fill();
         } else if (World.isBush(tx, ty)) {
           ctx.fillStyle = 'hsl(115, 42%, 30%)';
@@ -276,6 +384,24 @@ export class World {
           ctx.fillStyle = 'hsl(115, 48%, 38%)';
           ctx.beginPath();
           ctx.arc(px + 14, py + 16, 5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (World.isFlower(tx, ty)) {
+          // Wild flower: a short stem and a coloured head.
+          const bx = px + 10 + Math.floor(World.hash(tx + 600, ty) * 12);
+          const by = py + 14 + Math.floor(World.hash(tx, ty + 600) * 8);
+          ctx.strokeStyle = 'hsl(120, 45%, 30%)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(bx, by + 7);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+          ctx.fillStyle = World.flowerColor(tx, ty);
+          ctx.beginPath();
+          ctx.arc(bx, by - 2, 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'hsl(50, 90%, 60%)';
+          ctx.beginPath();
+          ctx.arc(bx, by - 2, 1, 0, Math.PI * 2);
           ctx.fill();
         } else if (World.isTuft(tx, ty)) {
           ctx.strokeStyle = 'hsl(95, 55%, 48%)';

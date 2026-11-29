@@ -2,7 +2,7 @@ PASS
 {
   "riverY": 6,
   "coastLandX": -5,
-  "minimapBlue": 7999,
-  "mapBlue": 22295,
+  "minimapBlue": 8079,
+  "mapBlue": 22570,
   "errors": []
 }

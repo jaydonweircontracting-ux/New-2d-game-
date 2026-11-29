@@ -1,0 +1,71 @@
+PASS
+{
+  "npcs": [
+    {
+      "id": "mira",
+      "name": "Mira",
+      "title": "Herbalist",
+      "tile": {
+        "x": 42,
+        "y": 24
+      },
+      "met": false,
+      "favor": 5
+    },
+    {
+      "id": "bram",
+      "name": "Bram",
+      "title": "Old Fisher",
+      "tile": {
+        "x": 20,
+        "y": 40
+      },
+      "met": false,
+      "favor": 5
+    },
+    {
+      "id": "tessa",
+      "name": "Tessa",
+      "title": "Wandering Merchant",
+      "tile": {
+        "x": 44,
+        "y": 40
+      },
+      "met": false,
+      "favor": 5
+    },
+    {
+      "id": "olin",
+      "name": "Olin",
+      "title": "Stonecutter",
+      "tile": {
+        "x": 24,
+        "y": 22
+      },
+      "met": false,
+      "favor": 5
+    }
+  ],
+  "mira": {
+    "id": "mira",
+    "name": "Mira",
+    "title": "Herbalist",
+    "tile": {
+      "x": 42,
+      "y": 24
+    },
+    "met": false,
+    "favor": 5
+  },
+  "trees": {
+    "leafy": {
+      "x": 16,
+      "y": 20
+    },
+    "pine": {
+      "x": 40,
+      "y": 27
+    }
+  },
+  "errors": []
+}

@@ -36,6 +36,11 @@ type Stats = { str: number; dex: number; con: number; int: number; wis: number; 
 /** Stat points a new character gets to assign in the creator. */
 const CREATOR_POINTS = 15;
 
+/** Ticks between regrowth passes (60 ticks = 36 real seconds). A
+ * lightly worn tile fades in a couple of minutes; full dirt takes
+ * ~6 minutes, a max-worn tile ~30. */
+const WEAR_DECAY_TICKS = 60;
+
 /** Save format (localStorage `hollowvale-save-v1`). Versioned so an
  * old save can be recognised and ignored rather than misread. */
 interface SaveData {
@@ -61,6 +66,7 @@ interface SaveData {
   };
   wear: [string, number][];
   chunks: string[];
+  npcs: { id: string; met: boolean; favor: number }[];
 }
 
 const SAVE_KEY = 'hollowvale-save-v1';
@@ -81,6 +87,58 @@ function loadSave(): SaveData | null {
 /** A random world seed for a new game. */
 function randomSeed(): number {
   return Math.floor(Math.random() * 2147483647);
+}
+
+/** People of the valley. Each has a home tile near spawn (the exact
+ * tile is the nearest walkable one, so a tree or boulder never sits
+ * on them), a greeting, and something they tell you. Meeting someone
+ * adds them to the logbook; talking to them raises their favor. */
+interface NpcDef {
+  id: string;
+  name: string;
+  title: string;
+  greeting: string;
+  detail: string;
+  tunic: string;
+  hair: string;
+  home: Vec;
+}
+const NPC_DEFS: NpcDef[] = [
+  {
+    id: 'mira', name: 'Mira', title: 'Herbalist',
+    greeting: 'Oh! A traveller. Mind the thorns — the good herbs grow where the thorns are.',
+    detail: 'Mira gathers moonpetal by the river at dawn. She says the white flowers only open before the sun is high.',
+    tunic: '#7a9e4b', hair: '#5a3a1a', home: { x: 42, y: 24 },
+  },
+  {
+    id: 'bram', name: 'Bram', title: 'Old Fisher',
+    greeting: "The river's the only honest thing left. It never lies about where it's going.",
+    detail: 'Bram has fished the river for forty years. He swears the biggest trout hide under the northern bank, where the water runs deep.',
+    tunic: '#4b7a9e', hair: '#c0c0c0', home: { x: 20, y: 40 },
+  },
+  {
+    id: 'tessa', name: 'Tessa', title: 'Wandering Merchant',
+    greeting: 'Traveller! Fine wares, fair prices — I walk the whole valley, so I see everything.',
+    detail: 'Tessa walks the valley road every week. She says the old stones south of here mark a path nobody uses any more.',
+    tunic: '#9e4b7a', hair: '#1a1a1a', home: { x: 44, y: 40 },
+  },
+  {
+    id: 'olin', name: 'Olin', title: 'Stonecutter',
+    greeting: "Stone remembers. You can build a house from it, or a wall — the stone doesn't care which.",
+    detail: 'Olin cuts stone from the boulders east of the valley. He says the grey rock there is the hardest in the whole valley.',
+    tunic: '#8a7a5a', hair: '#3a2a1a', home: { x: 24, y: 22 },
+  },
+];
+
+/** Favor when you first meet someone: neutral, 5 of 10. Talking
+ * raises it by 1, up to 10. */
+const NPC_FAVOR_START = 5;
+const NPC_FAVOR_MAX = 10;
+
+interface Npc extends NpcDef {
+  tile: Vec;
+  met: boolean;
+  favor: number;
 }
 
 class Game {
@@ -140,8 +198,10 @@ class Game {
     { name: 'Fishing', level: 1, xp: 0 },
     { name: 'Cooking', level: 1, xp: 0 },
   ];
-  /** Which menu tab is open (bag / equipment / skills / stats). */
-  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' = 'bag';
+  /** Which menu tab is open (bag / equipment / skills / stats / logbook). */
+  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'logbook' = 'bag';
+  /** People of the valley (placed near their home tile at boot). */
+  private npcs: Npc[] = [];
 
   /** XP needed to go from `level` to `level + 1`. */
   private static xpForLevel(level: number): number {
@@ -177,9 +237,174 @@ class Game {
     this.updateHud();
   }
 
+  /** Place the valley's people near their home tiles: the nearest
+   * walkable tile (not water, tree or boulder, not spawn, not another
+   * NPC's tile), searching outward in rings. A continued save restores
+   * who you met and their favor. */
+  private placeNpcs(saved?: { id: string; met: boolean; favor: number }[]): void {
+    const taken = new Set<string>([`${SPAWN.x},${SPAWN.y}`]);
+    this.npcs = NPC_DEFS.map((def) => {
+      let tile = { ...def.home };
+      const walkable = (x: number, y: number) =>
+        !World.isWater(x, y) && !World.isTree(x, y) && !World.isBoulder(x, y) && !taken.has(`${x},${y}`);
+      if (!walkable(tile.x, tile.y)) {
+        outer: for (let r = 1; r <= 10; r++) {
+          for (let dy = -r; dy <= r; dy++) {
+            for (let dx = -r; dx <= r; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+              if (walkable(def.home.x + dx, def.home.y + dy)) {
+                tile = { x: def.home.x + dx, y: def.home.y + dy };
+                break outer;
+              }
+            }
+          }
+        }
+      }
+      taken.add(`${tile.x},${tile.y}`);
+      const s = saved?.find((x) => x.id === def.id);
+      return { ...def, tile, met: s?.met ?? false, favor: s?.favor ?? NPC_FAVOR_START };
+    });
+  }
+
+  /** The NPC standing on tile (x, y), if any. */
+  private npcAt(x: number, y: number): Npc | undefined {
+    return this.npcs.find((n) => n.tile.x === x && n.tile.y === y);
+  }
+
+  /** Meeting: stepping within 1 tile of someone adds them to the
+   * logbook (and says so, briefly). */
+  private checkMeetings(): void {
+    for (const n of this.npcs) {
+      if (n.met) continue;
+      if (Math.max(Math.abs(n.tile.x - this.tile.x), Math.abs(n.tile.y - this.tile.y)) <= 1) {
+        n.met = true;
+        this.showToast(`You met ${n.name} the ${n.title}`);
+      }
+    }
+  }
+
+  /** Talk to an NPC (tap them, or the probe hook). You must be within
+   * 2 tiles. Talking raises their favor by 1 (up to 10) and opens
+   * their dialogue. Returns false when you are too far away. */
+  talkTo(id: string): boolean {
+    const n = this.npcs.find((x) => x.id === id);
+    if (!n) return false;
+    if (Math.max(Math.abs(n.tile.x - this.tile.x), Math.abs(n.tile.y - this.tile.y)) > 2) {
+      this.showToast(`Move closer to talk to ${n.name}.`);
+      return false;
+    }
+    if (!n.met) n.met = true;
+    n.favor = Math.min(NPC_FAVOR_MAX, n.favor + 1);
+    this.openNpcDialogue(n);
+    return true;
+  }
+
+  /** Show a brief message at the top of the screen. */
+  private showToast(msg: string): void {
+    const toast = document.getElementById('toast');
+    if (!toast) return;
+    toast.textContent = msg;
+    toast.hidden = false;
+    window.clearTimeout((toast as unknown as { _t?: number })._t);
+    (toast as unknown as { _t?: number })._t = window.setTimeout(() => {
+      toast.hidden = true;
+    }, 3000);
+  }
+
+  /** Fill + show the NPC dialogue panel. */
+  private openNpcDialogue(n: Npc): void {
+    const setText = (id: string, text: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    };
+    setText('npc-name', `${n.name} · ${n.title}`);
+    setText('npc-greeting', n.greeting);
+    setText('npc-detail', n.detail);
+    setText('npc-favor-text', `Favor ${n.favor}/${NPC_FAVOR_MAX}`);
+    const fill = document.getElementById('npc-favor-fill') as HTMLElement | null;
+    if (fill) fill.style.width = `${(n.favor / NPC_FAVOR_MAX) * 100}%`;
+    this.showOverlayPanel('npc');
+  }
+
+  /** Draw one NPC: a blocky figure in their colours, front view, with
+   * their name above. */
+  private drawNpc(ctx: CanvasRenderingContext2D, n: Npc): void {
+    const cx = (n.tile.x + 0.5) * TILE;
+    const cy = (n.tile.y + 0.5) * TILE;
+    // Shadow.
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 12, 10, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Legs.
+    ctx.fillStyle = '#3a2a1a';
+    ctx.fillRect(cx - 7, cy + 6, 5, 6);
+    ctx.fillRect(cx + 2, cy + 6, 5, 6);
+    // Body — their tunic.
+    ctx.fillStyle = n.tunic;
+    ctx.fillRect(cx - 8, cy - 4, 16, 11);
+    // Belt.
+    ctx.fillStyle = '#7a5a2a';
+    ctx.fillRect(cx - 8, cy + 3, 16, 2);
+    // Arms.
+    ctx.fillStyle = '#e8b98a';
+    ctx.fillRect(cx - 11, cy - 3, 3, 9);
+    ctx.fillRect(cx + 8, cy - 3, 3, 9);
+    // Head + hair.
+    ctx.fillStyle = '#e8b98a';
+    ctx.fillRect(cx - 7, cy - 15, 14, 11);
+    ctx.fillStyle = n.hair;
+    ctx.fillRect(cx - 7, cy - 16, 14, 4);
+    ctx.fillRect(cx - 7, cy - 12, 2, 5);
+    ctx.fillRect(cx + 5, cy - 12, 2, 5);
+    // Eyes + mouth.
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(cx - 4, cy - 11, 2, 3);
+    ctx.fillRect(cx + 2, cy - 11, 2, 3);
+    ctx.fillRect(cx - 2, cy - 6, 4, 1);
+    // Name above.
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillText(n.name, cx + 1, cy - 19);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(n.name, cx, cy - 20);
+  }
+
+  /** Show one overlay panel (menu / options / world map / NPC dialogue),
+   * hiding the others. Opening the menu re-renders its tabs; opening
+   * the map centres it on the player at the default zoom. */
+  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'npc'): void {
+    const overlay = document.getElementById('overlay');
+    const menuPanel = document.getElementById('menu-panel');
+    const optionsPanel = document.getElementById('options-panel');
+    const worldmapPanel = document.getElementById('worldmap-panel');
+    const npcPanel = document.getElementById('npc-panel');
+    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !npcPanel) return;
+    overlay.hidden = false;
+    menuPanel.hidden = panel !== 'menu';
+    optionsPanel.hidden = panel !== 'options';
+    worldmapPanel.hidden = panel !== 'worldmap';
+    npcPanel.hidden = panel !== 'npc';
+    if (panel === 'menu') this.renderMenuTab();
+    // The map always opens centred on the player at the default
+    // zoom, showing the discovered land around you.
+    if (panel === 'worldmap') {
+      this.mapCenter = { ...this.tile };
+      this.mapScale = MAP_SCALE_DEFAULT;
+      this.renderWorldMap();
+    }
+  }
+
+  /** Hide every overlay panel (back to the world). */
+  private hideOverlayPanel(): void {
+    const overlay = document.getElementById('overlay');
+    if (overlay) overlay.hidden = true;
+  }
+
   /** Save the game to localStorage (seed, character, position, dirt
-   * paths, explored chunks, tick). Returns false if it could not be
-   * written (e.g. storage full or blocked). */
+   * paths, explored chunks, tick, NPCs met + favor). Returns false if
+   * it could not be written (e.g. storage full or blocked). */
   save(): boolean {
     const data: SaveData = {
       version: 1,
@@ -204,6 +429,7 @@ class Game {
       },
       wear: this.world.wearEntries(),
       chunks: this.world.chunkKeys(),
+      npcs: this.npcs.map((n) => ({ id: n.id, met: n.met, favor: n.favor })),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -267,6 +493,13 @@ class Game {
     set('stats', Object.entries(this.stats).map(([key, val]) =>
       `<div class="tab-row"><span>${statLabel[key] ?? key}</span><span>${val}</span></div>`,
     ).join('') + `<div class="tab-note">${this.pointsLeft} point${this.pointsLeft === 1 ? '' : 's'} left to spend.<br>Stats don't change anything yet.</div>`);
+    // Logbook.
+    set('logbook', this.npcs.filter((n) => n.met).length === 0
+      ? '<div class="tab-note">No one met yet.<br>Explore the valley and talk to the people you find.</div>'
+      : this.npcs.filter((n) => n.met).map((n) => {
+          const pct = (n.favor / NPC_FAVOR_MAX) * 100;
+          return `<div class="log-entry"><div class="tab-row"><span>${esc(n.name)} <span class="muted">· ${esc(n.title)}</span></span><span class="skill-right">Favor ${n.favor}/${NPC_FAVOR_MAX}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span></span></div><div class="log-detail">${esc(n.detail)}</div></div>`;
+        }).join(''));
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
@@ -348,6 +581,8 @@ class Game {
     window.addEventListener('resize', () => this.resize());
     this.updateReadout();
     this.updateHud();
+    // Place the valley's people (restoring who you met + favor on Continue).
+    this.placeNpcs(save?.npcs);
     this.wireControls();
 
     // A fresh direction press steps at once: fire a tick immediately
@@ -373,9 +608,18 @@ class Game {
       isWater: (x: number, y: number) => World.isWater(x, y),
       isOcean: (x: number, y: number) => World.isOcean(x, y),
       isTree: (x: number, y: number) => World.isTree(x, y),
+      isPine: (x: number, y: number) => World.isPine(x, y),
       isBush: (x: number, y: number) => World.isBush(x, y),
       isTuft: (x: number, y: number) => World.isTuft(x, y),
+      isBoulder: (x: number, y: number) => World.isBoulder(x, y),
+      isRock: (x: number, y: number) => World.isRock(x, y),
+      isFlower: (x: number, y: number) => World.isFlower(x, y),
+      flowerColor: (x: number, y: number) => World.flowerColor(x, y),
       wearAt: (x: number, y: number) => this.world.wearAt(x, y),
+      decayWear: () => this.world.decayWear(),
+      npcs: () => this.npcs.map((n) => ({ id: n.id, name: n.name, title: n.title, tile: { ...n.tile }, met: n.met, favor: n.favor })),
+      talkTo: (id: string) => this.talkTo(id),
+      logbook: () => this.npcs.filter((n) => n.met).map((n) => ({ id: n.id, name: n.name, title: n.title, favor: n.favor, detail: n.detail })),
       mapView: () => ({ scale: this.mapScale, centerX: this.mapCenter.x, centerY: this.mapCenter.y }),
       name: () => this.name,
       hp: () => this.hp,
@@ -419,29 +663,17 @@ class Game {
     const menuPanel = document.getElementById('menu-panel') as HTMLElement | null;
     const optionsPanel = document.getElementById('options-panel') as HTMLElement | null;
     const worldmapPanel = document.getElementById('worldmap-panel') as HTMLElement | null;
-    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel) return;
-    const showOverlay = (panel: 'menu' | 'options' | 'worldmap') => {
-      overlay.hidden = false;
-      menuPanel.hidden = panel !== 'menu';
-      optionsPanel.hidden = panel !== 'options';
-      worldmapPanel.hidden = panel !== 'worldmap';
-      if (panel === 'menu') this.renderMenuTab();
-      // The map always opens centred on the player at the default
-      // zoom, showing the discovered land around you.
-      if (panel === 'worldmap') {
-        this.mapCenter = { ...this.tile };
-        this.mapScale = MAP_SCALE_DEFAULT;
-        this.renderWorldMap();
-      }
-    };
+    const npcPanel = document.getElementById('npc-panel') as HTMLElement | null;
+    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !npcPanel) return;
+    const showOverlay = (panel: 'menu' | 'options' | 'worldmap' | 'npc') => this.showOverlayPanel(panel);
     const hideOverlay = () => {
       overlay.hidden = true;
     };
-    // Menu tabs (Bag / Equipment / Skills / Stats) switch the content
-    // inside the menu panel.
+    // Menu tabs (Bag / Equipment / Skills / Stats / Logbook) switch the
+    // content inside the menu panel.
     document.querySelectorAll<HTMLButtonElement>('#menu-tabs button[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats';
+        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats' | 'logbook';
         document.querySelectorAll<HTMLButtonElement>('#menu-tabs button').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
@@ -501,6 +733,21 @@ class Game {
     document.getElementById('menu-resume')?.addEventListener('click', hideOverlay);
     document.getElementById('menu-options')?.addEventListener('click', () => showOverlay('options'));
     document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
+    document.getElementById('npc-close')?.addEventListener('click', hideOverlay);
+    // Tapping the world talks to whoever is standing there: convert
+    // the tap's screen point back to a world tile (inverse of the
+    // render transform) and talk to the NPC on that tile, if any.
+    this.canvas.addEventListener('click', (e) => {
+      const p = this.playerPixel();
+      const visW = this.viewW / this.zoom;
+      const visH = this.viewH / this.zoom;
+      const camX = p.x - visW / 2;
+      const camY = p.y - visH / 2;
+      const wx = camX + e.clientX / this.zoom;
+      const wy = camY + e.clientY / this.zoom;
+      const n = this.npcAt(Math.floor(wx / TILE), Math.floor(wy / TILE));
+      if (n) this.talkTo(n.id);
+    });
 
     // Options toggles — every one wires to real state and updates its label.
     const nameInput = document.getElementById('opt-name') as HTMLInputElement | null;
@@ -574,8 +821,14 @@ class Game {
             } else if (World.isTree(tx, ty)) {
               // Forests read as dark patches on the minimap.
               g.fillStyle = 'hsl(122, 45%, 26%)';
+            } else if (World.isBoulder(tx, ty)) {
+              g.fillStyle = 'hsl(0, 0%, 45%)';
+            } else if (World.isRock(tx, ty)) {
+              g.fillStyle = 'hsl(0, 0%, 60%)';
             } else if (World.isBush(tx, ty)) {
               g.fillStyle = 'hsl(115, 42%, 32%)';
+            } else if (World.isFlower(tx, ty)) {
+              g.fillStyle = World.flowerColor(tx, ty);
             } else {
               // Grass blended toward dirt where foot traffic wore it.
               g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
@@ -645,8 +898,14 @@ class Game {
         } else if (World.isTree(tx, ty)) {
           // Forests read as dark patches on the world map.
           g.fillStyle = 'hsl(122, 45%, 26%)';
+        } else if (World.isBoulder(tx, ty)) {
+          g.fillStyle = 'hsl(0, 0%, 45%)';
+        } else if (World.isRock(tx, ty)) {
+          g.fillStyle = 'hsl(0, 0%, 60%)';
         } else if (World.isBush(tx, ty)) {
           g.fillStyle = 'hsl(115, 42%, 32%)';
+        } else if (World.isFlower(tx, ty)) {
+          g.fillStyle = World.flowerColor(tx, ty);
         } else {
           // Grass blended toward dirt where foot traffic wore it.
           g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
@@ -716,8 +975,12 @@ class Game {
         // yet). Stepping into a water tile breaks the step loop, so
         // the player stops at the last land tile.
         if (World.isWater(nx, ny)) break;
-        // Trees block too (bushes and grass tufts do not).
+        // Trees and boulders block too (bushes, rocks, flowers and
+        // grass tufts do not).
         if (World.isTree(nx, ny)) break;
+        if (World.isBoulder(nx, ny)) break;
+        // People block too — you walk up to them, not through them.
+        if (this.npcAt(nx, ny)) break;
         this.world.ensureTile(nx, ny);
         this.tile = { x: nx, y: ny };
         // Foot traffic: every tile stepped on wears toward dirt.
@@ -748,6 +1011,11 @@ class Game {
     // the previous tile at every tick boundary and flashes in place
     // instead of standing still.
     if (!this.steppedThisTick) this.prevTile = { ...this.tile };
+    // Regrowth: every 60 ticks (36s) each worn tile loses one pass of
+    // wear, so a path nobody walks slowly turns back to grass.
+    if (this.clock.tick % WEAR_DECAY_TICKS === 0) this.world.decayWear();
+    // Meeting: stepping within 1 tile of someone adds them to the logbook.
+    this.checkMeetings();
     // Readout updates every tick so the tick number never goes stale
     // while the player stands still or is blocked at an edge.
     this.updateReadout();
@@ -795,6 +1063,14 @@ class Game {
     ctx.fillStyle = '#2c5a24';
     ctx.fillRect(camX, camY, visW, visH);
     this.world.draw(ctx, camX, camY, visW, visH);
+
+    // The valley's people (only the ones on screen).
+    for (const n of this.npcs) {
+      const nx = (n.tile.x + 0.5) * TILE;
+      const ny = (n.tile.y + 0.5) * TILE;
+      if (nx < camX - TILE || nx > camX + visW + TILE || ny < camY - TILE || ny > camY + visH + TILE) continue;
+      this.drawNpc(ctx, n);
+    }
 
     // Run bob: a small hop mid-step while the sprite glides.
     const bob = this.steppedThisTick ? -Math.sin(this.clock.alpha * Math.PI) * 3 : 0;

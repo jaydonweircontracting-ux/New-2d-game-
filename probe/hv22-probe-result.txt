@@ -7,9 +7,9 @@ PASS
   },
   "s0": {
     "black": 76479,
-    "grass": 25101,
+    "grass": 23276,
     "white": 13,
-    "gold": 0,
+    "gold": 300,
     "dot": {
       "x": 162,
       "y": 162
@@ -32,9 +32,9 @@ PASS
   },
   "sMin": {
     "black": 101311,
-    "grass": 980,
+    "grass": 911,
     "white": 13,
-    "gold": 0,
+    "gold": 12,
     "dot": {
       "x": 170,
       "y": 160

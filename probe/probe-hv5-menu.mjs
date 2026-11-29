@@ -49,6 +49,18 @@ const minimapPixel = (x, y) => page.evaluate(([px, py]) => {
 }, [x, y]);
 const isWhite = (p) => p[0] > 230 && p[1] > 230 && p[2] > 230;
 const isGrass = (p) => p[1] >= 140 && p[1] <= 172; // grass green-channel band (hv7)
+// Minimap ground: grass, water blue, tree/bush dark green, boulder/
+// rock grey, a wild flower's colour, or worn dirt — anything the
+// minimap paints for a tile (a flower can sit on the corner tile).
+const isMinimapGround = (p) => isGrass(p)
+  || (p[2] > 150 && p[2] - p[0] > 80) // water #2a5aaa
+  || (p[1] >= 70 && p[1] <= 130 && p[1] - p[0] > 25) // tree/bush dark green
+  || (Math.abs(p[0] - p[1]) <= 12 && Math.abs(p[1] - p[2]) <= 12 && p[0] >= 90 && p[0] <= 170) // boulder/rock grey
+  || (p[0] > 180 && p[0] - p[1] > 100) // red flower
+  || (p[0] > 200 && p[1] > 180 && p[2] < 120) // yellow flower
+  || (p[0] > 220 && p[1] > 220 && p[2] > 220) // white flower
+  || (p[2] > 120 && p[2] - p[1] > 40) // purple flower
+  || (p[0] > p[1] + 20 && p[0] > 100); // worn dirt
 
 const fails = [];
 // --- (1) Minimap: size, dot centred at spawn, dot still centred after teleport ---
@@ -64,9 +76,9 @@ await page.waitForTimeout(300); // let a frame draw the dot
 const dotSpawn = await minimapPixel(dotCenter.x, dotCenter.y);
 console.log('dot at spawn (66,66):', JSON.stringify(dotSpawn));
 if (!isWhite(dotSpawn)) fails.push(`no white player dot at minimap centre on spawn: ${JSON.stringify(dotSpawn)}`);
-const cornerSpawn = await minimapPixel(4, 4); // window corner should be grass
-console.log('corner grass (4,4):', JSON.stringify(cornerSpawn));
-if (!isGrass(cornerSpawn)) fails.push(`minimap corner is not grass: ${JSON.stringify(cornerSpawn)}`);
+const cornerSpawn = await minimapPixel(4, 4); // window corner should be ground
+console.log('corner ground (4,4):', JSON.stringify(cornerSpawn));
+if (!isMinimapGround(cornerSpawn)) fails.push(`minimap corner is not ground: ${JSON.stringify(cornerSpawn)}`);
 
 // Teleport far away: the dot stays at the centre (the window follows
 // the player), and the corner is still grass.
@@ -76,7 +88,7 @@ const dotNew = await minimapPixel(dotCenter.x, dotCenter.y);
 const cornerNew = await minimapPixel(4, 4);
 console.log('dot after teleport to (10,10): centre (66,66):', JSON.stringify(dotNew), 'corner (4,4):', JSON.stringify(cornerNew));
 if (!isWhite(dotNew)) fails.push(`no white player dot at minimap centre after teleport: ${JSON.stringify(dotNew)}`);
-if (!isGrass(cornerNew)) fails.push(`minimap corner is not grass after teleport: ${JSON.stringify(cornerNew)}`);
+if (!isMinimapGround(cornerNew)) fails.push(`minimap corner is not ground after teleport: ${JSON.stringify(cornerNew)}`);
 await page.screenshot({ path: OUT + 'hv5-minimap.png' });
 
 // --- (2) Menu button opens menu, Resume closes it ---

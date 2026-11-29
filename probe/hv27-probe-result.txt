@@ -1,0 +1,25 @@
+PASS
+{
+  "counts": {
+    "boulders": 7,
+    "rocks": 11,
+    "flowers": 39,
+    "nearBoulder": null
+  },
+  "boulder": {
+    "x": 34,
+    "y": 38
+  },
+  "rock": {
+    "x": 28,
+    "y": 34
+  },
+  "flower": {
+    "x": 32,
+    "y": 30
+  },
+  "wear0": 6,
+  "wear1": 3,
+  "wear2": 2,
+  "errors": []
+}

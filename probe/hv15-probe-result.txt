@@ -4,7 +4,8 @@ PASS
     "Bag",
     "Equipment",
     "Skills",
-    "Stats"
+    "Stats",
+    "Logbook"
   ],
   "bagText": "Your bag is empty.0 items",
   "eqText": "HeadEmptyBodyEmptyLegsEmptyFeetEmptyWeaponEmptyShieldEmptyAmuletEmptyRingEmpty",

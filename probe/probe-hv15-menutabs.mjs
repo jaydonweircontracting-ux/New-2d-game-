@@ -45,10 +45,10 @@ const visibleTab = () => page.evaluate(() => {
   return el ? el.getAttribute('data-content') : null;
 });
 
-// (1) Four tabs.
+// (1) Five tabs.
 const tabs = await page.evaluate(() => [...document.querySelectorAll('#menu-tabs button')].map((b) => b.textContent));
 console.log('tabs:', JSON.stringify(tabs));
-if (JSON.stringify(tabs) !== JSON.stringify(['Bag', 'Equipment', 'Skills', 'Stats'])) fails.push(`tab bar wrong: ${JSON.stringify(tabs)}`);
+if (JSON.stringify(tabs) !== JSON.stringify(['Bag', 'Equipment', 'Skills', 'Stats', 'Logbook'])) fails.push(`tab bar wrong: ${JSON.stringify(tabs)}`);
 
 // Open the menu via the HUD tap.
 await page.click('#hud');

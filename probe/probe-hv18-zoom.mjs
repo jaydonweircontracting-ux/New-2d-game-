@@ -7,9 +7,10 @@
 // extremes — 12/12 grass samples at 0.25x and at 5x (samples kept
 // clear of the player sprite, which is huge at 5x); (5) 0 errors.
 //
-// Grass check (from hv7): G > 110 and G > R + 40. The flat background
-// fill #2c5a24 (G 90) stays excluded; speckle-darkened grass (~125)
-// still counts.
+// Ground check (from hv7, extended): grass, water, vegetation,
+// dirt, and now rocks, boulders and wild flowers — anything the
+// world paints for a tile. The flat background fill #2c5a24 (G 90)
+// stays excluded; speckle-darkened grass (~125) still counts.
 import { createRequire } from 'module';
 const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
 const { chromium } = require('playwright-core');
@@ -56,10 +57,19 @@ const px = (x, y) => page.evaluate(([px, py]) => {
   const d = c.getContext('2d').getImageData(px * 2, py * 2, 1, 1).data;
   return [d[0], d[1], d[2]];
 }, [x, y]);
-const isGrass = (p) => p[1] > 110 && p[1] - p[0] > 40;
+const isGround = (p) => (p[1] > 110 && p[1] - p[0] > 40) // grass
+  || (p[2] > 150 && p[2] - p[1] > 40) // water
+  || (p[1] >= 70 && p[1] <= 130 && p[1] - p[0] > 30) // tree/bush dark green
+  || (p[1] > 175 && p[1] - p[0] > 40) // tuft bright green
+  || (p[0] > p[1] + 20 && p[0] > 100) // dirt
+  || (Math.abs(p[0] - p[1]) <= 12 && Math.abs(p[1] - p[2]) <= 12 && p[0] >= 90 && p[0] <= 170) // boulder/rock grey
+  || (p[0] > 180 && p[0] - p[1] > 100) // red flower
+  || (p[0] > 200 && p[1] > 180 && p[2] < 120) // yellow flower
+  || (p[0] > 220 && p[1] > 220 && p[2] > 220) // white flower
+  || (p[2] > 120 && p[2] - p[1] > 40); // purple flower
 const grassCount = async (points) => {
   let n = 0;
-  for (const [x, y] of points) if (isGrass(await px(x, y))) n++;
+  for (const [x, y] of points) if (isGround(await px(x, y))) n++;
   return n;
 };
 
@@ -106,9 +116,9 @@ await setZoom(5);
 await page.waitForTimeout(300);
 const closeGrass = await grassCount(closePts);
 await page.screenshot({ path: OUT + 'hv18-zoomin.png' });
-console.log('grass at 0.25x:', wideGrass, '/ 12, at 5x:', closeGrass, '/ 12');
-if (wideGrass !== 12) fails.push(`only ${wideGrass}/12 grass at 0.25x zoom-out`);
-if (closeGrass !== 12) fails.push(`only ${closeGrass}/12 grass at 5x zoom-in`);
+console.log('ground at 0.25x:', wideGrass, '/ 12, at 5x:', closeGrass, '/ 12');
+if (wideGrass !== 12) fails.push(`only ${wideGrass}/12 ground at 0.25x zoom-out`);
+if (closeGrass !== 12) fails.push(`only ${closeGrass}/12 ground at 5x zoom-in`);
 
 await browser.close();
 if (errors.length > 0) fails.push('page/console errors: ' + errors.join(' | '));

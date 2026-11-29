@@ -8,10 +8,10 @@
 // player onto the bush tile; (4) a grass tuft does NOT block either;
 // (5) trees read as dark patches on the world map; (6) 0 errors.
 //
-// Tree canopy: outer hsl(122,45%,26%) ≈ rgb(37,96,37), inner
-// hsl(122,50%,36%) ≈ rgb(46,138,46). Sampling the outer ring (11px
-// from the tile centre) reads dark green: G 70-130, G-R > 30.
-// Grass is G 140-172, so a dark-green pixel is a tree, not grass.
+// Tree canopy: leafy crown hsl(122,45%,24%) ≈ rgb(34,89,34), pine
+// hsl(130,48%,28%) ≈ rgb(37,106,37). Sampling 2px above the tile
+// centre reads dark green: G 70-130, G-R > 30. Grass is G 140-172,
+// so a dark-green pixel is a tree, not grass.
 import { createRequire } from 'module';
 const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
 const { chromium } = require('playwright-core');
@@ -117,10 +117,12 @@ else {
   console.log('tree blocking: ended at', JSON.stringify(end), 'facing', JSON.stringify(facing));
   if (end.x !== tree.x - 1 || end.y !== tree.y) fails.push(`tree did not block: player ended at ${JSON.stringify(end)}, tree at ${JSON.stringify(tree)}`);
   if (facing.x !== 1 || facing.y !== 0) fails.push(`facing did not turn toward the tree: ${JSON.stringify(facing)}`);
-  // The tree renders as a dark-green canopy: sample its outer ring
-  // (11 world px east of the tile centre).
+  // The tree renders as a real tree (trunk + canopy): sample the
+  // canopy 2 world px above the tile centre — the leafy crown's main
+  // circle and the pine's middle triangle both cover that point
+  // (dark green), clear of the bright highlight at the very top.
   await page.waitForTimeout(500);
-  const px = await worldPixel(tree.x * 32 + 16 + 11, tree.y * 32 + 16);
+  const px = await worldPixel(tree.x * 32 + 16, tree.y * 32 + 16 - 2);
   console.log('tree canopy pixel:', JSON.stringify(px));
   if (!(px[1] >= 70 && px[1] <= 130 && px[1] - px[0] > 30)) fails.push(`tree canopy is not dark green: ${JSON.stringify(px)}`);
 }
