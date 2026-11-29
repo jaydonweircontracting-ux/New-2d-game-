@@ -21,6 +21,9 @@ const RUN_TILES_PER_TICK = 2;
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
 const ZOOM_STEP = 1.25;
+/** Minimap: 64 tiles x 2px = 128px square. */
+const MINIMAP_SCALE = 2;
+const MINIMAP_PX = 128;
 
 class Game {
   private canvas: HTMLCanvasElement;
@@ -40,6 +43,17 @@ class Game {
   private steppedThisTick = false;
   /** Camera zoom (1 = one world pixel per CSS pixel). Buttons step x1.25. */
   private zoom = 1;
+  /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
+  private runMode = true;
+  /** Options toggles. */
+  private showMinimap = true;
+  private showReadout = true;
+  /** Minimap: the DOM canvas + its context + the pre-rendered grass. */
+  private minimap: HTMLCanvasElement;
+  private minimapCtx: CanvasRenderingContext2D;
+  private minimapGrass: HTMLCanvasElement;
+  /** Current camera view in world pixels (for the minimap viewport rect). */
+  private viewRect = { x: 0, y: 0, w: 0, h: 0 };
 
   private viewW = 0;
   private viewH = 0;
@@ -48,25 +62,23 @@ class Game {
   constructor() {
     const canvas = document.getElementById('game') as HTMLCanvasElement | null;
     const readout = document.getElementById('tick-readout');
-    if (!canvas || !readout) throw new Error('missing game DOM');
+    const minimap = document.getElementById('minimap') as HTMLCanvasElement | null;
+    if (!canvas || !readout || !minimap) throw new Error('missing game DOM');
     const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('no 2d context');
+    const minimapCtx = minimap.getContext('2d');
+    if (!ctx || !minimapCtx) throw new Error('no 2d context');
     this.canvas = canvas;
     this.ctx = ctx;
     this.readout = readout;
+    this.minimap = minimap;
+    this.minimapCtx = minimapCtx;
+    this.minimapGrass = this.buildMinimapGrass();
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
     this.updateReadout();
+    this.wireControls();
 
-    // Zoom buttons (+ / -): tap steps the zoom x1.25, clamped 0.5x..3x.
-    document.querySelectorAll<HTMLButtonElement>('#zoom button[data-zoom]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.setZoom(this.zoom * (btn.dataset.zoom === 'in' ? ZOOM_STEP : 1 / ZOOM_STEP));
-      });
-    });
-
-    // Test hook for the phone probe: read-only state + teleport.
     (window as unknown as { __hv: unknown }).__hv = {
       tick: () => this.clock.tick,
       cycle: () => this.clock.cycle,
@@ -76,6 +88,8 @@ class Game {
       pixel: () => this.playerPixel(),
       zoom: () => this.zoom,
       setZoom: (z: number) => this.setZoom(z),
+      speed: () => (this.runMode ? RUN_TILES_PER_TICK : 1),
+      runMode: () => this.runMode,
       worldSize: () => ({ w: WORLD_W, h: WORLD_H }),
       teleport: (x: number, y: number) => {
         if (!this.world.inside(x, y)) return false;
@@ -86,6 +100,103 @@ class Game {
     };
 
     requestAnimationFrame((t) => this.frame(t));
+  }
+
+  /** Wire the zoom, menu and options buttons + the overlay panels. */
+  private wireControls(): void {
+    // Zoom buttons (+ / -): tap steps the zoom x1.25, clamped 0.5x..3x.
+    document.querySelectorAll<HTMLButtonElement>('#zoom button[data-zoom]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setZoom(this.zoom * (btn.dataset.zoom === 'in' ? ZOOM_STEP : 1 / ZOOM_STEP));
+      });
+    });
+
+    const overlay = document.getElementById('overlay') as HTMLElement | null;
+    const menuPanel = document.getElementById('menu-panel') as HTMLElement | null;
+    const optionsPanel = document.getElementById('options-panel') as HTMLElement | null;
+    if (!overlay || !menuPanel || !optionsPanel) return;
+    const showOverlay = (panel: 'menu' | 'options') => {
+      overlay.hidden = false;
+      menuPanel.hidden = panel !== 'menu';
+      optionsPanel.hidden = panel !== 'options';
+    };
+    const hideOverlay = () => {
+      overlay.hidden = true;
+    };
+    document.querySelectorAll<HTMLButtonElement>('#menubtns button[data-panel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        showOverlay(btn.dataset.panel === 'options' ? 'options' : 'menu');
+      });
+    });
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) hideOverlay();
+    });
+    document.getElementById('menu-resume')?.addEventListener('click', hideOverlay);
+    document.getElementById('menu-options')?.addEventListener('click', () => showOverlay('options'));
+    document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
+
+    // Options toggles — every one wires to real state and updates its label.
+    const speedBtn = document.getElementById('opt-speed') as HTMLButtonElement | null;
+    speedBtn?.addEventListener('click', () => {
+      this.runMode = !this.runMode;
+      speedBtn.textContent = this.runMode ? 'Movement: Run (2/tick)' : 'Movement: Walk (1/tick)';
+    });
+    const minimapBtn = document.getElementById('opt-minimap') as HTMLButtonElement | null;
+    minimapBtn?.addEventListener('click', () => {
+      this.showMinimap = !this.showMinimap;
+      this.minimap.style.display = this.showMinimap ? '' : 'none';
+      minimapBtn.textContent = this.showMinimap ? 'Minimap: On' : 'Minimap: Off';
+    });
+    const readoutBtn = document.getElementById('opt-readout') as HTMLButtonElement | null;
+    readoutBtn?.addEventListener('click', () => {
+      this.showReadout = !this.showReadout;
+      this.readout.style.display = this.showReadout ? '' : 'none';
+      readoutBtn.textContent = this.showReadout ? 'Tick readout: On' : 'Tick readout: Off';
+    });
+  }
+
+  /** Pre-render the minimap grass once: 64x64 tiles at 2px each. */
+  private buildMinimapGrass(): HTMLCanvasElement {
+    const c = document.createElement('canvas');
+    c.width = MINIMAP_PX;
+    c.height = MINIMAP_PX;
+    const g = c.getContext('2d');
+    if (!g) return c;
+    for (let ty = 0; ty < WORLD_H; ty++) {
+      for (let tx = 0; tx < WORLD_W; tx++) {
+        const v = World.hash(tx, ty);
+        const light = 42 + Math.floor(v * 8) - 4;
+        g.fillStyle = `hsl(108, 46%, ${light}%)`;
+        g.fillRect(tx * MINIMAP_SCALE, ty * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
+      }
+    }
+    return c;
+  }
+
+  /** Draw the minimap: grass + viewport rect + player dot. */
+  private drawMinimap(): void {
+    if (!this.showMinimap) return;
+    const g = this.minimapCtx;
+    g.clearRect(0, 0, MINIMAP_PX, MINIMAP_PX);
+    g.drawImage(this.minimapGrass, 0, 0);
+    // Viewport rectangle (what the main view shows right now).
+    g.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    g.lineWidth = 1;
+    g.strokeRect(
+      (this.viewRect.x / TILE) * MINIMAP_SCALE,
+      (this.viewRect.y / TILE) * MINIMAP_SCALE,
+      (this.viewRect.w / TILE) * MINIMAP_SCALE,
+      (this.viewRect.h / TILE) * MINIMAP_SCALE,
+    );
+    // Player dot.
+    const cx = (this.tile.x + 0.5) * MINIMAP_SCALE;
+    const cy = (this.tile.y + 0.5) * MINIMAP_SCALE;
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.arc(cx, cy, 3, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+    g.stroke();
   }
 
   private resize(): void {
@@ -113,12 +224,13 @@ class Game {
     const dir = this.input.dir;
     this.steppedThisTick = false;
     if (dir) {
-      // RuneScape run speed: 2 tiles per 600ms tick. The render anchor
+      // Run speed: 2 tiles per 600ms tick (walk: 1). The render anchor
       // is the tile before this tick's movement, so the glide spans
-      // both tiles smoothly. Near an edge, move 1 if the 2nd is outside.
+      // the stepped tiles smoothly. Near an edge, move 1 if the 2nd is outside.
       const start = { ...this.tile };
       let moved = false;
-      for (let s = 0; s < RUN_TILES_PER_TICK; s++) {
+      const tiles = this.runMode ? RUN_TILES_PER_TICK : 1;
+      for (let s = 0; s < tiles; s++) {
         const nx = this.tile.x + dir.x;
         const ny = this.tile.y + dir.y;
         // World edges stop the player from walking off.
@@ -179,6 +291,7 @@ class Game {
     // If the viewport (at this zoom) is wider than the world, centre it.
     if (this.world.pixelWidth < visW) camX = (this.world.pixelWidth - visW) / 2;
     if (this.world.pixelHeight < visH) camY = (this.world.pixelHeight - visH) / 2;
+    this.viewRect = { x: camX, y: camY, w: visW, h: visH };
 
     // World-space transform: everything below draws in world pixels.
     ctx.setTransform(this.dpr * this.zoom, 0, 0, this.dpr * this.zoom, -camX * this.dpr * this.zoom, -camY * this.dpr * this.zoom);
@@ -189,6 +302,8 @@ class Game {
     // Run bob: a small hop mid-step while the sprite glides.
     const bob = this.steppedThisTick ? -Math.sin(this.clock.alpha * Math.PI) * 3 : 0;
     this.drawPlayer(ctx, p.x, p.y + bob);
+
+    this.drawMinimap();
   }
 
   /** Original blocky character, drawn from canvas rects. ~24×28px. */

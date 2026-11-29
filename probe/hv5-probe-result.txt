@@ -1,0 +1,54 @@
+PASS
+{
+  "mm": {
+    "w": 128,
+    "h": 128,
+    "shown": true
+  },
+  "dotSpawn": [
+    255,
+    255,
+    255,
+    255
+  ],
+  "dotNew": [
+    255,
+    255,
+    255,
+    255
+  ],
+  "dotOld": [
+    79,
+    160,
+    59,
+    255
+  ],
+  "menuOpen": {
+    "overlay": true,
+    "menu": true,
+    "options": false
+  },
+  "optOpen": {
+    "overlay": true,
+    "menu": false,
+    "options": true
+  },
+  "sRun": {
+    "tile": {
+      "x": 32,
+      "y": 32
+    },
+    "speed": 2,
+    "runMode": true
+  },
+  "sWalk": {
+    "tile": {
+      "x": 32,
+      "y": 32
+    },
+    "speed": 1,
+    "runMode": false
+  },
+  "walkDx": 2,
+  "errors": []
+}
