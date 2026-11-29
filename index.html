@@ -19,7 +19,7 @@
         display: flex; flex-direction: column; gap: 6px; z-index: 10;
       }
       #hud {
-        width: 190px; color: #fff;
+        width: 130px; color: #fff;
         background: rgba(0, 0, 0, 0.45); padding: 8px 10px; border-radius: 8px;
       }
       #hud-name {
@@ -43,7 +43,8 @@
       #tick-readout {
         color: #fff; font-size: 12px; line-height: 1.4;
         background: rgba(0, 0, 0, 0.45); padding: 4px 8px; border-radius: 6px;
-        pointer-events: none; letter-spacing: 0.02em; align-self: flex-start;
+        pointer-events: none; letter-spacing: 0.02em; align-self: flex-end;
+        white-space: nowrap;
       }
       #dpad {
         position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
@@ -134,9 +135,9 @@
         <div class="bar hp"><div class="fill" id="hp-fill" style="width: 100%"></div><span id="hp-text">100/100</span></div>
         <div class="bar xp"><div class="fill" id="xp-fill" style="width: 0%"></div><span id="xp-text">0/100 XP</span></div>
       </div>
-      <div id="tick-readout">HOLLOWVALE · tick 0 · tile (32, 32)</div>
     </div>
     <div id="controls">
+      <div id="tick-readout">HOLLOWVALE · tick 0 · tile (32, 32)</div>
       <canvas id="minimap" width="128" height="128"></canvas>
       <div id="menubtns">
         <button data-panel="menu" aria-label="Menu">☰</button>
