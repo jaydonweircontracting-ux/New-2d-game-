@@ -50,6 +50,13 @@ interface ItemStack {
   count: number;
 }
 
+/** What an item is: its weight (per unit) and, for food, how much
+ * hunger one unit restores when eaten. */
+const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number }> = {
+  wood: { name: 'Wood', weight: 2 },
+  berry: { name: 'Berry', weight: 0.1, hunger: 15 },
+};
+
 interface SaveData {
   version: 1;
   seed: number;
@@ -68,6 +75,8 @@ interface SaveData {
     items: ItemStack[];
     hands: { left: ItemStack | null; right: ItemStack | null };
     eve: { tile: Vec; facing: Dir; favor: number };
+    hunger: number;
+    thirst: number;
     equipment: Record<string, string | null>;
     runMode: boolean;
     showMinimap: boolean;
@@ -158,6 +167,10 @@ class Game {
   private stats: Stats = { str: 0, dex: 0, con: 0, int: 0, wis: 0, luck: 0 };
   /** Stat points still unspent (from the creator's 15). */
   private pointsLeft = CREATOR_POINTS;
+  /** Hunger (0-100) and thirst (0-100). Both start full and drain
+   * slowly as the ticks pass; at 0 the body starts taking damage. */
+  private hunger = 100;
+  private thirst = 100;
   /** Bag contents — stacks of real items (wood from chopping trees). */
   private items: ItemStack[] = [];
   /** What each hand holds — two slots, like a hotbar with two slots.
@@ -187,8 +200,8 @@ class Game {
     { name: 'Fishing', level: 1, xp: 0 },
     { name: 'Cooking', level: 1, xp: 0 },
   ];
-  /** Which menu tab is open (bag / equipment / skills / stats / logbook). */
-  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'logbook' = 'bag';
+  /** Which menu tab is open (bag / equipment / skills / stats / body / logbook). */
+  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' = 'bag';
   /** People you have met (shown in the logbook). Empty for now — no
    * NPCs exist yet; the first will be Eve, added separately. */
   private npcs: Npc[] = [];
@@ -269,6 +282,97 @@ class Game {
     this.addItem(stack.id, stack.name, stack.count);
     this.renderHands();
     return true;
+  }
+
+  /** The weight of one unit of an item (0 if unknown). */
+  private static itemWeight(id: string): number {
+    return ITEM_DEFS[id]?.weight ?? 0;
+  }
+
+  /** How much hunger one unit of an item restores (0 if not food). */
+  private static itemHunger(id: string): number {
+    return ITEM_DEFS[id]?.hunger ?? 0;
+  }
+
+  /** The weight of a whole stack. */
+  private static stackWeight(s: ItemStack): number {
+    return Game.itemWeight(s.id) * s.count;
+  }
+
+  /** The weight of everything in the bag. */
+  private bagWeight(): number {
+    return this.items.reduce((n, s) => n + Game.stackWeight(s), 0);
+  }
+
+  /** The weight of what both hands hold. */
+  private handsWeight(): number {
+    return (this.hands.left ? Game.stackWeight(this.hands.left) : 0)
+      + (this.hands.right ? Game.stackWeight(this.hands.right) : 0);
+  }
+
+  /** Everything you carry (bag + hands). */
+  private carriedWeight(): number {
+    return this.bagWeight() + this.handsWeight();
+  }
+
+  /** How much you can carry: 20 + 5 per Strength. Strength finally
+   * does something — a strong character hauls more wood. */
+  private maxCarry(): number {
+    return 20 + this.stats.str * 5;
+  }
+
+  /** True when you carry more than your Strength allows. */
+  private isOverencumbered(): boolean {
+    return this.carriedWeight() > this.maxCarry();
+  }
+
+  /** Eat one unit of a food item from the bag. Restores hunger.
+   * Returns false if it is not in the bag or is not food. */
+  eatItem(itemId: string): boolean {
+    if (Game.itemHunger(itemId) <= 0) return false;
+    const stack = this.items.find((s) => s.id === itemId);
+    if (!stack || stack.count <= 0) return false;
+    stack.count -= 1;
+    if (stack.count <= 0) this.items.splice(this.items.indexOf(stack), 1);
+    this.hunger = Math.min(100, this.hunger + Game.itemHunger(itemId));
+    this.updateHud();
+    return true;
+  }
+
+  /** Drink from water at (tx, ty): you must be within 2 tiles.
+   * Restores 20 thirst. Returns false if it is not water or is
+   * out of reach. */
+  drinkAt(tx: number, ty: number): boolean {
+    if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
+    if (!World.isWater(tx, ty)) return false;
+    this.thirst = Math.min(100, this.thirst + 20);
+    this.updateHud();
+    return true;
+  }
+
+  /** Gather a berry from a bush at (tx, ty): you must be within 2
+   * tiles. A bush gives 1 berry (a berry restores 15 hunger when
+   * eaten). Returns false if it is not a bush or is out of reach. */
+  gatherBerry(tx: number, ty: number): boolean {
+    if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
+    if (!World.isBush(tx, ty)) return false;
+    this.addItem('berry', 'Berry', 1);
+    return true;
+  }
+
+  /** What is wrong with your body, by body part. Computed from real
+   * state: starving (hunger 0) hurts the torso, dehydrated
+   * (thirst 0) hurts the head, and carrying too much strains both
+   * legs. Empty when you are healthy. */
+  private ailments(): { part: string; ailment: string }[] {
+    const out: { part: string; ailment: string }[] = [];
+    if (this.hunger <= 0) out.push({ part: 'Torso', ailment: 'Starving — eat something' });
+    if (this.thirst <= 0) out.push({ part: 'Head', ailment: 'Dehydrated — drink some water' });
+    if (this.isOverencumbered()) {
+      out.push({ part: 'Left Leg', ailment: 'Overencumbered — moving slowly' });
+      out.push({ part: 'Right Leg', ailment: 'Overencumbered — moving slowly' });
+    }
+    return out;
   }
 
   /** Chop the tree at (tx, ty): the player must be within 2 tiles.
@@ -459,6 +563,8 @@ class Game {
           right: this.hands.right ? { ...this.hands.right } : null,
         },
         eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor },
+        hunger: this.hunger,
+        thirst: this.thirst,
         equipment: { ...this.equipment },
         runMode: this.runMode,
         showMinimap: this.showMinimap,
@@ -484,6 +590,10 @@ class Game {
     const hpText = document.getElementById('hp-text');
     const xpFill = document.getElementById('xp-fill') as HTMLElement | null;
     const xpText = document.getElementById('xp-text');
+    const hungerFill = document.getElementById('hunger-fill') as HTMLElement | null;
+    const hungerText = document.getElementById('hunger-text');
+    const thirstFill = document.getElementById('thirst-fill') as HTMLElement | null;
+    const thirstText = document.getElementById('thirst-text');
     if (nameEl) nameEl.textContent = this.name;
     if (levelEl) levelEl.textContent = `Lv ${this.level}`;
     if (hpFill) hpFill.style.width = `${(this.hp / this.maxHp) * 100}%`;
@@ -491,6 +601,10 @@ class Game {
     const need = Game.xpForLevel(this.level);
     if (xpFill) xpFill.style.width = `${(this.xp / need) * 100}%`;
     if (xpText) xpText.textContent = `${this.xp}/${need} XP`;
+    if (hungerFill) hungerFill.style.width = `${this.hunger}%`;
+    if (hungerText) hungerText.textContent = `${this.hunger}`;
+    if (thirstFill) thirstFill.style.width = `${this.thirst}%`;
+    if (thirstText) thirstText.textContent = `${this.thirst}`;
   }
 
   /** Render the four menu tabs from real state. Nothing here is faked:
@@ -503,20 +617,33 @@ class Game {
       const el = document.querySelector(`#menu-tab-content > div[data-content="${tab}"]`);
       if (el) el.innerHTML = html;
     };
-    // Bag: real items with counts. Tapping Left / Right puts the
-    // whole stack into that hand (swapping what was there back).
+    // Bag: real items with counts and weights. Tapping Left / Right
+    // puts the whole stack into that hand (swapping what was there
+    // back). Food has an Eat button (one unit, restores hunger).
+    const fmtW = (w: number) => (Math.round(w * 10) / 10).toFixed(1);
     set('bag', this.items.length === 0
       ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
-      : this.items.map((it) => `<div class="tab-row"><span>${esc(it.name)} ×${it.count}</span><span class="bag-equip"><button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button></span></div>`).join('')
-        + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · tap Left or Right to put a stack in that hand</div>`);
-    // Equipment.
+      : this.items.map((it) => {
+          const eat = Game.itemHunger(it.id) > 0
+            ? `<button data-eat="${it.id}">Eat +${Game.itemHunger(it.id)}</button>` : '';
+          return `<div class="tab-row"><span>${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><span class="bag-equip">${eat}<button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button></span></div>`;
+        }).join('')
+        + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap Left or Right to put a stack in that hand</div>`);
+    // Equipment: the 8 slots (all empty for now) + the two hands,
+    // each with its weight, and the equipped total.
     const slotLabel: Record<string, string> = {
       head: 'Head', body: 'Body', legs: 'Legs', feet: 'Feet',
       weapon: 'Weapon', shield: 'Shield', amulet: 'Amulet', ring: 'Ring',
     };
-    set('equipment', Object.entries(this.equipment).map(([slot, item]) =>
+    const equipRows = Object.entries(this.equipment).map(([slot, item]) =>
       `<div class="tab-row"><span>${slotLabel[slot] ?? slot}</span><span>${item ? esc(item) : '<span class="muted">Empty</span>'}</span></div>`,
-    ).join(''));
+    ).join('');
+    const handRow = (hand: 'left' | 'right', label: string) => {
+      const s = this.hands[hand];
+      return `<div class="tab-row"><span>${label} hand</span><span>${s ? `${esc(s.name)} ×${s.count} <span class="muted">${fmtW(Game.stackWeight(s))}</span>` : '<span class="muted">Empty</span>'}</span></div>`;
+    };
+    set('equipment', equipRows + handRow('left', 'Left') + handRow('right', 'Right')
+      + `<div class="tab-note">Equipped: ${fmtW(this.handsWeight())} · carried: ${fmtW(this.carriedWeight())} / ${this.maxCarry()}</div>`);
     // Skills.
     set('skills', this.skills.map((s) => {
       const need = Game.xpForLevel(s.level);
@@ -530,7 +657,23 @@ class Game {
     };
     set('stats', Object.entries(this.stats).map(([key, val]) =>
       `<div class="tab-row"><span>${statLabel[key] ?? key}</span><span>${val}</span></div>`,
-    ).join('') + `<div class="tab-note">${this.pointsLeft} point${this.pointsLeft === 1 ? '' : 's'} left to spend.<br>Stats don't change anything yet.</div>`);
+    ).join('') + `<div class="tab-note">${this.pointsLeft} point${this.pointsLeft === 1 ? '' : 's'} left to spend.<br>Strength sets how much you can carry (${this.maxCarry()}).</div>`);
+    // Body: hunger and thirst, then every body part and what ails
+    // it (if anything). Healthy parts say so; a part with an
+    // ailment says what is wrong and what fixes it.
+    const ailByPart = new Map(this.ailments().map((a) => [a.part, a.ailment]));
+    const parts = ['Head', 'Torso', 'Left Arm', 'Right Arm', 'Left Leg', 'Right Leg'];
+    const bar = (label: string, v: number, cls: string) => {
+      const pct = Math.min(100, Math.max(0, v));
+      return `<div class="tab-row"><span>${label}</span><span class="skill-right">${v}/100<span class="mini-bar"><span class="fill ${cls}" style="width: ${pct}%"></span></span></span></div>`;
+    };
+    set('body',
+      bar('Hunger', this.hunger, 'hunger-fill') + bar('Thirst', this.thirst, 'thirst-fill')
+      + parts.map((p) => {
+          const a = ailByPart.get(p);
+          return `<div class="tab-row"><span>${p}</span><span>${a ? `<span class="warn">${esc(a)}</span>` : '<span class="muted">Healthy</span>'}</span></div>`;
+        }).join('')
+      + `<div class="tab-note">Carried: ${fmtW(this.carriedWeight())} / ${this.maxCarry()}${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Hunger and thirst drain as you walk. At 0 you lose 1 HP per tick. Eat berries from bushes; drink from rivers and the sea.</div>`);
     // Logbook.
     set('logbook', this.npcs.filter((n) => n.met).length === 0
       ? '<div class="tab-note">No one met yet.<br>Explore the valley and talk to the people you find.</div>'
@@ -604,6 +747,8 @@ class Game {
       } else {
         this.placeEve();
       }
+      this.hunger = typeof p.hunger === 'number' ? p.hunger : 100;
+      this.thirst = typeof p.thirst === 'number' ? p.thirst : 100;
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -708,6 +853,18 @@ class Game {
       equipHand: (hand: 'left' | 'right', itemId: string) => this.equipHand(hand, itemId),
       unequipHand: (hand: 'left' | 'right') => this.unequipHand(hand),
       wood: () => this.itemCount('wood'),
+      hunger: () => this.hunger,
+      thirst: () => this.thirst,
+      setHunger: (n: number) => { this.hunger = Math.max(0, Math.min(100, n)); this.updateHud(); },
+      setThirst: (n: number) => { this.thirst = Math.max(0, Math.min(100, n)); this.updateHud(); },
+      bagWeight: () => this.bagWeight(),
+      carriedWeight: () => this.carriedWeight(),
+      maxCarry: () => this.maxCarry(),
+      isOverencumbered: () => this.isOverencumbered(),
+      ailments: () => this.ailments().map((a) => ({ ...a })),
+      eatItem: (id: string) => this.eatItem(id),
+      drinkAt: (x: number, y: number) => this.drinkAt(x, y),
+      gatherBerry: (x: number, y: number) => this.gatherBerry(x, y),
       treeHpAt: (x: number, y: number) => World.treeHpAt(x, y),
       chopAt: (x: number, y: number) => this.chopAt(x, y),
       eve: () => ({ tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor }),
@@ -750,11 +907,11 @@ class Game {
     const hideOverlay = () => {
       overlay.hidden = true;
     };
-    // Menu tabs (Bag / Equipment / Skills / Stats / Logbook) switch the
-    // content inside the menu panel.
+    // Menu tabs (Bag / Equipment / Skills / Stats / Body / Logbook)
+    // switch the content inside the menu panel.
     document.querySelectorAll<HTMLButtonElement>('#menu-tabs button[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats' | 'logbook';
+        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook';
         document.querySelectorAll<HTMLButtonElement>('#menu-tabs button').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
@@ -824,8 +981,14 @@ class Game {
       });
     }
     // Bag equip buttons: tap Left / Right on an item row to put that
-    // stack in the hand (delegated — the rows re-render).
+    // stack in the hand, or Eat on a food item (delegated — the rows
+    // re-render).
     document.getElementById('menu-tab-content')?.addEventListener('click', (e) => {
+      const eatBtn = (e.target as HTMLElement).closest('button[data-eat]') as HTMLButtonElement | null;
+      if (eatBtn && eatBtn.dataset.eat) {
+        if (this.eatItem(eatBtn.dataset.eat)) this.renderMenuTab();
+        return;
+      }
       const btn = (e.target as HTMLElement).closest('button[data-equip]') as HTMLButtonElement | null;
       if (!btn) return;
       const hand = btn.dataset.hand as 'left' | 'right';
@@ -834,9 +997,10 @@ class Game {
       if (this.equipHand(hand, itemId)) this.renderMenuTab();
     });
     // Tapping the world: a tree within 2 tiles gets chopped (1 wood
-    // + Woodcutting XP per hit), Eve within 2 tiles gets talked to.
-    // The tap's screen point converts back to a world tile (inverse
-    // of the render transform).
+    // + Woodcutting XP per hit), Eve within 2 tiles gets talked to,
+    // water within 2 tiles gets drunk from (+20 thirst), and a bush
+    // within 2 tiles gives a berry. The tap's screen point converts
+    // back to a world tile (inverse of the render transform).
     this.canvas.addEventListener('click', (e) => {
       const p = this.playerPixel();
       const visW = this.viewW / this.zoom;
@@ -851,7 +1015,9 @@ class Game {
         this.talkToEve();
         return;
       }
-      if (World.isTree(tx, ty)) this.chopAt(tx, ty);
+      if (World.isTree(tx, ty)) { this.chopAt(tx, ty); return; }
+      if (World.isWater(tx, ty)) { this.drinkAt(tx, ty); return; }
+      if (World.isBush(tx, ty)) this.gatherBerry(tx, ty);
     });
 
     // Options toggles — every one wires to real state and updates its label.
@@ -1066,11 +1232,10 @@ class Game {
     if (dir) {
       // Face the direction you're trying to walk, even if the step is blocked.
       this.facing = dir;
-      // Run speed: 2 tiles per 600ms tick (walk: 1). There is no
-      // border any more: stepping somewhere new generates its chunk.
-      // A sanity bound keeps coordinates in float-safe range.
+      // Run speed: 2 tiles per 600ms tick (walk: 1). Carrying more
+      // than your Strength allows forces walk speed (overencumbered).
       let moved = false;
-      const tiles = this.runMode ? RUN_TILES_PER_TICK : 1;
+      const tiles = this.runMode && !this.isOverencumbered() ? RUN_TILES_PER_TICK : 1;
       for (let s = 0; s < tiles; s++) {
         const nx = this.tile.x + dir.x;
         const ny = this.tile.y + dir.y;
@@ -1117,6 +1282,17 @@ class Game {
     // Regrowth: every 60 ticks (36s) each worn tile loses one pass of
     // wear, so a path nobody walks slowly turns back to grass.
     if (this.clock.tick % WEAR_DECAY_TICKS === 0) this.world.decayWear();
+    // Hunger and thirst drain slowly: hunger -1 every 12 ticks
+    // (~7s), thirst -1 every 10 ticks (~6s). At 0 the body takes
+    // 1 damage per tick (starving / dehydrated), but HP stops at 1
+    // — there is no death yet, just a body that needs food and water.
+    if (this.clock.tick % 12 === 0) this.hunger = Math.max(0, this.hunger - 1);
+    if (this.clock.tick % 10 === 0) this.thirst = Math.max(0, this.thirst - 1);
+    if ((this.hunger <= 0 || this.thirst <= 0) && this.hp > 1) {
+      this.hp = Math.max(1, this.hp - 1);
+      this.updateHud();
+    }
+    if (this.clock.tick % 10 === 0) this.updateHud();
     // Eve follows you (she never blocks you).
     this.eveFollow();
     // Readout updates every tick so the tick number never goes stale

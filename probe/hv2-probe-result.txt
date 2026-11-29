@@ -19,7 +19,7 @@ PASS
       "y": 32
     },
     "pixel": {
-      "x": 1137.7813333333334,
+      "x": 1135.1093333333333,
       "y": 1040
     },
     "readout": "HOLLOWVALE · tile (36, 32)"
@@ -147,7 +147,7 @@ PASS
       }
     },
     {
-      "tick": 5,
+      "tick": 6,
       "tile": {
         "x": 36,
         "y": 32
@@ -247,7 +247,7 @@ PASS
     }
   ],
   "beforeTouch": {
-    "tick": 7,
+    "tick": 8,
     "tile": {
       "x": 36,
       "y": 32
@@ -259,13 +259,13 @@ PASS
     "readout": "HOLLOWVALE · tile (36, 32)"
   },
   "afterTouch": {
-    "tick": 10,
+    "tick": 11,
     "tile": {
       "x": 42,
       "y": 32
     },
     "pixel": {
-      "x": 1330.7382907928888,
+      "x": 1331.5365894317038,
       "y": 1040
     },
     "readout": "HOLLOWVALE · tile (42, 32)"

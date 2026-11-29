@@ -48,7 +48,7 @@ const visibleTab = () => page.evaluate(() => {
 // (1) Five tabs.
 const tabs = await page.evaluate(() => [...document.querySelectorAll('#menu-tabs button')].map((b) => b.textContent));
 console.log('tabs:', JSON.stringify(tabs));
-if (JSON.stringify(tabs) !== JSON.stringify(['Bag', 'Equipment', 'Skills', 'Stats', 'Logbook'])) fails.push(`tab bar wrong: ${JSON.stringify(tabs)}`);
+if (JSON.stringify(tabs) !== JSON.stringify(['Bag', 'Equipment', 'Skills', 'Stats', 'Body', 'Logbook'])) fails.push(`tab bar wrong: ${JSON.stringify(tabs)}`);
 
 // Open the menu via the HUD tap.
 await page.click('#hud');
@@ -71,7 +71,7 @@ console.log('equipment text:', JSON.stringify(eqText));
 for (const slot of ['Head', 'Body', 'Legs', 'Feet', 'Weapon', 'Shield', 'Amulet', 'Ring']) {
   if (!eqText || !eqText.includes(slot)) fails.push(`equipment missing slot ${slot}`);
 }
-if (!eqText || (eqText.match(/Empty/g) || []).length !== 8) fails.push(`equipment should show 8 Empty slots: ${JSON.stringify(eqText)}`);
+if (!eqText || (eqText.match(/Empty/g) || []).length !== 10) fails.push(`equipment should show 8 Empty slots + 2 Empty hands: ${JSON.stringify(eqText)}`);
 const eqState = await page.evaluate(() => window.__hv.equipment());
 if (Object.values(eqState).some((v) => v !== null)) fails.push(`equipment state not all empty: ${JSON.stringify(eqState)}`);
 

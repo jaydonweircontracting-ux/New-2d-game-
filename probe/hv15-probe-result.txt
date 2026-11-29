@@ -5,12 +5,13 @@ PASS
     "Equipment",
     "Skills",
     "Stats",
+    "Body",
     "Logbook"
   ],
   "bagText": "Your bag is empty.0 items",
-  "eqText": "HeadEmptyBodyEmptyLegsEmptyFeetEmptyWeaponEmptyShieldEmptyAmuletEmptyRingEmpty",
+  "eqText": "HeadEmptyBodyEmptyLegsEmptyFeetEmptyWeaponEmptyShieldEmptyAmuletEmptyRingEmptyLeft handEmptyRight handEmptyEquipped: 0.0 · carried: 0.0 / 20",
   "skText": "AttackLv 10/100 XPStrengthLv 10/100 XPDefenceLv 10/100 XPMagicLv 10/100 XPMiningLv 10/100 XPWoodcuttingLv 10/100 XPFishingLv 10/100 XPCookingLv 10/100 XPNothing trains skills yet — they only rise from real actions.",
-  "stText": "Strength0Dexterity0Constitution0Intelligence0Wisdom0Luck015 points left to spend.Stats don't change anything yet.",
+  "stText": "Strength0Dexterity0Constitution0Intelligence0Wisdom0Luck015 points left to spend.Strength sets how much you can carry (20).",
   "stState": {
     "str": 0,
     "dex": 0,
