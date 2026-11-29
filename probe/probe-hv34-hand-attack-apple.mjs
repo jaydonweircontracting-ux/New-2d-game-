@@ -148,6 +148,49 @@ if (!(applePx[0] > 200 && applePx[1] > 150 && applePx[1] - applePx[2] > 80)) {
 // Walk onto it: it does NOT auto-pickup — the Pickup button pops
 // up instead. Tap Pickup and it goes into your bag.
 const appleTile = await page.evaluate(() => window.__hv.goldenAppleTile());
+// The button appears when you are NEAR the apple (within 2 tiles),
+// not only when you stand on it. From the spawn you are 2 tiles
+// away, so it should already show.
+await page.evaluate(() => window.__hv.teleport(32, 32));
+await page.waitForTimeout(600);
+const near = await page.evaluate(() => ({
+  taken: window.__hv.goldenAppleTaken(),
+  pickupVisible: !document.querySelector('#apple-pickup').hidden,
+}));
+console.log('near the apple (2 tiles):', JSON.stringify(near));
+if (near.taken) fails.push('the golden apple should not be taken at the start');
+if (!near.pickupVisible) fails.push('the Pickup button should show when you are near the apple (within 2 tiles)');
+// Far away it hides.
+await page.evaluate(() => window.__hv.teleport(50, 32));
+await page.waitForTimeout(600);
+const far = await page.evaluate(() => ({ pickupVisible: !document.querySelector('#apple-pickup').hidden }));
+console.log('far from the apple:', JSON.stringify(far));
+if (far.pickupVisible) fails.push('the Pickup button should hide when you are far from the apple');
+// Tapping the apple picks it up when in range (2 tiles away).
+await page.evaluate(() => window.__hv.teleport(32, 32));
+await page.waitForTimeout(600);
+const applePos = await page.evaluate(() => {
+  const p = window.__hv.pixel();
+  const a = window.__hv.goldenAppleTile();
+  return {
+    x: 195 + ((a.x + 0.5) * 32 - p.x) * window.__hv.zoom(),
+    y: 422 + ((a.y + 0.5) * 32 - p.y) * window.__hv.zoom(),
+  };
+});
+await page.touchscreen.tap(applePos.x, applePos.y);
+await page.waitForTimeout(400);
+const tapped = await page.evaluate(() => ({
+  taken: window.__hv.goldenAppleTaken(),
+  bag: window.__hv.bag().find((s) => s.id === 'goldenApple')?.count ?? 0,
+}));
+console.log('after tapping the apple from 2 tiles:', JSON.stringify(tapped));
+if (!tapped.taken) fails.push('tapping the golden apple within 2 tiles should pick it up');
+if (tapped.bag !== 1) fails.push(`the golden apple should be in the bag after tapping it, got ${tapped.bag}`);
+// Fresh game: standing on it does not auto-pickup; the Pickup
+// button takes it.
+await page.goto(BASE, { waitUntil: 'load' });
+await page.waitForFunction(() => window.__hv && document.querySelector('#game'), null, { timeout: 10000 });
+await page.waitForTimeout(500);
 await page.evaluate(([tx, ty]) => window.__hv.teleport(tx, ty), [appleTile.x, appleTile.y]);
 await page.waitForTimeout(800);
 const onTop = await page.evaluate(() => ({

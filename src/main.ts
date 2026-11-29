@@ -415,16 +415,20 @@ class Game {
     return true;
   }
 
-  /** The Pickup button: it pops up only while you stand on the
-   * golden apple's tile (and the apple is still there). Walking
-   * onto it does NOT pick it up on its own — you tap Pickup, or
-   * tap the apple itself. */
+  /** The Pickup button: it pops up while you are near the golden
+   * apple (within 2 tiles — the same range as tapping the apple
+   * itself) and the apple is still there. It hides while a menu or
+   * dialogue panel is open, so it never sits on top of a button.
+   * Walking onto the apple does NOT pick it up on its own — you
+   * tap Pickup, or tap the apple. */
   private syncApplePickupButton(): void {
     const btn = document.getElementById('apple-pickup') as HTMLButtonElement | null;
     if (!btn) return;
-    const onTop = !this.goldenAppleTaken
-      && this.tile.x === Game.GOLDEN_APPLE_TILE.x && this.tile.y === Game.GOLDEN_APPLE_TILE.y;
-    if (btn.hidden === onTop) btn.hidden = !onTop;
+    const overlayOpen = !(document.getElementById('overlay') as HTMLElement | null)?.hidden;
+    const a = Game.GOLDEN_APPLE_TILE;
+    const near = !overlayOpen && !this.goldenAppleTaken
+      && Math.max(Math.abs(a.x - this.tile.x), Math.abs(a.y - this.tile.y)) <= 2;
+    if (btn.hidden === near) btn.hidden = !near;
   }
 
   /** Give Eve the golden apple (from your bag or a hand). Her favor
