@@ -492,7 +492,11 @@ class Game {
    * linger 2–8 ticks at each stop, then pick another. They turn to
    * face where they walk, and they glide like you do (the v34 fix:
    * the glide anchors at the last rendered position). They never
-   * walk away while you are talking to them. */
+   * walk away while you are talking to them. When they do NOT step
+   * this tick, the render anchor is pinned to their tile — without
+   * that, drawEve keeps interpolating prevTile -> tile every tick
+   * and they flash back to the tile they came from, over and over
+   * (the same pin your own walk has in onTick). */
   private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number }, self: 'eve' | 'kid'): void {
     // Do not walk away mid-conversation. (The overlay's hidden flag
     // is the real indicator a panel is showing: hideOverlayPanel
@@ -500,14 +504,15 @@ class Game {
     // it was, so a panel flag alone reads stale.)
     const overlay = document.getElementById('overlay');
     const panel = document.getElementById(self === 'eve' ? 'eve-panel' : 'kid-panel');
-    if (overlay && panel && !overlay.hidden && !panel.hidden) return;
+    if (overlay && panel && !overlay.hidden && !panel.hidden) { this.pinNpc(npc); return; }
     // Lingering at a stop: stand still until the pause tick passes.
-    if (this.clock.tick < npc.wanderPauseUntil) return;
+    if (this.clock.tick < npc.wanderPauseUntil) { this.pinNpc(npc); return; }
     // At the target (or no target yet): pick a new spot, then linger
     // a while before setting off.
     if (!npc.wanderTarget || (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y)) {
       npc.wanderTarget = this.pickWanderTarget();
       npc.wanderPauseUntil = this.clock.tick + 2 + Math.floor(Math.random() * 7);
+      this.pinNpc(npc);
       return;
     }
     // Step one tile toward the target, preferring the axis with the
@@ -521,14 +526,26 @@ class Game {
       if (s.x === 0 && s.y === 0) continue;
       const nx = npc.tile.x + s.x, ny = npc.tile.y + s.y;
       if (!this.isWalkableForNpc(nx, ny, self)) continue;
+      // Anchor the glide at the last rendered position (the v34
+      // fix). drawEve/drawKid are the only writers of
+      // lastRenderTile — it is NOT set to the new tile here, or a
+      // tick firing mid-glide snaps the sprite back to a whole tile.
       npc.prevTile = { ...npc.lastRenderTile };
       npc.tile = { x: nx, y: ny };
       npc.facing = { ...s };
-      npc.lastRenderTile = { ...npc.tile };
       return;
     }
     // Both ways blocked: give up on this spot and pick a new one.
     npc.wanderTarget = null;
+    this.pinNpc(npc);
+  }
+
+  /** Pin an NPC's render anchor to its tile when it does not step
+   * this tick, so it stands still instead of re-gliding from the
+   * tile it came from every tick. */
+  private pinNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec }): void {
+    npc.prevTile = { ...npc.tile };
+    npc.lastRenderTile = { ...npc.tile };
   }
 
   /** How many of an item are in the bag. */
