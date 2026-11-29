@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 62;
-const RECENT_UPDATE = 'One tap on a hand with wood still chops — it selects (yellow) and swings at once.';
+const HOLLOWVALE_VERSION = 63;
+const RECENT_UPDATE = 'L and R now listen for your finger lifting, not a click — the tap registers every time on a phone.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1912,8 +1912,21 @@ class Game {
     // swings again. A selected placeable toggles off instead,
     // since you place it by tapping a tile. To take an item out of
     // a hand, use Unequip on the Equipment tab.
+    // This listens for pointerup (not click): on a real phone a
+    // tap's click is flaky (iOS sometimes swallows it) — the same
+    // reason the canvas tap uses pointerup. The downOnHand guard
+    // keeps a bag drag that ends over the hand from firing it:
+    // a drag starts on a bag row, so the press did not begin on
+    // the hand.
     for (const hand of ['left', 'right'] as const) {
-      document.getElementById(`hand-${hand}`)?.addEventListener('click', () => {
+      const el = document.getElementById(`hand-${hand}`);
+      if (!el) continue;
+      let downOnHand = false;
+      el.addEventListener('pointerdown', () => { downOnHand = true; });
+      el.addEventListener('pointercancel', () => { downOnHand = false; });
+      el.addEventListener('pointerup', () => {
+        if (!downOnHand) return;
+        downOnHand = false;
         const stack = this.hands[hand];
         if (!stack) { this.selectedHand = null; this.renderHands(); return; }
         const id = stack.id;
