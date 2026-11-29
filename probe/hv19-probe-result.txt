@@ -15,7 +15,7 @@ PASS
     "optionsHidden": true
   },
   "scan": {
-    "grass": 45828,
+    "grass": 37217,
     "white": 13,
     "gold": 15
   },

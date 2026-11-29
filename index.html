@@ -91,8 +91,10 @@
       #worldmap-canvas {
         width: 100%; max-width: 320px; height: auto; align-self: center;
         border: 2px solid rgba(255, 255, 255, 0.55); border-radius: 10px;
-        background: #22491d;
+        background: #000; touch-action: none;
       }
+      #map-zoom-row { display: flex; gap: 8px; }
+      #map-zoom-row button { flex: 1; font-size: 20px; padding: 6px 0; }
       #overlay {
         position: fixed; inset: 0; z-index: 20;
         background: rgba(0, 0, 0, 0.55);
@@ -203,6 +205,10 @@
         <h1>WORLD MAP</h1>
         <canvas id="worldmap-canvas" width="320" height="320"></canvas>
         <div class="tab-note" id="worldmap-note"></div>
+        <div id="map-zoom-row">
+          <button id="map-zoom-out" aria-label="Zoom out">−</button>
+          <button id="map-zoom-in" aria-label="Zoom in">+</button>
+        </div>
         <button id="worldmap-close">Close</button>
       </div>
     </div>

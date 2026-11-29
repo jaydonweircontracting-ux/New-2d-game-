@@ -1,0 +1,44 @@
+PASS
+{
+  "v0": {
+    "scale": 5,
+    "centerX": 32,
+    "centerY": 32
+  },
+  "s0": {
+    "black": 76479,
+    "grass": 22478,
+    "white": 13,
+    "gold": 0,
+    "dot": {
+      "x": 162,
+      "y": 162
+    }
+  },
+  "v1": {
+    "scale": 5,
+    "centerX": 22,
+    "centerY": 32
+  },
+  "vzMax": {
+    "scale": 16,
+    "centerX": 22,
+    "centerY": 32
+  },
+  "vzMin": {
+    "scale": 1,
+    "centerX": 22,
+    "centerY": 32
+  },
+  "sMin": {
+    "black": 101311,
+    "grass": 877,
+    "white": 13,
+    "gold": 0,
+    "dot": {
+      "x": 170,
+      "y": 160
+    }
+  },
+  "errors": []
+}

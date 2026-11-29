@@ -24,6 +24,12 @@ const ZOOM_STEP = 1.25;
 const MINIMAP_TILES = 32;
 const MINIMAP_SCALE = 4;
 const MINIMAP_PX = 128;
+/** World map: px per tile (default 5 = 64 tiles across the 320px
+ * canvas), per-tap zoom step (x1.5), and the clamp range. */
+const MAP_SCALE_DEFAULT = 5;
+const MAP_SCALE_MIN = 1;
+const MAP_SCALE_MAX = 16;
+const MAP_ZOOM_STEP = 1.5;
 
 class Game {
   private canvas: HTMLCanvasElement;
@@ -183,6 +189,11 @@ class Game {
   private minimapGrass: HTMLCanvasElement;
   /** The world map canvas (inside the worldmap panel). */
   private worldmapCanvas: HTMLCanvasElement;
+  /** World map view: the tile at the canvas centre + px per tile.
+   * Dragging pans the centre; the +/− buttons change the scale.
+   * Reset to the player + default scale every time the map opens. */
+  private mapCenter: Vec = { ...SPAWN };
+  private mapScale = MAP_SCALE_DEFAULT;
   /** Tile coords of the minimap window's top-left (Infinity = not drawn yet). */
   private minimapOrigin = { x: Infinity, y: Infinity };
   /** Current camera view in world pixels (for the minimap viewport rect). */
@@ -237,6 +248,7 @@ class Game {
       hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
       isWater: (x: number, y: number) => World.isWater(x, y),
       isOcean: (x: number, y: number) => World.isOcean(x, y),
+      mapView: () => ({ scale: this.mapScale, centerX: this.mapCenter.x, centerY: this.mapCenter.y }),
       name: () => this.name,
       hp: () => this.hp,
       maxHp: () => this.maxHp,
@@ -283,7 +295,13 @@ class Game {
       optionsPanel.hidden = panel !== 'options';
       worldmapPanel.hidden = panel !== 'worldmap';
       if (panel === 'menu') this.renderMenuTab();
-      if (panel === 'worldmap') this.renderWorldMap();
+      // The map always opens centred on the player at the default
+      // zoom, showing the discovered land around you.
+      if (panel === 'worldmap') {
+        this.mapCenter = { ...this.tile };
+        this.mapScale = MAP_SCALE_DEFAULT;
+        this.renderWorldMap();
+      }
     };
     const hideOverlay = () => {
       overlay.hidden = true;
@@ -312,6 +330,40 @@ class Game {
       showOverlay('worldmap');
     });
     document.getElementById('worldmap-close')?.addEventListener('click', hideOverlay);
+    // World map zoom: +/− step the scale x1.5, clamped 1..16 px/tile.
+    const zoomMap = (dir: 1 | -1) => {
+      this.mapScale = Math.min(
+        MAP_SCALE_MAX,
+        Math.max(MAP_SCALE_MIN, this.mapScale * (dir > 0 ? MAP_ZOOM_STEP : 1 / MAP_ZOOM_STEP)),
+      );
+      this.renderWorldMap();
+    };
+    document.getElementById('map-zoom-in')?.addEventListener('click', () => zoomMap(1));
+    document.getElementById('map-zoom-out')?.addEventListener('click', () => zoomMap(-1));
+    // World map scroll: drag the canvas to pan. Dragging right pulls
+    // the map right, so the view moves left (centre tile decreases).
+    let drag: { startX: number; startY: number; center: Vec } | null = null;
+    this.worldmapCanvas.addEventListener('pointerdown', (e) => {
+      drag = { startX: e.clientX, startY: e.clientY, center: { ...this.mapCenter } };
+      try {
+        this.worldmapCanvas.setPointerCapture(e.pointerId);
+      } catch {
+        /* pointer capture is best-effort */
+      }
+    });
+    this.worldmapCanvas.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      this.mapCenter = {
+        x: drag.center.x - (e.clientX - drag.startX) / this.mapScale,
+        y: drag.center.y - (e.clientY - drag.startY) / this.mapScale,
+      };
+      this.renderWorldMap();
+    });
+    const endDrag = () => {
+      drag = null;
+    };
+    this.worldmapCanvas.addEventListener('pointerup', endDrag);
+    this.worldmapCanvas.addEventListener('pointercancel', endDrag);
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) hideOverlay();
     });
@@ -410,22 +462,28 @@ class Game {
     const g = canvas.getContext('2d');
     if (!g) return;
     const S = canvas.width; // 320
-    g.fillStyle = '#22491d'; // unexplored
+    // Fog of discovery: anything you have not found is black. Only
+    // generated chunks (land you have seen or walked on) draw terrain.
+    g.fillStyle = '#000000';
     g.fillRect(0, 0, S, S);
-    const bounds = this.world.chunkBounds;
-    if (!bounds) return;
-    const x0 = bounds.minCx * CHUNK_TILES;
-    const y0 = bounds.minCy * CHUNK_TILES;
-    const tilesW = (bounds.maxCx - bounds.minCx + 1) * CHUNK_TILES;
-    const tilesH = (bounds.maxCy - bounds.minCy + 1) * CHUNK_TILES;
-    // Fit the larger dimension to the canvas; centre the other.
-    const scale = S / Math.max(tilesW, tilesH);
-    const ox = (S - tilesW * scale) / 2;
-    const oy = (S - tilesH * scale) / 2;
-    for (let ty = y0; ty < y0 + tilesH; ty++) {
-      for (let tx = x0; tx < x0 + tilesW; tx++) {
-        const { cx, cy } = World.chunkFor(tx, ty);
-        if (!this.world.hasChunk(cx, cy)) continue;
+    const scale = this.mapScale;
+    const cx = this.mapCenter.x;
+    const cy = this.mapCenter.y;
+    // Visible tile range, centred on mapCenter.
+    const half = S / 2 / scale;
+    const x0 = Math.floor(cx - half);
+    const x1 = Math.ceil(cx + half);
+    const y0 = Math.floor(cy - half);
+    const y1 = Math.ceil(cy + half);
+    // Map a tile coordinate to canvas pixels.
+    const toPx = (tx: number, ty: number) => ({
+      x: (tx - cx) * scale + S / 2,
+      y: (ty - cy) * scale + S / 2,
+    });
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        const { cx: ccx, cy: ccy } = World.chunkFor(tx, ty);
+        if (!this.world.hasChunk(ccx, ccy)) continue;
         if (World.isWater(tx, ty)) {
           g.fillStyle = '#2a5aaa';
         } else {
@@ -433,24 +491,20 @@ class Game {
           const light = 42 + Math.floor(v * 8) - 4;
           g.fillStyle = `hsl(108, 46%, ${light}%)`;
         }
+        const p = toPx(tx, ty);
         // +0.5 overlap so fractional tile sizes leave no dark seams.
-        g.fillRect(ox + (tx - x0) * scale, oy + (ty - y0) * scale, scale + 0.5, scale + 0.5);
+        g.fillRect(p.x, p.y, scale + 0.5, scale + 0.5);
       }
     }
-    // Map a point in tile units to canvas pixels.
-    const dot = (tileX: number, tileY: number) => ({
-      x: ox + (tileX - x0) * scale,
-      y: oy + (tileY - y0) * scale,
-    });
     // Spawn marker (gold) under the player dot.
-    const s = dot(SPAWN.x + 0.5, SPAWN.y + 0.5);
+    const s = toPx(SPAWN.x + 0.5, SPAWN.y + 0.5);
     g.fillStyle = '#e8b923';
     g.beginPath();
     g.arc(s.x, s.y, Math.max(2.5, scale * 0.3), 0, Math.PI * 2);
     g.fill();
     // Player dot (white, interpolated position).
     const p = this.playerPixel();
-    const d = dot(p.x / TILE, p.y / TILE);
+    const d = toPx(p.x / TILE, p.y / TILE);
     g.fillStyle = '#ffffff';
     g.beginPath();
     g.arc(d.x, d.y, Math.max(3, scale * 0.4), 0, Math.PI * 2);
