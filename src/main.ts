@@ -119,8 +119,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 69;
-const RECENT_UPDATE = 'The bag is a grid now — tap a slot to select it, drag a slot onto a hand, or drag a hand back onto the bag to put it away.';
+const HOLLOWVALE_VERSION = 70;
+const RECENT_UPDATE = 'The menu opens on the Bag tab by default now, so the bag grid is what you see first.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1826,7 +1826,18 @@ class Game {
     evePanel.hidden = panel !== 'eve';
     kidPanel.hidden = panel !== 'kid';
     chestPanel.hidden = panel !== 'chest';
-    if (panel === 'menu') this.renderMenuTab();
+    if (panel === 'menu') {
+      // The menu always opens on the Bag tab by default, so the bag
+      // grid is what you see first — not whatever tab you left it on.
+      this.menuTab = 'bag';
+      document.querySelectorAll<HTMLButtonElement>('#menu-tabs button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === 'bag');
+      });
+      document.querySelectorAll<HTMLElement>('#menu-tab-content > div').forEach((d) => {
+        d.hidden = d.getAttribute('data-content') !== 'bag';
+      });
+      this.renderMenuTab();
+    }
     // The map always opens centred on the player at the default
     // zoom, showing the discovered land around you.
     if (panel === 'worldmap') {
