@@ -222,6 +222,13 @@ export class World {
     }
   }
 
+  /** Set one tile's wear directly (test hook — does not clear the
+   * other entries the way setWear does). */
+  setWearAt(tx: number, ty: number, n: number): void {
+    if (n <= 0) this.wear.delete(tx + ',' + ty);
+    else this.wear.set(tx + ',' + ty, Math.min(n, 50));
+  }
+
   /** Passes the player has made over tile (tx, ty). */
   wearAt(tx: number, ty: number): number {
     return this.wear.get(tx + ',' + ty) ?? 0;
@@ -233,12 +240,16 @@ export class World {
     this.wear.set(k, Math.min((this.wear.get(k) ?? 0) + 1, 50));
   }
 
-  /** Regrowth: every worn tile loses one pass of wear. A path nobody
-   * walks slowly turns back to grass — lightly worn tiles fade in a
-   * couple of minutes, a fully worn path in ~10, a max-worn tile in
-   * ~30. Entries that reach 0 are dropped. */
+  /** Regrowth: every worn tile loses one pass of wear — but the
+   * more walked-on a tile is, the slower it fades. A lightly worn
+   * tile (wear 1) fades on almost every pass; a well-worn path
+   * (wear 10) fades about half the time; a max-worn tile (wear
+   * 50) only about one pass in six. So a faint trail is gone in
+   * under a minute, a well-worn path in ~12, and a much-walked
+   * road in a few hours. Entries that reach 0 are dropped. */
   decayWear(): void {
     for (const [k, v] of this.wear) {
+      if (Math.random() >= 1 / (1 + v / 10)) continue;
       if (v <= 1) this.wear.delete(k);
       else this.wear.set(k, v - 1);
     }

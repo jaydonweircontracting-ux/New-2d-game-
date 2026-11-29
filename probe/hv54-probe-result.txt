@@ -1,0 +1,8 @@
+PASS
+{
+  "wear": {
+    "heavy": 40,
+    "faint": 0
+  },
+  "errors": []
+}

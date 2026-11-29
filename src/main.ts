@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 60;
-const RECENT_UPDATE = 'The Talk button only pops up when you are standing right beside Eve.';
+const HOLLOWVALE_VERSION = 61;
+const RECENT_UPDATE = 'Hands select for use (yellow) — tap a tile to place, tap the hand to swing. Pickup only on the apple. Paths last longer the more they are walked.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -271,6 +271,10 @@ class Game {
   /** What each hand holds — two slots, like a hotbar with two slots.
    * A hand holds a whole stack; equipping swaps with the bag. */
   private hands: { left: ItemStack | null; right: ItemStack | null } = { left: null, right: null };
+  /** The hand selected for use (tap a hand slot to select it — it
+   * highlights yellow). The selected hand is the one you place
+   * from or swing with; tapping a hand slot never unequips it. */
+  private selectedHand: 'left' | 'right' | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
   private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number } = {
@@ -424,11 +428,19 @@ class Game {
   }
 
   /** Which hand (if any) holds a placeable item right now — a bed,
-   * a sapling, or a crafting table — and which item it is. */
+   * a sapling, or a crafting table — and which item it is. The
+   * selected hand wins: tapping a hand slot selects it for use,
+   * and placing takes from the hand you selected. With no hand
+   * selected it is the first hand holding a placeable. */
   private heldPlaceableHand(): { hand: 'left' | 'right'; item: string } | null {
+    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable';
+    if (this.selectedHand) {
+      const id = this.hands[this.selectedHand]?.id;
+      if (isPlaceable(id)) return { hand: this.selectedHand, item: id as string };
+    }
     for (const hand of ['left', 'right'] as const) {
       const id = this.hands[hand]?.id;
-      if (id === 'bed' || id === 'sapling' || id === 'craftingTable') return { hand, item: id };
+      if (isPlaceable(id)) return { hand, item: id as string };
     }
     return null;
   }
@@ -1023,19 +1035,18 @@ class Game {
     if (btn.hidden === near) btn.hidden = !near;
   }
 
-  /** The Pickup button: it pops up while you are near the golden
-   * apple (within 2 tiles — the same range as tapping the apple
-   * itself) and the apple is still there. It hides while a menu or
-   * dialogue panel is open, so it never sits on top of a button.
-   * Walking onto the apple does NOT pick it up on its own — you
-   * tap Pickup, or tap the apple. */
+  /** The Pickup button: it pops up only while you are standing ON
+   * the golden apple's tile and the apple is still there. It hides
+   * while a menu or dialogue panel is open, so it never sits on
+   * top of a button. Walking onto the apple does NOT pick it up on
+   * its own — you tap Pickup, or tap the apple. */
   private syncApplePickupButton(): void {
     const btn = document.getElementById('apple-pickup') as HTMLButtonElement | null;
     if (!btn) return;
     const overlayOpen = !(document.getElementById('overlay') as HTMLElement | null)?.hidden;
     const a = Game.GOLDEN_APPLE_TILE;
     const near = !overlayOpen && !this.goldenAppleTaken
-      && Math.max(Math.abs(a.x - this.tile.x), Math.abs(a.y - this.tile.y)) <= 2;
+      && this.tile.x === a.x && this.tile.y === a.y;
     if (btn.hidden === near) btn.hidden = !near;
   }
 
@@ -1246,6 +1257,9 @@ class Game {
 
   /** Refresh the two hand slots beside the D-pad from current state. */
   private renderHands(): void {
+    // A selected hand whose item is gone (placed the last one, or
+    // unequipped) stops being selected.
+    if (this.selectedHand && !this.hands[this.selectedHand]) this.selectedHand = null;
     for (const hand of ['left', 'right'] as const) {
       const el = document.getElementById(`hand-${hand}`);
       if (!el) continue;
@@ -1256,6 +1270,7 @@ class Game {
       if (count) count.textContent = stack ? `×${stack.count}` : '';
       el.setAttribute('aria-label', stack ? `${hand} hand: ${stack.name} ×${stack.count}` : `${hand} hand: empty`);
       el.classList.toggle('filled', !!stack);
+      el.classList.toggle('selected', this.selectedHand === hand);
     }
   }
 
@@ -1412,7 +1427,7 @@ class Game {
     ).join('');
     const handRow = (hand: 'left' | 'right', label: string) => {
       const s = this.hands[hand];
-      return `<div class="tab-row"><span>${label} hand</span><span>${s ? `${esc(s.name)} ×${s.count} <span class="muted">${fmtW(Game.stackWeight(s))}</span>` : '<span class="muted">Empty</span>'}</span></div>`;
+      return `<div class="tab-row"><span>${label} hand</span><span>${s ? `${esc(s.name)} ×${s.count} <span class="muted">${fmtW(Game.stackWeight(s))}</span> <button data-unequip="${hand}">Unequip</button>` : '<span class="muted">Empty</span>'}</span></div>`;
     };
     set('equipment', equipRows + handRow('left', 'Left') + handRow('right', 'Right')
       + `<div class="tab-note">Equipped: ${fmtW(this.handsWeight())} · carried: ${fmtW(this.carriedWeight())} / ${this.maxCarry()}</div>`);
@@ -1675,6 +1690,7 @@ class Game {
       isFlower: (x: number, y: number) => World.isFlower(x, y),
       flowerColor: (x: number, y: number) => World.flowerColor(x, y),
       wearAt: (x: number, y: number) => this.world.wearAt(x, y),
+      setWear: (x: number, y: number, n: number) => this.world.setWearAt(x, y, n),
       decayWear: () => this.world.decayWear(),
       mapView: () => ({ scale: this.mapScale, centerX: this.mapCenter.x, centerY: this.mapCenter.y }),
       name: () => this.name,
@@ -1687,6 +1703,7 @@ class Game {
       seed: () => World.seed,
       save: () => this.save(),
       bag: () => this.items.map((s) => ({ ...s })),
+      giveItem: (id: string, n = 1) => { this.addItem(id, ITEM_DEFS[id]?.name ?? id, n); return this.countOf(id); },
       hands: () => ({
         left: this.hands.left ? { ...this.hands.left } : null,
         right: this.hands.right ? { ...this.hands.right } : null,
@@ -1710,6 +1727,7 @@ class Game {
       placingBed: () => this.placingItem === 'bed',
       placingItem: () => this.placingItem,
       heldPlaceableHand: () => this.heldPlaceableHand(),
+      selectedHand: () => this.selectedHand,
       canPlaceItemAt: (item: string, x: number, y: number) => this.canPlaceItemAt(item, x, y),
       placeItemAt: (item: string, x: number, y: number) => this.placeItemAt(item, x, y),
       placedTables: () => this.placedTables.map((t) => ({ ...t })),
@@ -1885,21 +1903,41 @@ class Game {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
     document.getElementById('eve-talk')?.addEventListener('click', () => this.talkToEve());
-    // Hand slots beside the D-pad: tapping one attacks the tree in
-    // front of you (if you face one), otherwise it puts that hand's
-    // stack back in the bag. The attack is how you chop: 3 hits on
-    // a tree fells it for 1 log.
+    // Hand slots beside the D-pad: tapping one SELECTS that hand
+    // for use — it highlights yellow and the item stays in the
+    // slot (tapping never unequips it). A selected hand is the one
+    // you place from (tap a tile) or swing with: tap the selected
+    // hand again to swing a weapon/tool at the tree in front of
+    // you; a selected placeable toggles off instead, since you
+    // place it by tapping a tile. To take an item out of a hand,
+    // use Unequip on the Equipment tab.
     for (const hand of ['left', 'right'] as const) {
       document.getElementById(`hand-${hand}`)?.addEventListener('click', () => {
-        if (this.attackTreeInFront()) return;
-        this.unequipHand(hand);
-        this.renderMenuTab();
+        const stack = this.hands[hand];
+        if (!stack) { this.selectedHand = null; this.renderHands(); return; }
+        if (this.selectedHand !== hand) {
+          this.selectedHand = hand;
+          this.renderHands();
+          return;
+        }
+        const id = stack.id;
+        if (id === 'bed' || id === 'sapling' || id === 'craftingTable') {
+          this.selectedHand = null;
+          this.renderHands();
+          return;
+        }
+        this.attackTreeInFront();
       });
     }
     // Bag equip buttons: tap Left / Right on an item row to put that
     // stack in the hand, or Eat on a food item (delegated — the rows
     // re-render).
     document.getElementById('menu-tab-content')?.addEventListener('click', (e) => {
+      const unequipBtn = (e.target as HTMLElement).closest('button[data-unequip]') as HTMLButtonElement | null;
+      if (unequipBtn && unequipBtn.dataset.unequip) {
+        if (this.unequipHand(unequipBtn.dataset.unequip as 'left' | 'right')) this.renderMenuTab();
+        return;
+      }
       const eatBtn = (e.target as HTMLElement).closest('button[data-eat]') as HTMLButtonElement | null;
       if (eatBtn && eatBtn.dataset.eat) {
         if (this.eatItem(eatBtn.dataset.eat)) this.renderMenuTab();
@@ -1991,6 +2029,19 @@ class Game {
         const cy = (tile.y + 0.5) * TILE;
         return Math.hypot(wx - cx, wy - cy) <= radius;
       };
+      // Tap to place: a selected hand holding a placeable (bed,
+      // sapling, table) places it on the tapped tile, if the tile
+      // can take it. If the tile cannot take it, the tap falls
+      // through to the normal interactions below — so you can still
+      // talk to Eve or chop a tree while a bed is selected.
+      if (this.selectedHand) {
+        const sel = this.hands[this.selectedHand];
+        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable')
+          && this.canPlaceItemAt(sel.id, tx, ty)) {
+          this.placeItemAt(sel.id, tx, ty);
+          return;
+        }
+      }
       // Your child gets a tap first (it stands near Eve, and its
       // radius must win over hers when the two are close).
       if (this.kid && near(this.kid.tile)) {
