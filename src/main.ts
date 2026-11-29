@@ -58,12 +58,16 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   goldenApple: { name: 'Golden Apple', weight: 0.5 },
   bed: { name: 'Bed', weight: 5 },
   sapling: { name: 'Sapling', weight: 0.5 },
+  craftingTable: { name: 'Crafting Table', weight: 4 },
 };
 
 /** Crafting recipes: what you need and what you get. A bed takes
- * 5 wood and goes into your bag. */
+ * 5 wood and goes into your bag; a crafting table takes 4 wood.
+ * The table is furniture you place — future recipes will only be
+ * craftable while you stand near one. */
 const RECIPES: { id: string; name: string; needs: { id: string; count: number }[]; makes: { id: string; count: number } }[] = [
   { id: 'bed', name: 'Bed', needs: [{ id: 'wood', count: 5 }], makes: { id: 'bed', count: 1 } },
+  { id: 'craftingTable', name: 'Crafting Table', needs: [{ id: 'wood', count: 4 }], makes: { id: 'craftingTable', count: 1 } },
 ];
 
 interface SaveData {
@@ -98,6 +102,7 @@ interface SaveData {
   saplings: [string, number][];
   plantedTrees: string[];
   placedBeds: [number, number][];
+  placedTables: [number, number][];
   kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number } | null;
 }
 
@@ -237,12 +242,16 @@ class Game {
   /** Beds placed in the world (tile coords). They block movement
    * like trees and boulders, and they save with the game. */
   private placedBeds: { x: number; y: number }[] = [];
+  /** Crafting tables placed in the world (tile coords). Furniture
+   * like beds — they block movement and save with the game. */
+  private placedTables: { x: number; y: number }[] = [];
   /** Your child with Eve (null until you spend the night with her
    * at 10 hearts with a bed placed). Stays where it was born. */
   private kid: Kid | null = null;
-  /** Hold-to-place: while true the finger is held down with a bed
-   * in hand, and the tile under it highlights yellow until release. */
-  private placingBed = false;
+  /** Hold-to-place: while set, the finger is held down with a
+   * placeable item (a bed, a sapling, a crafting table) in hand,
+   * and the tile under it highlights yellow until release. */
+  private placingItem: string | null = null;
   private placeTarget: { x: number; y: number } | null = null;
   private placeHoldTimer: number | null = null;
   /** Bag contents — stacks of real items (wood from chopping trees). */
@@ -372,26 +381,86 @@ class Game {
   }
 
   /** Can a bed go on this tile? Not water, not an obstacle, not
-   * Eve, not you, not the golden apple, and not another bed. */
+   * Eve, not you, not the golden apple, and not another bed or a
+   * crafting table. */
   private canPlaceBedAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (World.isSapling(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
+    if (this.isPlacedTable(x, y)) return false;
     return true;
+  }
+
+  /** Is there a crafting table on this tile? */
+  private isPlacedTable(x: number, y: number): boolean {
+    return this.placedTables.some((t) => t.x === x && t.y === y);
+  }
+
+  /** Can a crafting table go on this tile? Same rules as a bed. */
+  private canPlaceTableAt(x: number, y: number): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (World.isSapling(x, y)) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
+    if (this.isPlacedBed(x, y)) return false;
+    if (this.isPlacedTable(x, y)) return false;
+    return true;
+  }
+
+  /** Which hand (if any) holds a placeable item right now — a bed,
+   * a sapling, or a crafting table — and which item it is. */
+  private heldPlaceableHand(): { hand: 'left' | 'right'; item: string } | null {
+    for (const hand of ['left', 'right'] as const) {
+      const id = this.hands[hand]?.id;
+      if (id === 'bed' || id === 'sapling' || id === 'craftingTable') return { hand, item: id };
+    }
+    return null;
+  }
+
+  /** Can this placeable item go on this tile? */
+  private canPlaceItemAt(item: string, x: number, y: number): boolean {
+    if (item === 'bed') return this.canPlaceBedAt(x, y);
+    if (item === 'sapling') return this.canPlantSaplingAt(x, y);
+    if (item === 'craftingTable') return this.canPlaceTableAt(x, y);
+    return false;
+  }
+
+  /** Place the crafting table from your hand onto a tile. */
+  private placeTableAt(x: number, y: number): boolean {
+    const h = this.heldPlaceableHand();
+    if (!h || h.item !== 'craftingTable') return false;
+    if (!this.canPlaceTableAt(x, y)) return false;
+    const stack = this.hands[h.hand];
+    if (!stack) return false;
+    stack.count -= 1;
+    if (stack.count === 0) this.hands[h.hand] = null;
+    this.placedTables.push({ x, y });
+    this.renderHands();
+    return true;
+  }
+
+  /** Place whichever placeable item is in a hand onto a tile. */
+  private placeItemAt(item: string, x: number, y: number): boolean {
+    if (item === 'bed') return this.placeBedAt(x, y);
+    if (item === 'sapling') return this.plantSaplingAt(x, y);
+    if (item === 'craftingTable') return this.placeTableAt(x, y);
+    return false;
   }
 
   /** Place the bed from your hand onto a tile. Returns false if you
    * are not holding one, or the tile cannot take a bed. */
   private placeBedAt(x: number, y: number): boolean {
-    const hand = this.heldBedHand();
-    if (!hand) return false;
+    const h = this.heldPlaceableHand();
+    if (!h || h.item !== 'bed') return false;
     if (!this.canPlaceBedAt(x, y)) return false;
-    const h = this.hands[hand];
-    if (!h) return false;
-    h.count -= 1;
-    if (h.count === 0) this.hands[hand] = null;
+    const stack = this.hands[h.hand];
+    if (!stack) return false;
+    stack.count -= 1;
+    if (stack.count === 0) this.hands[h.hand] = null;
     this.placedBeds.push({ x, y });
     this.renderHands();
     return true;
@@ -418,6 +487,7 @@ class Game {
           const x = at.x + dx, y = at.y + dy;
           if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) continue;
           if (this.isPlacedBed(x, y)) continue;
+          if (this.isPlacedTable(x, y)) continue;
           if (x === this.eve.tile.x && y === this.eve.tile.y) continue;
           if (x === this.tile.x && y === this.tile.y) continue;
           if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) continue;
@@ -871,6 +941,8 @@ class Game {
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
     if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
+    if (this.isPlacedBed(x, y)) return false;
+    if (this.isPlacedTable(x, y)) return false;
     return true;
   }
 
@@ -886,13 +958,13 @@ class Game {
    * the tile cannot take one. */
   plantSaplingAt(x: number, y: number): boolean {
     if (Math.max(Math.abs(x - this.tile.x), Math.abs(y - this.tile.y)) > 2) return false;
-    const hand = this.heldSaplingHand();
-    if (!hand) return false;
+    const h = this.heldPlaceableHand();
+    if (!h || h.item !== 'sapling') return false;
     if (!this.canPlantSaplingAt(x, y)) return false;
-    const stack = this.hands[hand];
+    const stack = this.hands[h.hand];
     if (!stack) return false;
     stack.count -= 1;
-    if (stack.count <= 0) this.hands[hand] = null;
+    if (stack.count <= 0) this.hands[h.hand] = null;
     World.plantSapling(x, y, this.clock.tick);
     this.renderHands();
     this.renderMenuTab();
@@ -1177,6 +1249,7 @@ class Game {
     if (id === 'berry') return '🫐';
     if (id === 'bed') return '🛏️';
     if (id === 'sapling') return '🌱';
+    if (id === 'craftingTable') return '🔨';
     return '▣';
   }
 
@@ -1258,6 +1331,7 @@ class Game {
       saplings: World.saplingEntries(),
       plantedTrees: World.plantedTreeEntries(),
       placedBeds: this.placedBeds.map((b) => [b.x, b.y] as [number, number]),
+      placedTables: this.placedTables.map((t) => [t.x, t.y] as [number, number]),
       kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick, hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy } : null,
     };
     try {
@@ -1452,6 +1526,9 @@ class Game {
       this.placedBeds = Array.isArray(save.placedBeds)
         ? save.placedBeds.map(([x, y]) => ({ x, y }))
         : [];
+      this.placedTables = Array.isArray(save.placedTables)
+        ? save.placedTables.map(([x, y]) => ({ x, y }))
+        : [];
       this.kid = save.kid ? {
         name: save.kid.name, tile: { ...save.kid.tile }, bornTick: save.kid.bornTick,
         prevTile: { ...save.kid.tile }, lastRenderTile: { ...save.kid.tile },
@@ -1587,7 +1664,15 @@ class Game {
       heldBedHand: () => this.heldBedHand(),
       canPlaceBedAt: (x: number, y: number) => this.canPlaceBedAt(x, y),
       placeBedAt: (x: number, y: number) => this.placeBedAt(x, y),
-      placingBed: () => this.placingBed,
+      placingBed: () => this.placingItem === 'bed',
+      placingItem: () => this.placingItem,
+      heldPlaceableHand: () => this.heldPlaceableHand(),
+      canPlaceItemAt: (item: string, x: number, y: number) => this.canPlaceItemAt(item, x, y),
+      placeItemAt: (item: string, x: number, y: number) => this.placeItemAt(item, x, y),
+      placedTables: () => this.placedTables.map((t) => ({ ...t })),
+      isPlacedTable: (x: number, y: number) => this.isPlacedTable(x, y),
+      canPlaceTableAt: (x: number, y: number) => this.canPlaceTableAt(x, y),
+      placeTableAt: (x: number, y: number) => this.placeTableAt(x, y),
       placeTarget: () => (this.placeTarget ? { ...this.placeTarget } : null),
       kid: () => (this.kid ? { ...this.kid, tile: { ...this.kid.tile } } : null),
       kidStage: () => this.kidStage(),
@@ -1807,19 +1892,20 @@ class Game {
       };
     };
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (!this.heldBedHand()) return;
+      const held = this.heldPlaceableHand();
+      if (!held) return;
       this.placeTarget = tileAt(e);
       this.placeHoldTimer = window.setTimeout(() => {
         this.placeHoldTimer = null;
-        this.placingBed = true;
+        this.placingItem = held.item;
       }, 250);
     });
     this.canvas.addEventListener('pointermove', (e) => {
-      if (this.placingBed) this.placeTarget = tileAt(e);
+      if (this.placingItem) this.placeTarget = tileAt(e);
     });
     this.canvas.addEventListener('pointercancel', () => {
       if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
-      this.placingBed = false;
+      this.placingItem = null;
       this.placeTarget = null;
     });
     // Tap to interact. This listens for pointerup (not click): on a
@@ -1833,11 +1919,12 @@ class Game {
     // open her dialogue instead.
     this.canvas.addEventListener('pointerup', (e) => {
       if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
-      // Releasing after a hold places the bed on the highlighted
+      // Releasing after a hold places the item on the highlighted
       // tile (or nowhere, if it cannot take one) — it is not a tap.
-      if (this.placingBed) {
-        this.placingBed = false;
-        if (this.placeTarget) this.placeBedAt(this.placeTarget.x, this.placeTarget.y);
+      if (this.placingItem) {
+        const item = this.placingItem;
+        this.placingItem = null;
+        if (this.placeTarget) this.placeItemAt(item, this.placeTarget.x, this.placeTarget.y);
         this.placeTarget = null;
         return;
       }
@@ -1875,8 +1962,6 @@ class Game {
         return;
       }
       if (World.isTree(tx, ty)) { this.chopAt(tx, ty); return; }
-      // Holding a sapling and tapping grass plants it there.
-      if (this.heldSaplingHand() && this.plantSaplingAt(tx, ty)) return;
       if (World.isWater(tx, ty)) { this.drinkAt(tx, ty); return; }
       if (World.isBush(tx, ty)) this.gatherBerry(tx, ty);
     });
@@ -2052,13 +2137,21 @@ class Game {
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
       ctx.stroke();
     };
-    // Placed beds (tan squares) and saplings (light-green dots).
+    // Placed beds (tan squares), crafting tables (dark-brown
+    // squares) and saplings (light-green dots).
     for (const b of this.placedBeds) {
       const bx = (b.x - x0) * MINIMAP_SCALE;
       const by = (b.y - y0) * MINIMAP_SCALE;
       if (bx < 0 || bx >= MINIMAP_PX || by < 0 || by >= MINIMAP_PX) continue;
       ctx.fillStyle = '#d8a05a';
       ctx.fillRect(bx, by, MINIMAP_SCALE, MINIMAP_SCALE);
+    }
+    for (const t of this.placedTables) {
+      const tx = (t.x - x0) * MINIMAP_SCALE;
+      const ty = (t.y - y0) * MINIMAP_SCALE;
+      if (tx < 0 || tx >= MINIMAP_PX || ty < 0 || ty >= MINIMAP_PX) continue;
+      ctx.fillStyle = '#8a5a2a';
+      ctx.fillRect(tx, ty, MINIMAP_SCALE, MINIMAP_SCALE);
     }
     for (const [key] of World.saplings) {
       const [sx, sy] = key.split(',').map(Number);
@@ -2210,6 +2303,8 @@ class Game {
         // A placed bed blocks too — it is furniture, not a tile you
         // walk through.
         if (this.isPlacedBed(nx, ny)) break;
+        // A placed crafting table blocks too.
+        if (this.isPlacedTable(nx, ny)) break;
         // Eve blocks too — she is a person, not a tile you walk
         // through. You stop at the tile next to her, facing her
         // (the facing was already set above), and tap her to talk.
@@ -2368,11 +2463,28 @@ class Game {
       ctx.fillRect(bx + 15, by + 8, 13, 16);
     }
 
-    // Hold-to-place: while the finger is held down with a bed in
-    // hand, the tile under it highlights yellow until release.
-    if (this.placingBed && this.placeTarget) {
+    // Placed crafting tables: a wooden worktop on four legs, with a
+    // few tools laid on it. Drawn after the beds so they sit on top.
+    for (const t of this.placedTables) {
+      const tx = t.x * TILE, ty = t.y * TILE;
+      if (tx < camX - TILE || tx > camX + visW + TILE || ty < camY - TILE || ty > camY + visH + TILE) continue;
+      ctx.fillStyle = '#5a3a1e'; // legs
+      ctx.fillRect(tx + 4, ty + 18, 3, 10);
+      ctx.fillRect(tx + 25, ty + 18, 3, 10);
+      ctx.fillStyle = '#8a5a2a'; // worktop
+      ctx.fillRect(tx + 2, ty + 12, 28, 8);
+      ctx.fillStyle = '#a8763e'; // lighter top edge
+      ctx.fillRect(tx + 2, ty + 12, 28, 3);
+      ctx.fillStyle = '#c8c8c8'; // a hammer and a saw on top
+      ctx.fillRect(tx + 8, ty + 14, 6, 2);
+      ctx.fillRect(tx + 19, ty + 15, 7, 2);
+    }
+
+    // Hold-to-place: while the finger is held down with a placeable
+    // item in hand, the tile under it highlights yellow until release.
+    if (this.placingItem && this.placeTarget) {
       const hx = this.placeTarget.x * TILE, hy = this.placeTarget.y * TILE;
-      const ok = this.canPlaceBedAt(this.placeTarget.x, this.placeTarget.y);
+      const ok = this.canPlaceItemAt(this.placingItem, this.placeTarget.x, this.placeTarget.y);
       ctx.fillStyle = ok ? 'rgba(255, 215, 94, 0.35)' : 'rgba(200, 60, 60, 0.35)';
       ctx.fillRect(hx, hy, TILE, TILE);
       ctx.strokeStyle = ok ? '#ffd75e' : '#c83c3c';
