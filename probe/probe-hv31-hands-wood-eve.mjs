@@ -176,7 +176,9 @@ console.log('hands after equip:', JSON.stringify(handsAfter), 'bag:', JSON.strin
 if (!handsAfter.left || handsAfter.left.id !== 'wood' || handsAfter.left.count !== 1) {
   fails.push(`the left hand should hold Wood ×1: ${JSON.stringify(handsAfter.left)}`);
 }
-if (bagAfter.length !== 0) fails.push(`the bag should be empty after equipping: ${JSON.stringify(bagAfter)}`);
+// (A fallen tree can also drop a sapling into the bag, so the bag
+// is not necessarily empty — only the wood should be gone.)
+if (bagAfter.some((s) => s.id === 'wood')) fails.push(`the bag should have no wood left after equipping: ${JSON.stringify(bagAfter)}`);
 const leftLabel = await page.evaluate(() => document.querySelector('#hand-left').getAttribute('aria-label'));
 if (leftLabel !== 'left hand: Wood ×1') fails.push(`the left hand slot label is wrong: ${leftLabel}`);
 // Tap the hand slot to put it back in the bag, then equip to the right hand.
@@ -186,7 +188,10 @@ await page.evaluate(() => document.querySelector('#hand-left').click());
 await page.waitForTimeout(200);
 const bagBack = await page.evaluate(() => window.__hv.bag());
 const handsBack = await page.evaluate(() => window.__hv.hands());
-if (bagBack.length !== 1 || bagBack[0].count !== 1) fails.push(`tapping the hand should return Wood ×1 to the bag: ${JSON.stringify(bagBack)}`);
+// (A sapling may also be in the bag from the felled tree — only
+// the wood stack matters here.)
+const woodBack = bagBack.find((s) => s.id === 'wood');
+if (!woodBack || woodBack.count !== 1) fails.push(`tapping the hand should return Wood ×1 to the bag: ${JSON.stringify(bagBack)}`);
 if (handsBack.left !== null) fails.push('the left hand should be empty after unequipping');
 await page.evaluate(() => document.querySelector('#hud').click());
 await page.waitForTimeout(300);
@@ -200,25 +205,34 @@ await page.evaluate(() => document.querySelector('#menu-resume').click());
 await page.waitForTimeout(200);
 
 // (5) Talk to Eve: tap her tile; her dialogue opens, favor 5 -> 6,
-// and the logbook lists her at Favor 6/10.
-const eveNow = await page.evaluate(() => window.__hv.eve());
-await page.evaluate(([tx, ty]) => window.__hv.teleport(tx, ty), [eveNow.tile.x - 1, eveNow.tile.y]);
-await page.waitForTimeout(800);
-const evePos = await page.evaluate(() => {
-  const p = window.__hv.pixel();
-  const e = window.__hv.eve();
-  const cx = 195 + ((e.tile.x + 0.5) * 32 - p.x) * window.__hv.zoom();
-  const cy = 422 + ((e.tile.y + 0.5) * 32 - p.y) * window.__hv.zoom();
-  return { x: cx, y: cy };
-});
-await page.touchscreen.tap(evePos.x, evePos.y);
-await page.waitForTimeout(400);
-const eveTalk = await page.evaluate(() => ({
-  panelVisible: !document.querySelector('#eve-panel').hidden,
-  name: document.querySelector('#eve-name')?.textContent,
-  favor: document.querySelector('#eve-favor-text')?.textContent,
-  eveFavor: window.__hv.eve().favor,
-}));
+// and the logbook lists her at Favor 6/10. (She wanders, so the
+// tap retries up to 3 times, re-standing next to her current tile
+// each time — a step at the wrong moment can move her out of the
+// tap radius.)
+let eveTalk = null;
+for (let attempt = 0; attempt < 3 && !eveTalk?.panelVisible; attempt++) {
+  const eveNow = await page.evaluate(() => window.__hv.eve());
+  await page.evaluate(([tx, ty]) => window.__hv.teleport(tx, ty), [eveNow.tile.x - 1, eveNow.tile.y]);
+  await page.waitForTimeout(800);
+  const evePos = await page.evaluate(() => {
+    const p = window.__hv.pixel();
+    const e = window.__hv.eve();
+    const cx = 195 + ((e.tile.x + 0.5) * 32 - p.x) * window.__hv.zoom();
+    const cy = 422 + ((e.tile.y + 0.5) * 32 - p.y) * window.__hv.zoom();
+    return { x: cx, y: cy };
+  });
+  await page.touchscreen.tap(evePos.x, evePos.y);
+  await page.waitForTimeout(400);
+  eveTalk = await page.evaluate(() => ({
+    panelVisible: !document.querySelector('#eve-panel').hidden,
+    name: document.querySelector('#eve-name')?.textContent,
+    favor: document.querySelector('#eve-favor-text')?.textContent,
+    eveFavor: window.__hv.eve().favor,
+  }));
+  if (eveTalk.panelVisible) break;
+  await page.evaluate(() => document.querySelector('#eve-close')?.click());
+  await page.waitForTimeout(200);
+}
 console.log('eve talk:', JSON.stringify(eveTalk));
 if (!eveTalk.panelVisible) fails.push('tapping Eve did not open her dialogue');
 if (eveTalk.name !== 'Eve · Companion') fails.push(`Eve's dialogue name is wrong: ${eveTalk.name}`);

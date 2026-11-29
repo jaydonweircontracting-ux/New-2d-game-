@@ -36,6 +36,9 @@ export class World {
     // A new world grows fresh trees: clear any chopped-tree state.
     World.treeHp.clear();
     World.lastChop = null;
+    // ...and any saplings or trees grown from them.
+    World.saplings.clear();
+    World.plantedTrees.clear();
   }
 
   /** Chopped trees: remaining HP per tree tile, keyed "tx,ty".
@@ -530,7 +533,7 @@ export class World {
   }
 
   /** Draw every visible grass tile. Speckles are individual fillRect dots. */
-  draw(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number): void {
+  draw(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number, tick: number): void {
     const x0 = Math.floor(camX / TILE);
     const y0 = Math.floor(camY / TILE);
     const x1 = Math.floor((camX + viewW) / TILE);
@@ -624,6 +627,39 @@ export class World {
             ctx.fillStyle = 'hsl(122, 55%, 38%)';
             ctx.beginPath();
             ctx.arc(px + 13, py + 8, 6 * dmg, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (World.isSapling(tx, ty)) {
+          // A growing sapling: a small sprout (stage 0) or a young
+          // tree (stage 1). It does not block movement — you can
+          // walk through it — until it grows into a full tree.
+          const stage = World.saplingStageAt(tx, ty, tick);
+          if (stage === 0) {
+            // Sprout: a short green stem with two little leaves.
+            ctx.strokeStyle = 'hsl(130, 55%, 32%)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(px + 16, py + 26);
+            ctx.lineTo(px + 16, py + 18);
+            ctx.stroke();
+            ctx.fillStyle = 'hsl(130, 60%, 38%)';
+            ctx.beginPath();
+            ctx.arc(px + 12, py + 18, 4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(px + 20, py + 18, 4, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (stage === 1) {
+            // Young tree: a thin trunk and a small round canopy.
+            ctx.fillStyle = 'hsl(25, 55%, 28%)';
+            ctx.fillRect(px + 15, py + 20, 3, 8);
+            ctx.fillStyle = 'hsl(122, 48%, 30%)';
+            ctx.beginPath();
+            ctx.arc(px + 16, py + 15, 7, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = 'hsl(122, 55%, 38%)';
+            ctx.beginPath();
+            ctx.arc(px + 13, py + 12, 4, 0, Math.PI * 2);
             ctx.fill();
           }
         } else if (World.isBoulder(tx, ty)) {

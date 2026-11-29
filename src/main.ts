@@ -57,6 +57,7 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   berry: { name: 'Berry', weight: 0.1, hunger: 15 },
   goldenApple: { name: 'Golden Apple', weight: 0.5 },
   bed: { name: 'Bed', weight: 5 },
+  sapling: { name: 'Sapling', weight: 0.5 },
 };
 
 /** Crafting recipes: what you need and what you get. A bed takes
@@ -94,6 +95,8 @@ interface SaveData {
   wear: [string, number][];
   chunks: string[];
   trees: [string, number][];
+  saplings: [string, number][];
+  plantedTrees: string[];
   placedBeds: [number, number][];
   kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number } | null;
 }
@@ -827,11 +830,72 @@ class Game {
    * tree falls on the 3rd hit and only then gives you 1 log
    * (1 wood). Returns false if there is no tree there or it is
    * out of reach. */
+  /** Chop the tree at (tx, ty): 1 HP + 10 Woodcutting XP. When it
+   * falls you get 1 wood, and sometimes a sapling in your bag.
+   * Each hit also has a chance to drop a sapling that plants
+   * itself on a free tile near the tree and grows into a new one. */
   chopAt(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (!World.chopTree(tx, ty)) return false;
     this.gainSkillXp('Woodcutting', 10);
-    if (World.treeHpAt(tx, ty) <= 0) this.addItem('wood', 'Wood', 1);
+    // A hit can drop a sapling that plants itself nearby (25%).
+    if (Math.random() < 0.25) this.dropSaplingNear(tx, ty);
+    if (World.treeHpAt(tx, ty) <= 0) {
+      this.addItem('wood', 'Wood', 1);
+      // A fallen tree sometimes gives you a sapling to plant (30%).
+      if (Math.random() < 0.3) this.addItem('sapling', 'Sapling', 1);
+    }
+    return true;
+  }
+
+  /** Plant a sapling on a free tile near (x, y) — the drop from a
+   * chop. Tries up to 8 random tiles within 2 of the tree. */
+  private dropSaplingNear(x: number, y: number): void {
+    for (let i = 0; i < 8; i++) {
+      const tx = x + Math.floor(Math.random() * 5) - 2;
+      const ty = y + Math.floor(Math.random() * 5) - 2;
+      if (this.canPlantSaplingAt(tx, ty)) {
+        World.plantSapling(tx, ty, this.clock.tick);
+        return;
+      }
+    }
+  }
+
+  /** Can a sapling be planted on this tile? Grass only — not water,
+   * a tree, a boulder, a placed bed, a sapling, Eve, your child,
+   * you, or the golden apple. */
+  canPlantSaplingAt(x: number, y: number): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (World.isSapling(x, y) || this.isPlacedBed(x, y)) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) return false;
+    if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
+    return true;
+  }
+
+  /** Which hand holds a sapling, if any. */
+  heldSaplingHand(): 'left' | 'right' | null {
+    if (this.hands.left?.id === 'sapling') return 'left';
+    if (this.hands.right?.id === 'sapling') return 'right';
+    return null;
+  }
+
+  /** Plant a sapling from a hand onto a tile (tap the tile while
+   * holding a sapling). Returns false if you hold no sapling or
+   * the tile cannot take one. */
+  plantSaplingAt(x: number, y: number): boolean {
+    if (Math.max(Math.abs(x - this.tile.x), Math.abs(y - this.tile.y)) > 2) return false;
+    const hand = this.heldSaplingHand();
+    if (!hand) return false;
+    if (!this.canPlantSaplingAt(x, y)) return false;
+    const stack = this.hands[hand];
+    if (!stack) return false;
+    stack.count -= 1;
+    if (stack.count <= 0) this.hands[hand] = null;
+    World.plantSapling(x, y, this.clock.tick);
+    this.renderHands();
+    this.renderMenuTab();
     return true;
   }
 
@@ -1112,6 +1176,7 @@ class Game {
     if (id === 'goldenApple') return '🍎';
     if (id === 'berry') return '🫐';
     if (id === 'bed') return '🛏️';
+    if (id === 'sapling') return '🌱';
     return '▣';
   }
 
@@ -1190,6 +1255,8 @@ class Game {
       wear: this.world.wearEntries(),
       chunks: this.world.chunkKeys(),
       trees: World.treeHpEntries(),
+      saplings: World.saplingEntries(),
+      plantedTrees: World.plantedTreeEntries(),
       placedBeds: this.placedBeds.map((b) => [b.x, b.y] as [number, number]),
       kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick, hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy } : null,
     };
@@ -1400,6 +1467,8 @@ class Game {
       this.world.setWear(save.wear);
       this.world.restoreChunks(save.chunks);
       World.setTreeHp(save.trees ?? []);
+      World.setSaplings(save.saplings ?? []);
+      World.setPlantedTrees(save.plantedTrees ?? []);
       this.mapCenter = { ...p.tile };
     } else {
       if (opts.name) this.name = opts.name;
@@ -1539,6 +1608,15 @@ class Game {
       gatherBerry: (x: number, y: number) => this.gatherBerry(x, y),
       treeHpAt: (x: number, y: number) => World.treeHpAt(x, y),
       chopAt: (x: number, y: number) => this.chopAt(x, y),
+      saplings: () => World.saplingEntries(),
+      isSapling: (x: number, y: number) => World.isSapling(x, y),
+      saplingStageAt: (x: number, y: number) => World.saplingStageAt(x, y, this.clock.tick),
+      plantedTrees: () => World.plantedTreeEntries(),
+      isPlantedTree: (x: number, y: number) => World.isPlantedTree(x, y),
+      canPlantSaplingAt: (x: number, y: number) => this.canPlantSaplingAt(x, y),
+      plantSaplingAt: (x: number, y: number) => this.plantSaplingAt(x, y),
+      heldSaplingHand: () => this.heldSaplingHand(),
+      saplingCount: () => this.countOf('sapling'),
       eve: () => ({ tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor }),
       eveNeeds: () => ({ hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy, seekKind: this.eve.seekKind }),
       setEveNeeds: (h: number, t: number, e: number) => {
@@ -1797,6 +1875,8 @@ class Game {
         return;
       }
       if (World.isTree(tx, ty)) { this.chopAt(tx, ty); return; }
+      // Holding a sapling and tapping grass plants it there.
+      if (this.heldSaplingHand() && this.plantSaplingAt(tx, ty)) return;
       if (World.isWater(tx, ty)) { this.drinkAt(tx, ty); return; }
       if (World.isBush(tx, ty)) this.gatherBerry(tx, ty);
     });
@@ -2143,6 +2223,9 @@ class Game {
       this.updateHud();
     }
     if (this.clock.tick % 10 === 0) this.updateHud();
+    // Saplings grow: a sapling old enough to be a full tree (600
+    // ticks) leaves the sapling map and becomes a real tree.
+    World.growSaplings(this.clock.tick);
     // Eve and your child walk the starting area like they are
     // alive: they pick a spot nearby, stroll to it, linger a while,
     // then pick another. They never walk away mid-conversation.
@@ -2201,7 +2284,7 @@ class Game {
     ctx.setTransform(this.dpr * this.zoom, 0, 0, this.dpr * this.zoom, -camX * this.dpr * this.zoom, -camY * this.dpr * this.zoom);
     ctx.fillStyle = '#2c5a24';
     ctx.fillRect(camX, camY, visW, visH);
-    this.world.draw(ctx, camX, camY, visW, visH);
+    this.world.draw(ctx, camX, camY, visW, visH, this.clock.tick);
 
     // The golden apple, lying on the ground by the spawn until you
     // pick it up: a gold apple with a leaf, and the words "golden

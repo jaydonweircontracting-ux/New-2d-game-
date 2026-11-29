@@ -2,12 +2,12 @@ PASS
 {
   "analysis": {
     "n": 157,
-    "maxDelta": 3.6508640000001833,
-    "maxAt": 649.6000000000931,
-    "maxSpeed": 0.10967570844606234,
+    "maxDelta": 1.8184722527003032,
+    "maxAt": 1606.299999999907,
+    "maxSpeed": 0.10824239599408464,
     "peakX": 36,
     "endX": 30,
-    "startTileX": 32
+    "startTileX": 34
   },
   "errors": []
 }
