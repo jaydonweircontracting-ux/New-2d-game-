@@ -51,20 +51,32 @@ while (Date.now() - start < 15000) {
 }
 console.log('samples:', samples.length);
 
-// (1) No flash: no frame-to-frame render move over 4px, and no
-// move that goes backward against the travel direction.
+// (1) No flash: no frame-to-frame render move that exceeds what a
+// smooth glide could cover in the time between the two samples,
+// and no move that goes backward against the travel direction.
+// Eve glides 1 tile (32px) per 600ms tick, so the most she can
+// legitimately move in dt ms is (dt / 600) * 32 px. The probe
+// samples every ~16ms, but page.evaluate overhead makes the real
+// interval vary (sometimes 80ms+), so a fixed 4px threshold false
+// -positives on ordinary glides. Use the timestamps instead.
 let flashes = 0;
 for (let i = 2; i < samples.length; i++) {
   const a = samples[i - 1], b = samples[i], c = samples[i - 2];
+  const dt = Math.max(1, b.t - a.t);
   const dx = (b.render.x - a.render.x) * 32;
   const dy = (b.render.y - a.render.y) * 32;
   const dist = Math.hypot(dx, dy);
+  const maxGlide = (dt / 600) * 32 + 4; // one tile per tick + slack
   const tdx = (b.render.x - c.render.x) * 32;
   const tdy = (b.render.y - c.render.y) * 32;
   const dot = dx * tdx + dy * tdy;
-  if (dist > 4 || (dist > 1 && dot < 0)) {
+  // Only a clearly visible snap counts: at least 6px (nearly a
+  // fifth of a tile) AND beyond what the glide could cover. The
+  // v45 bug was a 31px snap; ordinary glides with sampling jitter
+  // stay under ~5px.
+  if ((dist > maxGlide && dist > 6) || (dist > 1 && dot < 0)) {
     flashes++;
-    if (flashes <= 3) console.log(`flash: (${a.render.x.toFixed(2)},${a.render.y.toFixed(2)}) -> (${b.render.x.toFixed(2)},${b.render.y.toFixed(2)}) dist ${dist.toFixed(1)}px tile ${JSON.stringify(b.tile)} alpha ${b.alpha.toFixed(2)}`);
+    if (flashes <= 3) console.log(`flash: (${a.render.x.toFixed(2)},${a.render.y.toFixed(2)}) -> (${b.render.x.toFixed(2)},${b.render.y.toFixed(2)}) dist ${dist.toFixed(1)}px (max ${maxGlide.toFixed(1)}px in ${dt}ms) tile ${JSON.stringify(b.tile)} alpha ${b.alpha.toFixed(2)}`);
   }
 }
 console.log('flashes:', flashes);

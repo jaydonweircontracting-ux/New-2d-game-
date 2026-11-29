@@ -1,0 +1,12 @@
+PASS
+{
+  "at2": {
+    "d": 2,
+    "hidden": true
+  },
+  "at1": {
+    "d": 1,
+    "hidden": false
+  },
+  "errors": []
+}

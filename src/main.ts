@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 59;
-const RECENT_UPDATE = 'The walk animation is faster now — a full stride cycle every step, so the feet really move.';
+const HOLLOWVALE_VERSION = 60;
+const RECENT_UPDATE = 'The Talk button only pops up when you are standing right beside Eve.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1016,8 +1016,10 @@ class Game {
     const btn = document.getElementById('eve-talk') as HTMLButtonElement | null;
     if (!btn) return;
     const overlayOpen = !(document.getElementById('overlay') as HTMLElement | null)?.hidden;
+    // Only when you are standing on a tile right beside her
+    // (Chebyshev distance 1 — directly adjacent, not two away).
     const near = !overlayOpen
-      && Math.max(Math.abs(this.eve.tile.x - this.tile.x), Math.abs(this.eve.tile.y - this.tile.y)) <= 2;
+      && Math.max(Math.abs(this.eve.tile.x - this.tile.x), Math.abs(this.eve.tile.y - this.tile.y)) <= 1;
     if (btn.hidden === near) btn.hidden = !near;
   }
 
