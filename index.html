@@ -71,7 +71,7 @@
       #zoom button:active { background: rgba(255, 255, 255, 0.45); }
       #controls {
         position: fixed; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
-        display: flex; flex-direction: column; gap: 12px; z-index: 10;
+        display: flex; flex-direction: column; align-items: flex-end; gap: 12px; z-index: 10;
       }
       #menubtns {
         display: flex; flex-direction: column; gap: 8px;
@@ -85,8 +85,7 @@
       }
       #menubtns button:active { background: rgba(255, 255, 255, 0.45); }
       #minimap {
-        position: fixed; right: max(10px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
-        width: 128px; height: 128px; z-index: 10;
+        width: 128px; height: 128px;
         border: 2px solid rgba(255, 255, 255, 0.55); border-radius: 10px;
         background: #2c5a24;
       }
@@ -138,15 +137,15 @@
       <div id="tick-readout">HOLLOWVALE · tick 0 · tile (32, 32)</div>
     </div>
     <div id="controls">
+      <canvas id="minimap" width="128" height="128"></canvas>
+      <div id="menubtns">
+        <button data-panel="menu" aria-label="Menu">☰</button>
+      </div>
       <div id="zoom">
         <button data-zoom="in" aria-label="Zoom in">+</button>
         <button data-zoom="out" aria-label="Zoom out">−</button>
       </div>
-      <div id="menubtns">
-        <button data-panel="menu" aria-label="Menu">☰</button>
-      </div>
     </div>
-    <canvas id="minimap" width="128" height="128"></canvas>
     <div id="overlay" hidden>
       <div id="menu-panel" class="panel">
         <h1>HOLLOWVALE</h1>
