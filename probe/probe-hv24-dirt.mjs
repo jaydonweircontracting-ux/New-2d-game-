@@ -63,10 +63,11 @@ console.log('before: wear(35,32) =', wear0, 'pixel', JSON.stringify(px0));
 if (wear0 !== 0) fails.push(`tile (35,32) already worn before walking: ${wear0}`);
 if (!isGrass(px0)) fails.push(`tile (35,32) is not grass before walking: ${JSON.stringify(px0)}`);
 
-// (2) Walk the route back and forth: 7 round trips, 700ms each leg
-// (press tick + one scheduled tick = 4 tiles per leg at run speed).
-// Each trip puts +2 wear on the middle tiles (33-36).
-for (let i = 0; i < 7; i++) {
+// (2) Walk the route back and forth: 10 round trips, 700ms each leg
+// (press step = 1 tile + one scheduled tick = 2 tiles, so 3 tiles
+// per leg at run speed — a tap steps exactly 1 tile since v52).
+// Each trip puts +1 wear on the far tile (35,32) and +2 on (34,32).
+for (let i = 0; i < 10; i++) {
   await page.keyboard.down('ArrowRight');
   await page.waitForTimeout(700);
   await page.keyboard.up('ArrowRight');
@@ -80,8 +81,8 @@ const wear35 = await wearAt(35, 32);
 const wear34 = await wearAt(34, 32);
 const pxDirt = await tilePixel(35, 32);
 console.log('after: wear(35,32) =', wear35, 'wear(34,32) =', wear34, 'pixel', JSON.stringify(pxDirt));
-if (wear35 < 10) fails.push(`tile (35,32) wear only ${wear35} after 7 round trips (expect >= 10)`);
-if (wear34 < 10) fails.push(`tile (34,32) wear only ${wear34} after 7 round trips (expect >= 10)`);
+if (wear35 < 10) fails.push(`tile (35,32) wear only ${wear35} after 10 round trips (expect >= 10)`);
+if (wear34 < 10) fails.push(`tile (34,32) wear only ${wear34} after 10 round trips (expect >= 10)`);
 if (!isDirt(pxDirt)) fails.push(`tile (35,32) is not dirt after walking it: ${JSON.stringify(pxDirt)}`);
 
 // (3) A tile never walked on is still grass.

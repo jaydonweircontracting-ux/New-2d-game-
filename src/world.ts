@@ -7,6 +7,8 @@
 
 export const TILE = 32;
 
+import { tileImages } from './assets';
+
 /** Tiles per chunk edge. */
 export const CHUNK_TILES = 16;
 
@@ -551,18 +553,52 @@ export class World {
         let px = tx * TILE;
         const py = ty * TILE;
         const v = World.hash(tx, ty);
+        const tiles = tileImages();
         if (World.isWater(tx, ty)) {
-          // Water: blue with a ±3% lightness whisper, no grass speckles.
-          const light = 46 + Math.floor(v * 6) - 3; // 43..49
-          ctx.fillStyle = `hsl(212, 62%, ${light}%)`;
-          ctx.fillRect(px, py, TILE, TILE);
+          // Water: the pack's animated water tile (3 frames, one per
+          // tick) — crisp pixel art, 16px scaled to the 32px tile.
+          // Falls back to the flat blue until the art loads.
+          if (tiles) {
+            const frame = tiles.water[((tick % 3) + 3) % 3];
+            ctx.drawImage(frame, px, py, TILE, TILE);
+          } else {
+            const light = 46 + Math.floor(v * 6) - 3; // 43..49
+            ctx.fillStyle = `hsl(212, 62%, ${light}%)`;
+            ctx.fillRect(px, py, TILE, TILE);
+          }
           continue;
         }
         // Base grass with a ±4% lightness whisper, blended toward
-        // dirt brown where foot traffic has worn the tile.
+        // dirt brown where foot traffic has worn the tile. The pack's
+        // grass tile (6 variants, one per tile by hash) replaces the
+        // flat colour; the dirt tile fades in over it as the wear
+        // grows, so a path wears in under your feet in real art.
+        // Dry wastes use the autumn grass; forest and marsh keep the
+        // grass tile with a translucent biome tint. Falls back to
+        // the procedural colour until the art loads.
         const wearF = this.wearFraction(tx, ty);
-        ctx.fillStyle = World.landColor(tx, ty, wearF);
-        ctx.fillRect(px, py, TILE, TILE);
+        const biome = World.regionBiomeAt(tx, ty);
+        if (tiles) {
+          const grassSet = biome === 'dry' ? tiles.autumn : tiles.grass;
+          const grass = grassSet[Math.floor(World.hash(tx + 7000, ty + 7000) * grassSet.length) % grassSet.length];
+          ctx.drawImage(grass, px, py, TILE, TILE);
+          if (wearF > 0) {
+            const dirt = tiles.dirt[Math.floor(World.hash(tx + 8000, ty + 8000) * tiles.dirt.length) % tiles.dirt.length];
+            ctx.globalAlpha = wearF;
+            ctx.drawImage(dirt, px, py, TILE, TILE);
+            ctx.globalAlpha = 1;
+          }
+          if (biome === 'forest') {
+            ctx.fillStyle = 'rgba(0, 40, 0, 0.20)';
+            ctx.fillRect(px, py, TILE, TILE);
+          } else if (biome === 'marsh') {
+            ctx.fillStyle = 'rgba(0, 60, 60, 0.15)';
+            ctx.fillRect(px, py, TILE, TILE);
+          }
+        } else {
+          ctx.fillStyle = World.landColor(tx, ty, wearF);
+          ctx.fillRect(px, py, TILE, TILE);
+        }
         // One or two darker blades of grass on some tiles — they
         // thin out as the dirt takes over (gone past half-worn).
         if (v > 0.72 && wearF < 0.5) {

@@ -6,6 +6,7 @@
 import { TickClock } from './tick';
 import { World, TILE, CHUNK_TILES, SPAWN } from './world';
 import { Input, type Dir } from './input';
+import { loadTiles, tileImages, ITEM_ICON_SRC } from './assets';
 
 interface Vec {
   x: number;
@@ -111,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 52;
-const RECENT_UPDATE = 'One tap steps exactly 1 tile, even in Run mode — no more overshooting.';
+const HOLLOWVALE_VERSION = 53;
+const RECENT_UPDATE = 'Pixel Village art is in — real grass, dirt paths, water, and item icons.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1243,23 +1244,20 @@ class Game {
       const stack = this.hands[hand];
       const icon = el.querySelector('.hand-icon') as HTMLElement | null;
       const count = el.querySelector('.hand-count') as HTMLElement | null;
-      if (icon) icon.textContent = stack ? Game.itemIcon(stack.id) : '';
+      if (icon) icon.innerHTML = stack ? Game.itemIcon(stack.id) : '';
       if (count) count.textContent = stack ? `×${stack.count}` : '';
       el.setAttribute('aria-label', stack ? `${hand} hand: ${stack.name} ×${stack.count}` : `${hand} hand: empty`);
       el.classList.toggle('filled', !!stack);
     }
   }
 
-  /** A tiny drawn icon for an item id (text glyph in the hand slot). */
+  /** An item's icon — a Pixel Village Pack image, not an emoji.
+   * Returns an <img> tag (the Bag, hand slots and Crafting tab all
+   * render HTML). Falls back to a plain glyph for unknown ids. */
   private static itemIcon(id: string): string {
-    if (id === 'wood') return '🪵';
-    if (id === 'goldenApple') return '🍎';
-    if (id === 'berry') return '🫐';
-    if (id === 'bed') return '🛏️';
-    if (id === 'sapling') return '🌱';
-    if (id === 'craftingTable') return '🔨';
-    if (id === 'plank') return '🟫';
-    return '▣';
+    const src = ITEM_ICON_SRC[id];
+    if (!src) return '▣';
+    return `<img class="item-icon" src="${src}" alt="${id}">`;
   }
 
   /** Heal (future systems). Clamped at max HP. */
@@ -1392,7 +1390,7 @@ class Game {
       : this.items.map((it) => {
           const eat = Game.itemHunger(it.id) > 0
             ? `<button data-eat="${it.id}">Eat +${Game.itemHunger(it.id)}</button>` : '';
-          return `<div class="tab-row" data-drag-item="${it.id}"><span>${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><span class="bag-equip">${eat}<button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button></span></div>`;
+          return `<div class="tab-row" data-drag-item="${it.id}"><span>${Game.itemIcon(it.id)} ${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><span class="bag-equip">${eat}<button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button></span></div>`;
         }).join('')
         + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap Left or Right, or drag a row onto a hand slot, to put a stack in that hand</div>`);
     // Equipment: the 8 slots (all empty for now) + the two hands,
@@ -1590,6 +1588,13 @@ class Game {
     const ctx = canvas.getContext('2d');
     const minimapCtx = minimap.getContext('2d');
     if (!ctx || !minimapCtx) throw new Error('no 2d context');
+    // Crisp pixel art: the pack's 16px tiles scale to the 32px grid
+    // with no blurring.
+    ctx.imageSmoothingEnabled = false;
+    // Load the Pixel Village Pack ground/water tiles in the
+    // background; the world draws its procedural fill until they
+    // arrive, then swaps to the art on the next frame.
+    loadTiles().catch(() => undefined);
     this.canvas = canvas;
     this.ctx = ctx;
     this.readout = readout;
@@ -1631,6 +1636,7 @@ class Game {
       setZoom: (z: number) => this.setZoom(z),
       speed: () => (this.runMode ? RUN_TILES_PER_TICK : 1),
       runMode: () => this.runMode,
+      tilesLoaded: () => tileImages() !== null,
       chunkCount: () => this.world.chunkCount,
       hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
       isWater: (x: number, y: number) => World.isWater(x, y),
