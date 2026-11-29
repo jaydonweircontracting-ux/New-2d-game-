@@ -314,7 +314,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-gAO633zx.js"></script>
+    <script type="module" crossorigin src="./assets/index-CIKqgqr0.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -394,6 +394,10 @@
         <button id="eve-berry" hidden>Give a berry 🫐</button>
         <button id="eve-give" hidden>Give the golden apple 🍎</button>
         <button id="eve-night" hidden>Spend the night together 💕</button>
+        <div class="npc-needs-text" id="eve-work-text">No work assigned.</div>
+        <button id="eve-work-wood">Assign work: Chop wood 🪓</button>
+        <button id="eve-work-berries">Assign work: Gather berries 🫐</button>
+        <button id="eve-work-stop" hidden>Stop working</button>
         <button id="eve-close">Close</button>
       </div>
       <div id="kid-panel" class="panel" hidden>
@@ -404,8 +408,13 @@
           <div class="npc-need"><span>Thirst</span><span class="mini-bar"><span class="fill thirst-fill" id="kid-thirst-fill" style="width: 100%"></span></span></div>
           <div class="npc-need"><span>Energy</span><span class="mini-bar"><span class="fill energy-fill" id="kid-energy-fill" style="width: 100%"></span></span></div>
           <div class="npc-needs-text" id="kid-needs-text">Content.</div>
+          <div class="npc-needs-text" id="kid-growth-text">Growth: Child — 0% to Teen.</div>
         </div>
         <button id="kid-berry" hidden>Give a berry 🫐</button>
+        <div class="npc-needs-text" id="kid-work-text">No work assigned.</div>
+        <button id="kid-work-wood">Assign work: Chop wood 🪓</button>
+        <button id="kid-work-berries">Assign work: Gather berries 🫐</button>
+        <button id="kid-work-stop" hidden>Stop working</button>
         <button id="kid-close">Close</button>
       </div>
     </div>
