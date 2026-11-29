@@ -19,7 +19,7 @@ PASS
       "y": 32
     },
     "pixel": {
-      "x": 1201.7654873742222,
+      "x": 1201.765488213926,
       "y": 1040
     },
     "zoom": 1
@@ -29,7 +29,7 @@ PASS
   "zMax": 5,
   "zMin": 0.25,
   "beforeZoomed": {
-    "tick": 8,
+    "tick": 9,
     "tile": {
       "x": 38,
       "y": 32
@@ -41,7 +41,7 @@ PASS
     "zoom": 2
   },
   "afterZoomed": {
-    "tick": 10,
+    "tick": 11,
     "tile": {
       "x": 42,
       "y": 32

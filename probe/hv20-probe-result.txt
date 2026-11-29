@@ -3,6 +3,6 @@ PASS
   "riverY": 6,
   "coastLandX": -5,
   "minimapBlue": 8079,
-  "mapBlue": 22570,
+  "mapBlue": 23120,
   "errors": []
 }

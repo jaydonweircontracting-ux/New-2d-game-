@@ -41,6 +41,25 @@ export class World {
     return ((World.seed % 1000) / 1000) * Math.PI * 2;
   }
 
+  /** How far the river bands sit from their base latitude (64k), in
+   * tiles. 0 at seed 0 (the original world), -16..+16 otherwise, so
+   * every seed puts its rivers at a different latitude — always at
+   * least ~6 tiles from spawn, so you never start in water. */
+  static riverOffset(): number {
+    if (World.seed === 0) return 0;
+    return Math.floor(World.hash(9001, 8001) * 33) - 16;
+  }
+
+  /** The river centreline (y) for band k at column tx: the base
+   * latitude 64k, shifted by the seed's river offset, winding toward
+   * the ocean. */
+  static riverCentreline(tx: number, k: number): number {
+    const ph = World.seedPhase();
+    return 64 * k + World.riverOffset()
+      + 6 * Math.sin(tx * 0.045 + k * 2.1 + ph)
+      + 3 * Math.sin(tx * 0.11 + k * 1.3 + ph);
+  }
+
   /** Generated chunks, keyed "cx,cy". */
   private chunks = new Map<string, Chunk>();
   /** Foot traffic: passes over each tile, keyed "tx,ty". Walking the
@@ -102,12 +121,16 @@ export class World {
 
   /** Land colour for a tile: grass green blended toward dirt brown
    * as foot traffic wears it (hue 108 -> 30, sat 46 -> 40), keeping
-   * the per-tile lightness whisper so a path is not flat. */
+   * the per-tile lightness whisper so a path is not flat. In a
+   * forest the ground is a darker green (hue 115, 8% darker) — it
+   * still reads as ground on the minimap and world map. */
   static landColor(tx: number, ty: number, wearF: number): string {
     const v = World.hash(tx, ty);
-    const light = 42 + Math.floor(v * 8) - 4 + Math.round(2 * wearF); // 38..46, +2 dirt
-    if (wearF <= 0) return `hsl(108, 46%, ${light}%)`;
-    const hue = Math.round(108 - 78 * wearF);
+    const forest = World.isForest(tx, ty);
+    const light = 42 + Math.floor(v * 8) - 4 + Math.round(2 * wearF) - (forest ? 8 : 0); // 38..46, +2 dirt, -8 forest
+    const baseHue = forest ? 115 : 108;
+    if (wearF <= 0) return `hsl(${baseHue}, 46%, ${light}%)`;
+    const hue = Math.round(baseHue - 78 * wearF);
     const sat = Math.round(46 - 6 * wearF);
     return `hsl(${hue}, ${sat}%, ${light}%)`;
   }
@@ -188,34 +211,86 @@ export class World {
    * Rivers run east-west, one every 64 tiles of latitude, winding
    * toward the ocean. Deep enough to block: you cannot walk across
    * (no bridges or fords yet) — they are real barriers, and the wide
-   * 64-tile bands between them are open land.
+   * 64-tile bands between them are open land. The band's latitude
+   * shifts with the seed (riverOffset), so every seed's rivers sit
+   * somewhere different.
    */
   static isRiver(tx: number, ty: number): boolean {
-    const k0 = Math.round(ty / 64);
-    const ph = World.seedPhase();
+    const k0 = Math.round((ty - World.riverOffset()) / 64);
     for (let k = k0 - 1; k <= k0 + 1; k++) {
-      const center = 64 * k + 6 * Math.sin(tx * 0.045 + k * 2.1 + ph) + 3 * Math.sin(tx * 0.11 + k * 1.3 + ph);
-      if (Math.abs(ty - center) < 1.2) return true;
+      if (Math.abs(ty - World.riverCentreline(tx, k)) < 1.2) return true;
     }
     return false;
   }
 
-  /** Any water: ocean or river. */
+  /** A tributary's base x for river band k: 18-37 tiles from spawn,
+   * west on even bands, east on odd ones, so it never traps the
+   * player at spawn. Seed-derived, so each seed's tributaries sit
+   * somewhere different. */
+  static tribX(k: number): number {
+    const d = 18 + Math.floor(World.hash(7001 + k * 131, 6001) * 20);
+    return SPAWN.x + ((k & 1) === 0 ? -d : d);
+  }
+
+  /** A tributary: a narrow winding stream that flows into its river
+   * from the land side (the side toward spawn), about 18 tiles long.
+   * It is water, so it blocks movement and renders blue, like a
+   * river — one per river band. */
+  static isTributary(tx: number, ty: number): boolean {
+    const k0 = Math.round((ty - World.riverOffset()) / 64);
+    for (let k = k0 - 1; k <= k0 + 1; k++) {
+      const x0 = World.tribX(k);
+      // The river's centreline where the tributary meets it.
+      const bandY = World.riverCentreline(x0, k);
+      // The tributary runs from the river toward spawn (the land
+      // side): south of a north river, north of a south river.
+      const dir = bandY < SPAWN.y ? 1 : -1;
+      const lo = dir === 1 ? bandY : bandY - 18;
+      const hi = dir === 1 ? bandY + 18 : bandY;
+      if (ty < lo || ty > hi) continue;
+      const ph = World.hash(8001 + k * 173, 7001) * Math.PI * 2;
+      const centre = x0 + 5 * Math.sin(ty * 0.09 + ph);
+      if (Math.abs(tx - centre) < 0.8) return true;
+    }
+    return false;
+  }
+
+  /** Any water: ocean, river or tributary. */
   static isWater(tx: number, ty: number): boolean {
-    return World.isOcean(tx, ty) || World.isRiver(tx, ty);
+    return World.isOcean(tx, ty) || World.isRiver(tx, ty) || World.isTributary(tx, ty);
+  }
+
+  /**
+   * The forest biome: a smooth value-noise over a coarse 16-tile
+   * hash grid (bilinear interpolation), so forests are large soft
+   * blobs, not scattered tiles. ~10% of the land is forest. The
+   * blobs move with the seed (the hash mixes it in), so every seed
+   * grows its forests somewhere different. */
+  static isForest(tx: number, ty: number): boolean {
+    const gx = tx / 16;
+    const gy = ty / 16;
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const fx = gx - x0;
+    const fy = gy - y0;
+    const h = (x: number, y: number) => World.hash(x + 6101, y + 5501);
+    const top = h(x0, y0) * (1 - fx) + h(x0 + 1, y0) * fx;
+    const bot = h(x0, y0 + 1) * (1 - fx) + h(x0 + 1, y0 + 1) * fx;
+    const v = top * (1 - fy) + bot * fy;
+    return v > 0.68;
   }
 
   /**
    * Vegetation, placed deterministically by hashing offset coords so
    * each kind rolls independently of the grass lightness hash.
-   * Trees (~2% of land) block movement; bushes (~4%) and grass
-   * tufts (~15%) are walkable scenery. Nothing grows on water, and
-   * no tree grows within 5 tiles of spawn.
+   * Trees (~2% of land, ~8% inside a forest) block movement; bushes
+   * (~4%) and grass tufts (~15%) are walkable scenery. Nothing grows
+   * on water, and no tree grows within 5 tiles of spawn.
    */
   static isTree(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty)) return false;
     if (Math.abs(tx - SPAWN.x) <= TREE_CLEAR_RADIUS && Math.abs(ty - SPAWN.y) <= TREE_CLEAR_RADIUS) return false;
-    return World.hash(tx + 733, ty + 911) < 0.02;
+    return World.hash(tx + 733, ty + 911) < (World.isForest(tx, ty) ? 0.08 : 0.02);
   }
 
   static isBush(tx: number, ty: number): boolean {

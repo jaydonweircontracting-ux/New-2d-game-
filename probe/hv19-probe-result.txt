@@ -15,9 +15,9 @@ PASS
     "optionsHidden": true
   },
   "scan": {
-    "grass": 38045,
+    "grass": 37420,
     "white": 13,
-    "gold": 390
+    "gold": 364
   },
   "note": "Seed 0 · Explored 8 chunks · tile (60, 32)",
   "errors": []

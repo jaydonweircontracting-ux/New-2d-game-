@@ -2,7 +2,7 @@ PASS
 {
   "counts": {
     "boulders": 7,
-    "rocks": 11,
+    "rocks": 9,
     "flowers": 39,
     "nearBoulder": null
   },

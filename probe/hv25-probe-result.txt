@@ -1,9 +1,9 @@
 PASS
 {
   "counts": {
-    "trees": 18,
+    "trees": 33,
     "bushes": 44,
-    "tufts": 147,
+    "tufts": 143,
     "nearTree": null
   },
   "tree": {

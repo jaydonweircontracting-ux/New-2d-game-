@@ -1,0 +1,40 @@
+PASS
+{
+  "offsets": [
+    0,
+    8,
+    13,
+    -8
+  ],
+  "counts": {
+    "0": {
+      "water": 343,
+      "trib": 29,
+      "trees": 33,
+      "forest": 369,
+      "resources": 55
+    },
+    "1": {
+      "water": 324,
+      "trib": 13,
+      "trees": 23,
+      "forest": 77,
+      "resources": 57
+    },
+    "999": {
+      "water": 365,
+      "trib": 55,
+      "trees": 18,
+      "forest": 11,
+      "resources": 80
+    },
+    "12345": {
+      "water": 371,
+      "trib": 55,
+      "trees": 22,
+      "forest": 0,
+      "resources": 56
+    }
+  },
+  "errors": []
+}
