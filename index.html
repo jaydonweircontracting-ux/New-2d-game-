@@ -278,6 +278,12 @@
       .warn { color: #ff8a7a; font-weight: 600; }
       .mini-bar .fill.hunger-fill { background: #d98a2b; }
       .mini-bar .fill.thirst-fill { background: #3a90d9; }
+      .mini-bar .fill.energy-fill { background: #4caf50; }
+      .npc-needs { margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+      .npc-need { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+      .npc-need span:first-child { width: 48px; flex: none; }
+      .npc-need .mini-bar { flex: 1; width: auto; }
+      .npc-needs-text { font-size: 12px; color: #666; font-style: italic; }
       /* The game UI stays hidden until the game boots. */
       body:not(.playing) #topleft,
       body:not(.playing) #controls,
@@ -367,6 +373,13 @@
         <div class="eve-head"><h1 id="eve-name">Eve · Companion</h1><span class="eve-favor-badge" id="eve-favor-badge">♥ 5/10</span></div>
         <div class="eve-text" id="eve-greeting"></div>
         <div class="eve-favor"><span id="eve-favor-text">Favor 5/10</span><span class="mini-bar"><span class="fill" id="eve-favor-fill" style="width: 50%"></span></span></div>
+        <div class="npc-needs">
+          <div class="npc-need"><span>Hunger</span><span class="mini-bar"><span class="fill hunger-fill" id="eve-hunger-fill" style="width: 100%"></span></span></div>
+          <div class="npc-need"><span>Thirst</span><span class="mini-bar"><span class="fill thirst-fill" id="eve-thirst-fill" style="width: 100%"></span></span></div>
+          <div class="npc-need"><span>Energy</span><span class="mini-bar"><span class="fill energy-fill" id="eve-energy-fill" style="width: 100%"></span></span></div>
+          <div class="npc-needs-text" id="eve-needs-text">Content.</div>
+        </div>
+        <button id="eve-berry" hidden>Give a berry 🫐</button>
         <button id="eve-give" hidden>Give the golden apple 🍎</button>
         <button id="eve-night" hidden>Spend the night together 💕</button>
         <button id="eve-close">Close</button>
@@ -374,6 +387,13 @@
       <div id="kid-panel" class="panel" hidden>
         <div class="eve-head"><h1 id="kid-name">Rowan · Child</h1></div>
         <div class="eve-text" id="kid-greeting"></div>
+        <div class="npc-needs">
+          <div class="npc-need"><span>Hunger</span><span class="mini-bar"><span class="fill hunger-fill" id="kid-hunger-fill" style="width: 100%"></span></span></div>
+          <div class="npc-need"><span>Thirst</span><span class="mini-bar"><span class="fill thirst-fill" id="kid-thirst-fill" style="width: 100%"></span></span></div>
+          <div class="npc-need"><span>Energy</span><span class="mini-bar"><span class="fill energy-fill" id="kid-energy-fill" style="width: 100%"></span></span></div>
+          <div class="npc-needs-text" id="kid-needs-text">Content.</div>
+        </div>
+        <button id="kid-berry" hidden>Give a berry 🫐</button>
         <button id="kid-close">Close</button>
       </div>
     </div>

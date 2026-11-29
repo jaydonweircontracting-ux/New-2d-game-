@@ -46,6 +46,91 @@ export class World {
   /** The last chop (tile + time), for the shake animation. */
   static lastChop: { key: string; at: number } | null = null;
 
+  /** Saplings: young trees growing from a dropped sapling, keyed
+   * "tx,ty" -> the tick they were planted on. A sapling is a small
+   * sprout for SAPLING_GROW_TICKS, then a young tree for another
+   * SAPLING_GROW_TICKS, then it becomes a full tree (it moves to
+   * plantedTrees and behaves like any other tree: it blocks
+   * movement and can be chopped). Saplings do NOT block movement
+   * — you can walk through them. */
+  static saplings = new Map<string, number>();
+  static plantedTrees = new Set<string>();
+  /** Ticks per growth stage (300 ticks = 180s = 3 real minutes).
+   * Sapling 0–299, young tree 300–599, full tree at 600. */
+  static SAPLING_GROW_TICKS = 300;
+
+  /** Is there a growing sapling on this tile? */
+  static isSapling(tx: number, ty: number): boolean {
+    return World.saplings.has(tx + ',' + ty);
+  }
+
+  /** Growth stage of the sapling at (tx, ty): 0 = sprout, 1 = young
+   * tree, or null if there is no sapling there (or it already grew
+   * into a full tree). */
+  static saplingStageAt(tx: number, ty: number, tick: number): 0 | 1 | null {
+    const planted = World.saplings.get(tx + ',' + ty);
+    if (planted === undefined) return null;
+    const age = tick - planted;
+    if (age < 0) return 0;
+    if (age < World.SAPLING_GROW_TICKS) return 0;
+    if (age < World.SAPLING_GROW_TICKS * 2) return 1;
+    return null; // old enough to be a full tree (promoted by growSaplings)
+  }
+
+  /** Plant a sapling on a free tile. Returns false if the tile
+   * cannot take one (water, a tree, a boulder, or already a
+   * sapling). */
+  static plantSapling(tx: number, ty: number, tick: number): boolean {
+    if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBoulder(tx, ty)) return false;
+    const key = tx + ',' + ty;
+    if (World.saplings.has(key)) return false;
+    World.saplings.set(key, tick);
+    return true;
+  }
+
+  /** Promote saplings old enough to be full trees (age >= 600
+   * ticks): they leave the sapling map and join plantedTrees, so
+   * isTree sees them and they block movement and can be chopped. */
+  static growSaplings(tick: number): void {
+    for (const [key, planted] of World.saplings) {
+      if (tick - planted >= World.SAPLING_GROW_TICKS * 2) {
+        World.saplings.delete(key);
+        World.plantedTrees.add(key);
+      }
+    }
+  }
+
+  /** Is this tile a full tree that grew from a sapling? */
+  static isPlantedTree(tx: number, ty: number): boolean {
+    return World.plantedTrees.has(tx + ',' + ty);
+  }
+
+  /** Sapling entries (for saving). */
+  static saplingEntries(): [string, number][] {
+    return [...World.saplings.entries()];
+  }
+
+  /** Restore saplings from a save. */
+  static setSaplings(entries: [string, number][]): void {
+    World.saplings.clear();
+    for (const [k, v] of entries) {
+      if (typeof k === 'string' && typeof v === 'number' && v >= 0) World.saplings.set(k, v);
+    }
+  }
+
+  /** Planted-tree entries (for saving). */
+  static plantedTreeEntries(): string[] {
+    return [...World.plantedTrees];
+  }
+
+  /** Restore planted trees from a save. */
+  static setPlantedTrees(entries: string[]): void {
+    World.plantedTrees.clear();
+    for (const k of entries) {
+      if (typeof k === 'string') World.plantedTrees.add(k);
+    }
+  }
+
   /** Remaining HP of the tree at (tx, ty) — 3 if never chopped. */
   static treeHpAt(tx: number, ty: number): number {
     return World.treeHp.get(tx + ',' + ty) ?? World.TREE_HP;
@@ -385,6 +470,9 @@ export class World {
   static isTree(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty)) return false;
     if (World.treeHpAt(tx, ty) <= 0) return false; // chopped down
+    // A tree grown from a sapling counts as a tree even near the
+    // spawn (the clear radius only applies to generated trees).
+    if (World.plantedTrees.has(tx + ',' + ty)) return true;
     if (Math.abs(tx - SPAWN.x) <= TREE_CLEAR_RADIUS && Math.abs(ty - SPAWN.y) <= TREE_CLEAR_RADIUS) return false;
     const biome = World.regionBiomeAt(tx, ty);
     const density = biome === 'forest' ? 0.08 : biome === 'dry' ? 0.005 : biome === 'marsh' ? 0.01 : 0.02;

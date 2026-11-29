@@ -82,7 +82,7 @@ interface SaveData {
     skills: { name: string; level: number; xp: number }[];
     items: ItemStack[];
     hands: { left: ItemStack | null; right: ItemStack | null };
-    eve: { tile: Vec; facing: Dir; favor: number };
+    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number };
     goldenAppleTaken: boolean;
     hunger: number;
     thirst: number;
@@ -95,7 +95,7 @@ interface SaveData {
   chunks: string[];
   trees: [string, number][];
   placedBeds: [number, number][];
-  kid: { name: string; tile: { x: number; y: number }; bornTick: number } | null;
+  kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number } | null;
 }
 
 const SAVE_KEY = 'hollowvale-save-v1';
@@ -143,6 +143,15 @@ interface Kid {
   facing: { x: number; y: number };
   wanderTarget: { x: number; y: number } | null;
   wanderPauseUntil: number;
+  /** Needs, like yours: hunger and thirst drain over time, energy
+   * drains as they walk and restores as they rest. seekKind says
+   * what they are after right now ('water' = walking to water to
+   * drink, 'bush' = walking to a bush to eat a berry, 'rest' =
+   * standing still to recover energy, null = just wandering). */
+  hunger: number;
+  thirst: number;
+  energy: number;
+  seekKind: 'water' | 'bush' | 'rest' | null;
 }
 
 /** Ticks per growth stage (600 ticks = 360s = 6 real minutes at
@@ -152,6 +161,16 @@ const KID_GROW_TICKS = 600;
 /** The starting area Eve and your child wander in (8 tiles around
  * the spawn). They stay inside it, so they are always nearby. */
 const WANDER_RADIUS = 8;
+
+/** NPC needs (Eve and your child have hunger, thirst and energy,
+ * like you). Below NPC_NEED_LOW they go looking for food or water;
+ * below NPC_REST_LOW energy they stop and rest until they reach
+ * NPC_REST_UNTIL. They search for water or a bush within
+ * NPC_SEEK_RADIUS tiles. */
+const NPC_NEED_LOW = 30;
+const NPC_REST_LOW = 20;
+const NPC_REST_UNTIL = 50;
+const NPC_SEEK_RADIUS = 20;
 
 const KID_NAMES = ['Rowan', 'Ash', 'Willow', 'Sage', 'Briar', 'Fern', 'Juniper', 'Wren'];
 
@@ -230,9 +249,10 @@ class Game {
   private hands: { left: ItemStack | null; right: ItemStack | null } = { left: null, right: null };
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
+    hunger: 100, thirst: 100, energy: 100, seekKind: null,
   };
   /** Eve's lines when you talk to her — she cycles through them. */
   private eveLine = 0;
@@ -420,6 +440,7 @@ class Game {
       name, tile, bornTick: this.clock.tick,
       prevTile: { ...tile }, lastRenderTile: { ...tile },
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
+      hunger: 100, thirst: 100, energy: 100, seekKind: null,
     };
     this.npcs.push({
       id: 'kid', name, title: 'Your child',
@@ -460,6 +481,12 @@ class Game {
     const line = arr[Math.floor(Math.random() * arr.length)];
     setText('kid-name', `${this.kid.name} · ${stage}`);
     setText('kid-greeting', line);
+    // The berry option: only when you carry a berry. Giving it
+    // feeds them (+15 hunger).
+    const berryBtn = document.getElementById('kid-berry') as HTMLButtonElement | null;
+    if (berryBtn) berryBtn.hidden = !this.hasBerry();
+    // Their needs (hunger / thirst / energy) as bars, refreshed now.
+    this.syncNpcNeeds();
     this.showOverlayPanel('kid');
     return true;
   }
@@ -487,6 +514,48 @@ class Game {
     return { ...SPAWN };
   }
 
+  /** The nearest water tile to (x, y) within NPC_SEEK_RADIUS, or
+   * null if there is none nearby. */
+  private findNearestWater(x: number, y: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestDist = Infinity;
+    for (let dy = -NPC_SEEK_RADIUS; dy <= NPC_SEEK_RADIUS; dy++) {
+      for (let dx = -NPC_SEEK_RADIUS; dx <= NPC_SEEK_RADIUS; dx++) {
+        const tx = x + dx, ty = y + dy;
+        if (!World.isWater(tx, ty)) continue;
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (d < bestDist) { bestDist = d; best = { x: tx, y: ty }; }
+      }
+    }
+    return best;
+  }
+
+  /** The nearest bush to (x, y) within NPC_SEEK_RADIUS, or null if
+   * there is none nearby. */
+  private findNearestBush(x: number, y: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestDist = Infinity;
+    for (let dy = -NPC_SEEK_RADIUS; dy <= NPC_SEEK_RADIUS; dy++) {
+      for (let dx = -NPC_SEEK_RADIUS; dx <= NPC_SEEK_RADIUS; dx++) {
+        const tx = x + dx, ty = y + dy;
+        if (!World.isBush(tx, ty)) continue;
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (d < bestDist) { bestDist = d; best = { x: tx, y: ty }; }
+      }
+    }
+    return best;
+  }
+
+  /** A walkable tile next to a water tile (an NPC cannot stand on
+   * water, so it drinks from beside it). */
+  private waterSideTile(water: { x: number; y: number }, self: 'eve' | 'kid'): { x: number; y: number } | null {
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const x = water.x + dx, y = water.y + dy;
+      if (this.isWalkableForNpc(x, y, self)) return { x, y };
+    }
+    return null;
+  }
+
   /** One tick of wandering for Eve or your child: pick a spot in
    * the starting area, stroll to it one tile per tick (walk pace),
    * linger 2–8 ticks at each stop, then pick another. They turn to
@@ -496,23 +565,86 @@ class Game {
    * this tick, the render anchor is pinned to their tile — without
    * that, drawEve keeps interpolating prevTile -> tile every tick
    * and they flash back to the tile they came from, over and over
-   * (the same pin your own walk has in onTick). */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number }, self: 'eve' | 'kid'): void {
+   * (the same pin your own walk has in onTick).
+   *
+   * They also have needs, like you: hunger and thirst drain over
+   * time, energy drains as they walk and restores as they rest.
+   * When thirsty they walk to water and drink; when hungry they
+   * walk to a bush and eat a berry; when tired they stop and rest
+   * until their energy recovers. Thirst comes first, then hunger,
+   * then rest — and an exhausted NPC (energy 0) rests no matter
+   * what. */
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null }, self: 'eve' | 'kid'): void {
+    // Hunger and thirst drain on the same cadence as yours.
+    if (this.clock.tick % 12 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
+    if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
     // Do not walk away mid-conversation. (The overlay's hidden flag
     // is the real indicator a panel is showing: hideOverlayPanel
     // hides the overlay but leaves each panel's own hidden flag as
     // it was, so a panel flag alone reads stale.)
     const overlay = document.getElementById('overlay');
     const panel = document.getElementById(self === 'eve' ? 'eve-panel' : 'kid-panel');
-    if (overlay && panel && !overlay.hidden && !panel.hidden) { this.pinNpc(npc); return; }
+    if (overlay && panel && !overlay.hidden && !panel.hidden) { this.pinNpc(npc); this.restNpc(npc); return; }
+    // Resting: stand still and recover energy fast. An exhausted
+    // NPC rests until it reaches NPC_REST_UNTIL; a tired one rests
+    // until then too. Standing still also recovers a little energy
+    // on any non-step tick (see the pin below).
+    if (npc.seekKind === 'rest') {
+      npc.energy = Math.min(100, npc.energy + 2);
+      if (npc.energy >= NPC_REST_UNTIL) npc.seekKind = null;
+      this.pinNpc(npc);
+      return;
+    }
+    // Exhausted (energy 0): rest now, whatever else is going on.
+    if (npc.energy <= 0) {
+      npc.seekKind = 'rest';
+      npc.wanderTarget = null;
+      this.pinNpc(npc);
+      return;
+    }
+    // Thirsty: go to water and drink. (Thirst first — you can go
+    // longer without food than without water.)
+    if (npc.thirst < NPC_NEED_LOW && npc.seekKind !== 'water') {
+      const water = this.findNearestWater(npc.tile.x, npc.tile.y);
+      const side = water ? this.waterSideTile(water, self) : null;
+      if (side) {
+        npc.seekKind = 'water';
+        npc.wanderTarget = side;
+        npc.wanderPauseUntil = 0;
+      }
+    }
+    // Hungry: go to a bush and eat a berry.
+    if (npc.hunger < NPC_NEED_LOW && npc.seekKind !== 'bush' && npc.seekKind !== 'water') {
+      const bush = this.findNearestBush(npc.tile.x, npc.tile.y);
+      if (bush) {
+        npc.seekKind = 'bush';
+        npc.wanderTarget = { ...bush };
+        npc.wanderPauseUntil = 0;
+      }
+    }
+    // Tired: stop and rest (unless already going for food/water).
+    if (npc.energy < NPC_REST_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'bush') {
+      npc.seekKind = 'rest';
+      npc.wanderTarget = null;
+      this.pinNpc(npc);
+      return;
+    }
     // Lingering at a stop: stand still until the pause tick passes.
-    if (this.clock.tick < npc.wanderPauseUntil) { this.pinNpc(npc); return; }
-    // At the target (or no target yet): pick a new spot, then linger
-    // a while before setting off.
+    if (this.clock.tick < npc.wanderPauseUntil) { this.pinNpc(npc); this.restNpc(npc); return; }
+    // At the target (or no target yet): eat or drink if that is
+    // what brought them here, then pick a new spot and linger.
     if (!npc.wanderTarget || (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y)) {
+      if (npc.seekKind === 'water') {
+        npc.thirst = Math.min(100, npc.thirst + 20); // a drink
+        npc.seekKind = null;
+      } else if (npc.seekKind === 'bush') {
+        npc.hunger = Math.min(100, npc.hunger + 15); // a berry
+        npc.seekKind = null;
+      }
       npc.wanderTarget = this.pickWanderTarget();
       npc.wanderPauseUntil = this.clock.tick + 2 + Math.floor(Math.random() * 7);
       this.pinNpc(npc);
+      this.restNpc(npc);
       return;
     }
     // Step one tile toward the target, preferring the axis with the
@@ -533,11 +665,21 @@ class Game {
       npc.prevTile = { ...npc.lastRenderTile };
       npc.tile = { x: nx, y: ny };
       npc.facing = { ...s };
+      // Walking costs energy.
+      npc.energy = Math.max(0, npc.energy - 1);
       return;
     }
     // Both ways blocked: give up on this spot and pick a new one.
-    npc.wanderTarget = null;
+    // (If it was food or water, the need stays — they will try
+    // again next tick.)
+    if (npc.seekKind !== 'water' && npc.seekKind !== 'bush') npc.wanderTarget = null;
     this.pinNpc(npc);
+    this.restNpc(npc);
+  }
+
+  /** Standing still recovers a little energy (1 per 2 ticks). */
+  private restNpc(npc: { energy: number }): void {
+    if (this.clock.tick % 2 === 0) npc.energy = Math.min(100, npc.energy + 1);
   }
 
   /** Pin an NPC's render anchor to its tile when it does not step
@@ -772,6 +914,91 @@ class Game {
       || this.hands.right?.id === 'goldenApple';
   }
 
+  /** True when you carry a berry (in the bag or a hand). */
+  private hasBerry(): boolean {
+    return this.itemCount('berry') > 0
+      || this.hands.left?.id === 'berry'
+      || this.hands.right?.id === 'berry';
+  }
+
+  /** Take one berry from your bag (first) or a hand. Returns false
+   * if you do not have one. */
+  private takeBerry(): boolean {
+    const inBag = this.items.find((s) => s.id === 'berry');
+    if (inBag) {
+      inBag.count -= 1;
+      if (inBag.count <= 0) this.items.splice(this.items.indexOf(inBag), 1);
+    } else if (this.hands.left?.id === 'berry') {
+      this.hands.left = null;
+    } else if (this.hands.right?.id === 'berry') {
+      this.hands.right = null;
+    } else {
+      return false;
+    }
+    this.renderHands();
+    this.renderMenuTab();
+    return true;
+  }
+
+  /** Give Eve a berry from her dialogue. Her hunger rises 15.
+   * Returns false if you do not have one. */
+  giveBerryToEve(): boolean {
+    if (!this.takeBerry()) return false;
+    this.eve.hunger = Math.min(100, this.eve.hunger + 15);
+    setText('eve-greeting', 'A berry! Thank you — I was getting hungry.');
+    this.syncNpcNeeds();
+    const berryBtn = document.getElementById('eve-berry') as HTMLButtonElement | null;
+    if (berryBtn) berryBtn.hidden = !this.hasBerry();
+    return true;
+  }
+
+  /** Give your child a berry from their dialogue. Their hunger
+   * rises 15. Returns false if you do not have one. */
+  giveBerryToKid(): boolean {
+    if (!this.kid || !this.takeBerry()) return false;
+    this.kid.hunger = Math.min(100, this.kid.hunger + 15);
+    setText('kid-greeting', 'A berry! Yummy. Thank you, Dad!');
+    this.syncNpcNeeds();
+    const berryBtn = document.getElementById('kid-berry') as HTMLButtonElement | null;
+    if (berryBtn) berryBtn.hidden = !this.hasBerry();
+    return true;
+  }
+
+  /** Refresh the hunger / thirst / energy bars in the Eve and kid
+   * dialogue panels from current state. */
+  private syncNpcNeeds(): void {
+    const setBar = (id: string, v: number) => {
+      const el = document.getElementById(id) as HTMLElement | null;
+      if (el) el.style.width = `${Math.max(0, Math.min(100, v))}%`;
+    };
+    const setTextById = (id: string, t: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = t;
+    };
+    setBar('eve-hunger-fill', this.eve.hunger);
+    setBar('eve-thirst-fill', this.eve.thirst);
+    setBar('eve-energy-fill', this.eve.energy);
+    setTextById('eve-needs-text', this.npcNeedsText(this.eve));
+    if (this.kid) {
+      setBar('kid-hunger-fill', this.kid.hunger);
+      setBar('kid-thirst-fill', this.kid.thirst);
+      setBar('kid-energy-fill', this.kid.energy);
+      setTextById('kid-needs-text', this.npcNeedsText(this.kid));
+    }
+  }
+
+  /** One-line needs status for an NPC: what they need most right
+   * now, or that they are content. */
+  private npcNeedsText(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null }): string {
+    if (npc.seekKind === 'water') return 'Thirsty — off to find water.';
+    if (npc.seekKind === 'bush') return 'Hungry — off to find a berry bush.';
+    if (npc.seekKind === 'rest') return 'Tired — resting a while.';
+    if (npc.thirst < NPC_NEED_LOW) return 'Thirsty.';
+    if (npc.hunger < NPC_NEED_LOW) return 'Hungry.';
+    if (npc.energy < NPC_REST_LOW) return 'Tired.';
+    return 'Content.';
+  }
+
   /** Place Eve beside the player: the nearest walkable tile next to
    * spawn (not water, tree or boulder). */
   private placeEve(): void {
@@ -835,6 +1062,12 @@ class Game {
     // it maxes her favor to 10.
     const giveBtn = document.getElementById('eve-give') as HTMLButtonElement | null;
     if (giveBtn) giveBtn.hidden = !this.hasGoldenApple();
+    // The berry option: only when you carry a berry. Giving it
+    // feeds her (+15 hunger).
+    const berryBtn = document.getElementById('eve-berry') as HTMLButtonElement | null;
+    if (berryBtn) berryBtn.hidden = !this.hasBerry();
+    // Her needs (hunger / thirst / energy) as bars, refreshed now.
+    this.syncNpcNeeds();
     // The night option: only at 10 hearts, with a bed placed, and
     // no child yet. Spending the night together makes a baby.
     const nightBtn = document.getElementById('eve-night') as HTMLButtonElement | null;
@@ -945,7 +1178,7 @@ class Game {
           left: this.hands.left ? { ...this.hands.left } : null,
           right: this.hands.right ? { ...this.hands.right } : null,
         },
-        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor },
+        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor, hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy },
         goldenAppleTaken: this.goldenAppleTaken,
         hunger: this.hunger,
         thirst: this.thirst,
@@ -958,7 +1191,7 @@ class Game {
       chunks: this.world.chunkKeys(),
       trees: World.treeHpEntries(),
       placedBeds: this.placedBeds.map((b) => [b.x, b.y] as [number, number]),
-      kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick } : null,
+      kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick, hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy } : null,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -1139,6 +1372,10 @@ class Game {
         this.eve.lastRenderTile = { ...p.eve.tile };
         this.eve.facing = { ...p.eve.facing };
         this.eve.favor = p.eve.favor;
+        this.eve.hunger = typeof p.eve.hunger === 'number' ? p.eve.hunger : 100;
+        this.eve.thirst = typeof p.eve.thirst === 'number' ? p.eve.thirst : 100;
+        this.eve.energy = typeof p.eve.energy === 'number' ? p.eve.energy : 100;
+        this.eve.seekKind = null;
       } else {
         this.placeEve();
       }
@@ -1152,6 +1389,8 @@ class Game {
         name: save.kid.name, tile: { ...save.kid.tile }, bornTick: save.kid.bornTick,
         prevTile: { ...save.kid.tile }, lastRenderTile: { ...save.kid.tile },
         facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
+        hunger: save.kid.hunger ?? 100, thirst: save.kid.thirst ?? 100,
+        energy: save.kid.energy ?? 100, seekKind: null,
       } : null;
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
@@ -1301,6 +1540,25 @@ class Game {
       treeHpAt: (x: number, y: number) => World.treeHpAt(x, y),
       chopAt: (x: number, y: number) => this.chopAt(x, y),
       eve: () => ({ tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor }),
+      eveNeeds: () => ({ hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy, seekKind: this.eve.seekKind }),
+      setEveNeeds: (h: number, t: number, e: number) => {
+        this.eve.hunger = Math.max(0, Math.min(100, h));
+        this.eve.thirst = Math.max(0, Math.min(100, t));
+        this.eve.energy = Math.max(0, Math.min(100, e));
+        this.eve.seekKind = null;
+      },
+      kidNeeds: () => (this.kid ? { hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy, seekKind: this.kid.seekKind } : null),
+      setKidNeeds: (h: number, t: number, e: number) => {
+        if (!this.kid) return false;
+        this.kid.hunger = Math.max(0, Math.min(100, h));
+        this.kid.thirst = Math.max(0, Math.min(100, t));
+        this.kid.energy = Math.max(0, Math.min(100, e));
+        this.kid.seekKind = null;
+        return true;
+      },
+      giveBerryToEve: () => this.giveBerryToEve(),
+      giveBerryToKid: () => this.giveBerryToKid(),
+      hasBerry: () => this.hasBerry(),
       eveRender: () => ({ ...this.eve.lastRenderTile }),
       kidRender: () => (this.kid ? { ...this.kid.lastRenderTile } : null),
       talkToEve: () => this.talkToEve(),
@@ -1408,8 +1666,10 @@ class Game {
     document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
     document.getElementById('eve-close')?.addEventListener('click', hideOverlay);
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
+    document.getElementById('eve-berry')?.addEventListener('click', () => this.giveBerryToEve());
     document.getElementById('eve-night')?.addEventListener('click', () => this.spendNightWithEve());
     document.getElementById('kid-close')?.addEventListener('click', hideOverlay);
+    document.getElementById('kid-berry')?.addEventListener('click', () => this.giveBerryToKid());
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
