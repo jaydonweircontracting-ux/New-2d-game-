@@ -415,6 +415,18 @@ class Game {
     return true;
   }
 
+  /** The Pickup button: it pops up only while you stand on the
+   * golden apple's tile (and the apple is still there). Walking
+   * onto it does NOT pick it up on its own — you tap Pickup, or
+   * tap the apple itself. */
+  private syncApplePickupButton(): void {
+    const btn = document.getElementById('apple-pickup') as HTMLButtonElement | null;
+    if (!btn) return;
+    const onTop = !this.goldenAppleTaken
+      && this.tile.x === Game.GOLDEN_APPLE_TILE.x && this.tile.y === Game.GOLDEN_APPLE_TILE.y;
+    if (btn.hidden === onTop) btn.hidden = !onTop;
+  }
+
   /** Give Eve the golden apple (from your bag or a hand). Her favor
    * maxes to 10. Returns false if you do not have one. */
   giveEveGoldenApple(): boolean {
@@ -629,10 +641,6 @@ class Game {
     const hpText = document.getElementById('hp-text');
     const xpFill = document.getElementById('xp-fill') as HTMLElement | null;
     const xpText = document.getElementById('xp-text');
-    const hungerFill = document.getElementById('hunger-fill') as HTMLElement | null;
-    const hungerText = document.getElementById('hunger-text');
-    const thirstFill = document.getElementById('thirst-fill') as HTMLElement | null;
-    const thirstText = document.getElementById('thirst-text');
     if (nameEl) nameEl.textContent = this.name;
     if (levelEl) levelEl.textContent = `Lv ${this.level}`;
     if (hpFill) hpFill.style.width = `${(this.hp / this.maxHp) * 100}%`;
@@ -640,10 +648,8 @@ class Game {
     const need = Game.xpForLevel(this.level);
     if (xpFill) xpFill.style.width = `${(this.xp / need) * 100}%`;
     if (xpText) xpText.textContent = `${this.xp}/${need} XP`;
-    if (hungerFill) hungerFill.style.width = `${this.hunger}%`;
-    if (hungerText) hungerText.textContent = `${this.hunger}`;
-    if (thirstFill) thirstFill.style.width = `${this.thirst}%`;
-    if (thirstText) thirstText.textContent = `${this.thirst}`;
+    // The HUD is only the health bar and the experience bar.
+    // Hunger and thirst live in the Body tab, not up here.
   }
 
   /** Render the four menu tabs from real state. Nothing here is faked:
@@ -1023,6 +1029,9 @@ class Game {
     document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
     document.getElementById('eve-close')?.addEventListener('click', hideOverlay);
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
+    document.getElementById('apple-pickup')?.addEventListener('click', () => {
+      if (this.pickUpGoldenApple()) this.syncApplePickupButton();
+    });
     // Hand slots beside the D-pad: tapping one attacks the tree in
     // front of you (if you face one), otherwise it puts that hand's
     // stack back in the bag. The attack is how you chop: 3 hits on
@@ -1417,13 +1426,10 @@ class Game {
       this.updateHud();
     }
     if (this.clock.tick % 10 === 0) this.updateHud();
-    // The golden apple: walking onto its tile picks it up (it goes
-    // into your bag). Eve stays where she is now — she no longer
-    // follows you.
-    if (!this.goldenAppleTaken
-      && this.tile.x === Game.GOLDEN_APPLE_TILE.x && this.tile.y === Game.GOLDEN_APPLE_TILE.y) {
-      this.pickUpGoldenApple();
-    }
+    // The golden apple does NOT auto-pickup: walking onto its tile
+    // only shows the Pickup button (and tapping the apple picks it
+    // up). Eve stays where she is now — she no longer follows you.
+    this.syncApplePickupButton();
     // Readout updates every tick so the tick number never goes stale
     // while the player stands still or is blocked at an edge.
     this.updateReadout();
@@ -1515,6 +1521,9 @@ class Game {
     this.drawPlayer(ctx, p.x, p.y + bob);
 
     this.drawMinimap();
+    // The Pickup button follows your position every frame (so it
+    // appears the moment you step or teleport onto the apple).
+    this.syncApplePickupButton();
   }
 
   /** Eve — a blocky companion with long golden hair and a rose dress,

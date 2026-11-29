@@ -54,14 +54,26 @@ const closeMenu = async () => {
   await page.waitForTimeout(200);
 };
 
-// (1) HUD hunger + thirst bars, both 100.
+// (1) The HUD is only the health bar and the experience bar now
+// (no hunger/thirst bars up here — those live in the Body tab).
 const hud = await page.evaluate(() => ({
-  hunger: document.querySelector('#hunger-text')?.textContent,
-  thirst: document.querySelector('#thirst-text')?.textContent,
+  hp: document.querySelector('#hp-text')?.textContent,
+  xp: document.querySelector('#xp-text')?.textContent,
+  hungerBar: !!document.querySelector('#hunger-fill'),
+  thirstBar: !!document.querySelector('#thirst-fill'),
 }));
 console.log('hud:', JSON.stringify(hud));
-if (hud.hunger !== '100') fails.push(`HUD hunger should start at 100, got ${hud.hunger}`);
-if (hud.thirst !== '100') fails.push(`HUD thirst should start at 100, got ${hud.thirst}`);
+if (hud.hp !== '100/100') fails.push(`HUD health should start at 100/100, got ${hud.hp}`);
+if (hud.xp !== '0/100 XP') fails.push(`HUD XP should start at 0/100 XP, got ${hud.xp}`);
+if (hud.hungerBar) fails.push('the HUD should not have a hunger bar anymore');
+if (hud.thirstBar) fails.push('the HUD should not have a thirst bar anymore');
+// Hunger and thirst still start at 100 (shown in the Body tab).
+const bodyStart = await openTab('body');
+console.log('body at start:', JSON.stringify(bodyStart));
+if (!bodyStart.includes('Hunger') || !bodyStart.includes('/100')) {
+  fails.push(`the Body tab should show hunger: ${JSON.stringify(bodyStart)}`);
+}
+await closeMenu();
 
 // (2) Six tabs.
 const tabs = await page.evaluate(() => [...document.querySelectorAll('#menu-tabs button')].map((b) => b.textContent));

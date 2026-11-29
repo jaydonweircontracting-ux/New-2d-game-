@@ -19,7 +19,7 @@ PASS
       "y": 32
     },
     "pixel": {
-      "x": 1136.9452835555555,
+      "x": 1136.9292835555555,
       "y": 1040
     },
     "readout": "HOLLOWVALE · tile (36, 32)"
@@ -259,13 +259,13 @@ PASS
     "readout": "HOLLOWVALE · tile (36, 32)"
   },
   "afterTouch": {
-    "tick": 11,
+    "tick": 10,
     "tile": {
       "x": 42,
       "y": 32
     },
     "pixel": {
-      "x": 1330.7541332456296,
+      "x": 1330.7381588257779,
       "y": 1040
     },
     "readout": "HOLLOWVALE · tile (42, 32)"

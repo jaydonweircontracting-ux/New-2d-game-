@@ -145,17 +145,31 @@ console.log('golden apple pixel:', JSON.stringify(applePx));
 if (!(applePx[0] > 200 && applePx[1] > 150 && applePx[1] - applePx[2] > 80)) {
   fails.push(`the golden apple should read gold on the ground, got ${JSON.stringify(applePx)}`);
 }
-// Walk onto it to pick it up.
+// Walk onto it: it does NOT auto-pickup — the Pickup button pops
+// up instead. Tap Pickup and it goes into your bag.
 const appleTile = await page.evaluate(() => window.__hv.goldenAppleTile());
 await page.evaluate(([tx, ty]) => window.__hv.teleport(tx, ty), [appleTile.x, appleTile.y]);
 await page.waitForTimeout(800);
+const onTop = await page.evaluate(() => ({
+  taken: window.__hv.goldenAppleTaken(),
+  pickupVisible: !document.querySelector('#apple-pickup').hidden,
+  pickupText: document.querySelector('#apple-pickup')?.textContent,
+}));
+console.log('standing on the apple:', JSON.stringify(onTop));
+if (onTop.taken) fails.push('walking onto the golden apple should NOT auto-pick it up');
+if (!onTop.pickupVisible) fails.push('standing on the golden apple should show the Pickup button');
+if (!onTop.pickupText?.includes('Pickup')) fails.push(`the button should say Pickup, got ${JSON.stringify(onTop.pickupText)}`);
+await page.click('#apple-pickup');
+await page.waitForTimeout(400);
 const picked = await page.evaluate(() => ({
   taken: window.__hv.goldenAppleTaken(),
   bag: window.__hv.bag().find((s) => s.id === 'goldenApple')?.count ?? 0,
+  pickupVisible: !document.querySelector('#apple-pickup').hidden,
 }));
-console.log('after walking onto the apple:', JSON.stringify(picked));
-if (!picked.taken) fails.push('walking onto the golden apple should pick it up');
+console.log('after tapping Pickup:', JSON.stringify(picked));
+if (!picked.taken) fails.push('tapping Pickup should pick up the golden apple');
 if (picked.bag !== 1) fails.push(`the golden apple should be in the bag, got ${picked.bag}`);
+if (picked.pickupVisible) fails.push('the Pickup button should hide once the apple is taken');
 
 // (4) Drag the apple from the bag onto the right hand slot.
 const bagText = await openTab('bag');
