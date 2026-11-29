@@ -56,7 +56,14 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   wood: { name: 'Wood', weight: 2 },
   berry: { name: 'Berry', weight: 0.1, hunger: 15 },
   goldenApple: { name: 'Golden Apple', weight: 0.5 },
+  bed: { name: 'Bed', weight: 5 },
 };
+
+/** Crafting recipes: what you need and what you get. A bed takes
+ * 5 wood and goes into your bag. */
+const RECIPES: { id: string; name: string; needs: { id: string; count: number }[]; makes: { id: string; count: number } }[] = [
+  { id: 'bed', name: 'Bed', needs: [{ id: 'wood', count: 5 }], makes: { id: 'bed', count: 1 } },
+];
 
 interface SaveData {
   version: 1;
@@ -208,7 +215,7 @@ class Game {
     { name: 'Cooking', level: 1, xp: 0 },
   ];
   /** Which menu tab is open (bag / equipment / skills / stats / body / logbook). */
-  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' = 'bag';
+  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' | 'crafting' = 'bag';
   /** People you have met (shown in the logbook). Empty for now — no
    * NPCs exist yet; the first will be Eve, added separately. */
   private npcs: Npc[] = [];
@@ -248,6 +255,47 @@ class Game {
     if (stack) stack.count += n;
     else this.items.push({ id, name, count: n });
     this.renderHands();
+  }
+
+  /** How many of an item you carry (bag + both hands). */
+  private countOf(id: string): number {
+    let n = this.items.find((s) => s.id === id)?.count ?? 0;
+    if (this.hands.left?.id === id) n += this.hands.left.count;
+    if (this.hands.right?.id === id) n += this.hands.right.count;
+    return n;
+  }
+
+  /** Craft a recipe: take its ingredients (bag first, then hands)
+   * and put the result in your bag. Returns false if you do not
+   * have enough of an ingredient. */
+  private craft(recipeId: string): boolean {
+    const r = RECIPES.find((x) => x.id === recipeId);
+    if (!r) return false;
+    for (const need of r.needs) {
+      if (this.countOf(need.id) < need.count) return false;
+    }
+    for (const need of r.needs) {
+      let left = need.count;
+      // Take from the bag first, then the hands.
+      const bag = this.items.find((s) => s.id === need.id);
+      if (bag) {
+        const take = Math.min(bag.count, left);
+        bag.count -= take; left -= take;
+        if (bag.count === 0) this.items = this.items.filter((s) => s !== bag);
+      }
+      for (const hand of ['left', 'right'] as const) {
+        if (left === 0) break;
+        const h = this.hands[hand];
+        if (h?.id === need.id) {
+          const take = Math.min(h.count, left);
+          h.count -= take; left -= take;
+          if (h.count === 0) this.hands[hand] = null;
+        }
+      }
+    }
+    this.addItem(r.makes.id, ITEM_DEFS[r.makes.id]?.name ?? r.makes.id, r.makes.count);
+    this.renderHands();
+    return true;
   }
 
   /** How many of an item are in the bag. */
@@ -567,6 +615,7 @@ class Game {
     if (id === 'wood') return '🪵';
     if (id === 'goldenApple') return '🍎';
     if (id === 'berry') return '🫐';
+    if (id === 'bed') return '🛏️';
     return '▣';
   }
 
@@ -748,6 +797,18 @@ class Game {
           const pct = (n.favor / NPC_FAVOR_MAX) * 100;
           return `<div class="log-entry"><div class="tab-row"><span>${esc(n.name)} <span class="muted">· ${esc(n.title)}</span></span><span class="skill-right">Favor ${n.favor}/${NPC_FAVOR_MAX}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span></span></div><div class="log-detail">${esc(n.detail)}</div></div>`;
         }).join(''));
+    // Crafting: real recipes from real materials. A bed takes 5 wood
+    // and goes into your bag. The Craft button is disabled until you
+    // have enough of every ingredient.
+    set('crafting', RECIPES.map((r) => {
+      const have = r.needs.every((need) => this.countOf(need.id) >= need.count);
+      const needs = r.needs.map((need) => {
+        const n = this.countOf(need.id);
+        const name = ITEM_DEFS[need.id]?.name ?? need.id;
+        return `<span class="${n >= need.count ? '' : 'warn'}">${name} ${n}/${need.count}</span>`;
+      }).join(' · ');
+      return `<div class="tab-row"><span>${Game.itemIcon(r.makes.id)} ${esc(r.name)} ×${r.makes.count}</span><span class="bag-equip"><button data-craft="${r.id}" ${have ? '' : 'disabled'}>Craft</button></span></div><div class="tab-note">${needs}</div>`;
+    }).join('') + '<div class="tab-note">Chop trees for wood, then craft here.</div>');
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
@@ -926,6 +987,9 @@ class Game {
       pickUpGoldenApple: () => this.pickUpGoldenApple(),
       attackTreeInFront: () => this.attackTreeInFront(),
       giveEveGoldenApple: () => this.giveEveAppleFromDialogue(),
+      craft: (id: string) => this.craft(id),
+      recipes: () => RECIPES.map((r) => ({ id: r.id, name: r.name, needs: r.needs, makes: r.makes })),
+      countOf: (id: string) => this.countOf(id),
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
@@ -986,7 +1050,7 @@ class Game {
     // switch the content inside the menu panel.
     document.querySelectorAll<HTMLButtonElement>('#menu-tabs button[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook';
+        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' | 'crafting';
         document.querySelectorAll<HTMLButtonElement>('#menu-tabs button').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
@@ -1070,6 +1134,11 @@ class Game {
       const eatBtn = (e.target as HTMLElement).closest('button[data-eat]') as HTMLButtonElement | null;
       if (eatBtn && eatBtn.dataset.eat) {
         if (this.eatItem(eatBtn.dataset.eat)) this.renderMenuTab();
+        return;
+      }
+      const craftBtn = (e.target as HTMLElement).closest('button[data-craft]') as HTMLButtonElement | null;
+      if (craftBtn && craftBtn.dataset.craft) {
+        if (this.craft(craftBtn.dataset.craft)) this.renderMenuTab();
         return;
       }
       const btn = (e.target as HTMLElement).closest('button[data-equip]') as HTMLButtonElement | null;

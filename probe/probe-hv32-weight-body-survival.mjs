@@ -78,8 +78,8 @@ await closeMenu();
 // (2) Six tabs.
 const tabs = await page.evaluate(() => [...document.querySelectorAll('#menu-tabs button')].map((b) => b.textContent));
 console.log('tabs:', JSON.stringify(tabs));
-if (JSON.stringify(tabs) !== JSON.stringify(['Bag', 'Equipment', 'Skills', 'Stats', 'Body', 'Logbook'])) {
-  fails.push(`expected six tabs, got ${JSON.stringify(tabs)}`);
+if (JSON.stringify(tabs) !== JSON.stringify(['Bag', 'Equipment', 'Skills', 'Stats', 'Body', 'Logbook', 'Crafting'])) {
+  fails.push(`expected seven tabs, got ${JSON.stringify(tabs)}`);
 }
 
 // (3) Wood has weight: chop one tree (3 wood = 6.0), check the bag.
