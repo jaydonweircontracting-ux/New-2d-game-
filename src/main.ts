@@ -332,10 +332,10 @@ class Game {
   }
 
   private updateReadout(): void {
-    // RuneScape-style: the tick shown cycles 0-3 and resets to 0
-    // every 4 ticks.
+    // Area title + coords only. The tick counter is hidden by design;
+    // the 600ms tick clock (and its 0-3 cycle) still drives all logic.
     this.readout.textContent =
-      `HOLLOWVALE · tick ${this.clock.cycle} · tile (${this.tile.x}, ${this.tile.y})`;
+      `HOLLOWVALE · tile (${this.tile.x}, ${this.tile.y})`;
   }
 
   private frame(now: number): void {
