@@ -1,14 +1,18 @@
-// Hollowvale v16 probe — 390x844.
-// The character sprite turns to face the direction walked.
-// Proves: (1) facing down shows the front (two dark eyes, skin face);
-// (2) facing up shows the back of the head (all hair, no eyes/skin);
-// (3) facing right shows a profile (one dark eye on the right, hair
-// on the back/left half, skin on the front/right half); (4) facing
-// left is the mirror; (5) __hv.facing() matches the last walked
-// direction each time; (6) 0 page errors.
+// Hollowvale v54 probe — 390x844.
+// The character sprite turns to face the direction walked (the new
+// player sprite: front / side / back).
+// Proves: (1) facing down shows the front (skin face, dark eyes,
+// grey tank); (2) facing up shows the back of the head (all hair);
+// (3) facing right shows a profile (hair on the back/left, skin on
+// the front/right); (4) facing left is the mirror; (5) __hv.facing()
+// matches the last walked direction each time; (6) 0 page errors.
 //
-// Sampling: zoom 1, dpr 2, the player sits at canvas centre
-// (390, 844) in backing pixels; head points are offsets from there.
+// Sampling: the sprite is 44px tall with its feet at cy+12, so its
+// head is ~32px above the player centre and its chest ~10px above
+// it. Zoom 1, dpr 2, the player sits at canvas centre (390, 844)
+// in backing pixels. Exact pixel offsets are fragile on a 20px-wide
+// sprite, so each direction scans a small grid and checks that the
+// expected feature appears somewhere in the right region.
 import { createRequire } from 'module';
 const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
 const { chromium } = require('playwright-core');
@@ -40,21 +44,27 @@ await page.waitForTimeout(500);
 
 const fails = [];
 const CX = 390; const CY = 844; // player centre, backing pixels
-const px = (x, y) => page.evaluate(([px, py]) => {
-  const c = document.querySelector('#game');
-  const d = c.getContext('2d').getImageData(px, py, 1, 1).data;
-  return [d[0], d[1], d[2]];
-}, [x, y]);
+// Read a grid of pixels. x0..x1 and y0..y1 are backing-pixel offsets
+// from the player centre; step is the spacing between samples.
+const grid = (x0, x1, y0, y1, step) => page.evaluate(([cx, cy, a, b, c, d, s]) => {
+  const ctx = document.querySelector('#game').getContext('2d');
+  const out = [];
+  for (let y = c; y <= d; y += s) for (let x = a; x <= b; x += s) {
+    const px = ctx.getImageData(cx + x, cy + y, 1, 1).data;
+    out.push([px[0], px[1], px[2]]);
+  }
+  return out;
+}, [CX, CY, x0, x1, y0, y1, step]);
 const isDark = (p) => p[0] < 60 && p[1] < 60 && p[2] < 60;
-const isSkin = (p) => p[0] > 200 && p[1] >= 150 && p[1] <= 210 && p[2] >= 100 && p[2] <= 170;
-const isHair = (p) => p[0] >= 70 && p[0] <= 110 && p[1] >= 40 && p[1] <= 75 && p[2] >= 15 && p[2] <= 40;
-const head = async () => ({
-  eyeL: await px(CX - 6, CY - 19),
-  eyeR: await px(CX + 6, CY - 19),
-  headL: await px(CX - 10, CY - 20),
-  headR: await px(CX + 8, CY - 20),
-  headC: await px(CX, CY - 20),
-});
+const isSkin = (p) => p[0] > 200 && p[1] >= 150 && p[1] <= 215 && p[2] >= 100 && p[2] <= 180;
+const isHair = (p) => p[0] >= 70 && p[0] <= 175 && p[1] >= 40 && p[1] <= 115 && p[2] <= 85 && p[0] > p[1] + 15;
+const isGrey = (p) => Math.abs(p[0] - p[1]) < 25 && Math.abs(p[1] - p[2]) < 25 && p[0] > 100 && p[0] < 200;
+// Head region: 64..36 backing px above the centre (32..18 world px).
+// Chest region: 24..8 backing px above the centre.
+const head = () => grid(-20, 20, -64, -36, 4);
+const headLeft = () => grid(-20, -2, -64, -36, 4);
+const headRight = () => grid(2, 20, -64, -36, 4);
+const chest = () => grid(-12, 12, -24, -8, 4);
 const walk = async (key) => {
   await page.keyboard.down(key);
   await page.waitForTimeout(1300);
@@ -64,33 +74,32 @@ const walk = async (key) => {
 
 const cases = [
   { key: 'ArrowDown', name: 'down', facing: { x: 0, y: 1 },
-    check: (h) => {
-      if (!isDark(h.eyeL)) return `left eye not dark: ${JSON.stringify(h.eyeL)}`;
-      if (!isDark(h.eyeR)) return `right eye not dark: ${JSON.stringify(h.eyeR)}`;
-      if (!isSkin(h.headC)) return `face centre not skin: ${JSON.stringify(h.headC)}`;
+    check: async () => {
+      const h = await head(); const c = await chest();
+      if (!h.some(isSkin)) return 'face has no skin';
+      if (!h.some(isDark)) return 'face has no dark eyes';
+      if (!c.some(isGrey)) return 'chest is not the grey tank';
       return null;
     } },
   { key: 'ArrowUp', name: 'up', facing: { x: 0, y: -1 },
-    check: (h) => {
-      if (!isHair(h.eyeL)) return `left eye area not hair: ${JSON.stringify(h.eyeL)}`;
-      if (!isHair(h.eyeR)) return `right eye area not hair: ${JSON.stringify(h.eyeR)}`;
-      if (!isHair(h.headC)) return `head centre not hair: ${JSON.stringify(h.headC)}`;
+    check: async () => {
+      const h = await head();
+      if (!h.some(isHair)) return 'head has no hair';
+      if (h.some(isSkin)) return 'back of head shows skin (should be all hair)';
       return null;
     } },
   { key: 'ArrowRight', name: 'right', facing: { x: 1, y: 0 },
-    check: (h) => {
-      if (!isDark(h.eyeR)) return `right eye not dark: ${JSON.stringify(h.eyeR)}`;
-      if (!isHair(h.eyeL)) return `left eye area not hair: ${JSON.stringify(h.eyeL)}`;
-      if (!isHair(h.headL)) return `back of head (left) not hair: ${JSON.stringify(h.headL)}`;
-      if (!isSkin(h.headR)) return `front of head (right) not skin: ${JSON.stringify(h.headR)}`;
+    check: async () => {
+      const hl = await headLeft(); const hr = await headRight();
+      if (!hl.some(isHair)) return 'back of head (left) has no hair';
+      if (!hr.some(isSkin)) return 'front of head (right) has no skin';
       return null;
     } },
   { key: 'ArrowLeft', name: 'left', facing: { x: -1, y: 0 },
-    check: (h) => {
-      if (!isDark(h.eyeL)) return `left eye not dark: ${JSON.stringify(h.eyeL)}`;
-      if (!isHair(h.eyeR)) return `right eye area not hair: ${JSON.stringify(h.eyeR)}`;
-      if (!isSkin(h.headL)) return `front of head (left) not skin: ${JSON.stringify(h.headL)}`;
-      if (!isHair(h.headR)) return `back of head (right) not hair: ${JSON.stringify(h.headR)}`;
+    check: async () => {
+      const hl = await headLeft(); const hr = await headRight();
+      if (!hl.some(isSkin)) return 'front of head (left) has no skin';
+      if (!hr.some(isHair)) return 'back of head (right) has no hair';
       return null;
     } },
 ];
@@ -99,11 +108,10 @@ const results = {};
 for (const c of cases) {
   await walk(c.key);
   const f = await page.evaluate(() => window.__hv.facing());
-  const h = await head();
-  results[c.name] = { facing: f, head: h };
-  console.log(c.name, 'facing:', JSON.stringify(f), 'head:', JSON.stringify(h));
+  results[c.name] = { facing: f };
+  console.log(c.name, 'facing:', JSON.stringify(f));
   if (f.x !== c.facing.x || f.y !== c.facing.y) fails.push(`facing ${c.name} wrong: ${JSON.stringify(f)}`);
-  const err = c.check(h);
+  const err = await c.check();
   if (err) fails.push(`${c.name}: ${err}`);
 }
 await page.screenshot({ path: OUT + 'hv16-facing.png' });

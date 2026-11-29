@@ -59,6 +59,46 @@ export function tileImages(): TileSet | null {
   return tiles;
 }
 
+/** The player's sprite — the user's own character art (front, side,
+ * back), once loaded (null until then). The side pose faces right;
+ * the game flips it for facing left. */
+export interface PlayerSprites {
+  front: HTMLImageElement;
+  side: HTMLImageElement;
+  back: HTMLImageElement;
+}
+
+let player: PlayerSprites | null = null;
+let playerPromise: Promise<PlayerSprites> | null = null;
+
+/** Start loading the player sprite (idempotent). Resolves with the
+ * three poses; a failure rejects and the game keeps its procedural
+ * player drawing. */
+export function loadPlayerSprites(): Promise<PlayerSprites> {
+  if (playerPromise) return playerPromise;
+  playerPromise = (async () => {
+    // The player's own sprite lives in assets/player/ (not in the
+    // Pixel Village Pack folder).
+    const [front, side, back] = await Promise.all([
+      loadImage('assets/player/front.png'),
+      loadImage('assets/player/side.png'),
+      loadImage('assets/player/back.png'),
+    ]);
+    player = { front, side, back };
+    return player;
+  })();
+  playerPromise.catch(() => {
+    playerPromise = null;
+  });
+  return playerPromise;
+}
+
+/** The loaded player sprite, or null while it is still loading (or
+ * if loading failed). The game draws its procedural player then. */
+export function playerSprites(): PlayerSprites | null {
+  return player;
+}
+
 /** Item icon for a game item id, as a pack image path (relative).
  * Matches the pack's own art: the log pile is the wood, the blue
  * sapphire reads as a blueberry at icon size, the apple is the

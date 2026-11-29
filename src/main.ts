@@ -6,7 +6,7 @@
 import { TickClock } from './tick';
 import { World, TILE, CHUNK_TILES, SPAWN } from './world';
 import { Input, type Dir } from './input';
-import { loadTiles, tileImages, ITEM_ICON_SRC } from './assets';
+import { loadTiles, loadPlayerSprites, playerSprites, tileImages, ITEM_ICON_SRC } from './assets';
 
 interface Vec {
   x: number;
@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 53;
-const RECENT_UPDATE = 'Pixel Village art is in — real grass, dirt paths, water, and item icons.';
+const HOLLOWVALE_VERSION = 54;
+const RECENT_UPDATE = 'New player sprite — your character, front, side and back.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1593,8 +1593,11 @@ class Game {
     ctx.imageSmoothingEnabled = false;
     // Load the Pixel Village Pack ground/water tiles in the
     // background; the world draws its procedural fill until they
-    // arrive, then swaps to the art on the next frame.
+    // arrive, then swaps to the art on the next frame. Same for the
+    // player's own sprite — the procedural player draws until it
+    // arrives.
     loadTiles().catch(() => undefined);
+    loadPlayerSprites().catch(() => undefined);
     this.canvas = canvas;
     this.ctx = ctx;
     this.readout = readout;
@@ -1637,6 +1640,7 @@ class Game {
       speed: () => (this.runMode ? RUN_TILES_PER_TICK : 1),
       runMode: () => this.runMode,
       tilesLoaded: () => tileImages() !== null,
+      playerLoaded: () => playerSprites() !== null,
       chunkCount: () => this.world.chunkCount,
       hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
       isWater: (x: number, y: number) => World.isWater(x, y),
@@ -2704,6 +2708,31 @@ class Game {
     ctx.ellipse(cx, cy + 12, 10, 4, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // The player's own sprite (front / side / back). The side pose
+    // faces right, so it is flipped for facing left. Drawn 44px
+    // tall with the feet at the shadow (cy + 12) — taller than the
+    // old procedural chibi, as the art is. Falls back to the
+    // procedural drawing until the sprite loads.
+    const sprites = playerSprites();
+    if (sprites) {
+      const img = back ? sprites.back : side ? sprites.side : sprites.front;
+      const drawH = 44;
+      const drawW = (img.width / img.height) * drawH;
+      const top = cy + 12 - drawH;
+      if (side && f.x === -1) {
+        ctx.save();
+        ctx.translate(cx, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(img, -drawW / 2, top, drawW, drawH);
+        ctx.restore();
+      } else {
+        ctx.drawImage(img, cx - drawW / 2, top, drawW, drawH);
+      }
+      return;
+    }
+
+    // Procedural fallback (before the sprite loads): blue tunic,
+    // brown hair, skin arms — front/back/profile by facing.
     // Legs (dark boots).
     ctx.fillStyle = '#3a2a1a';
     ctx.fillRect(cx - 7, cy + 6, 5, 6);
