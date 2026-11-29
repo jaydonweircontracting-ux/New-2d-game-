@@ -15,6 +15,13 @@ interface Vec {
 const WORLD_W = 64;
 const WORLD_H = 64;
 
+/** RuneScape run speed: tiles stepped per 600ms tick. */
+const RUN_TILES_PER_TICK = 2;
+/** Zoom limits and per-tap step (x1.25). */
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 3;
+const ZOOM_STEP = 1.25;
+
 class Game {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -31,6 +38,8 @@ class Game {
   private facing: Dir = { x: 0, y: 1 };
   /** True while the player stepped on the most recent tick. */
   private steppedThisTick = false;
+  /** Camera zoom (1 = one world pixel per CSS pixel). Buttons step x1.25. */
+  private zoom = 1;
 
   private viewW = 0;
   private viewH = 0;
@@ -50,6 +59,13 @@ class Game {
     window.addEventListener('resize', () => this.resize());
     this.updateReadout();
 
+    // Zoom buttons (+ / -): tap steps the zoom x1.25, clamped 0.5x..3x.
+    document.querySelectorAll<HTMLButtonElement>('#zoom button[data-zoom]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setZoom(this.zoom * (btn.dataset.zoom === 'in' ? ZOOM_STEP : 1 / ZOOM_STEP));
+      });
+    });
+
     // Test hook for the phone probe: read-only state + teleport.
     (window as unknown as { __hv: unknown }).__hv = {
       tick: () => this.clock.tick,
@@ -58,6 +74,8 @@ class Game {
       tile: () => ({ ...this.tile }),
       facing: () => ({ ...this.facing }),
       pixel: () => this.playerPixel(),
+      zoom: () => this.zoom,
+      setZoom: (z: number) => this.setZoom(z),
       worldSize: () => ({ w: WORLD_W, h: WORLD_H }),
       teleport: (x: number, y: number) => {
         if (!this.world.inside(x, y)) return false;
@@ -84,17 +102,32 @@ class Game {
     this.canvas.height = Math.floor(this.viewH * this.dpr);
   }
 
-  /** ONE tick of logic: step at most one tile in the held direction. */
+  /** Camera zoom, clamped to the allowed range. Returns the applied zoom. */
+  private setZoom(z: number): number {
+    this.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+    return this.zoom;
+  }
+
+  /** ONE tick of logic: step in the held direction (running: 2 tiles/tick). */
   private onTick(): void {
     const dir = this.input.dir;
     this.steppedThisTick = false;
     if (dir) {
-      const nx = this.tile.x + dir.x;
-      const ny = this.tile.y + dir.y;
-      // World edges stop the player from walking off.
-      if (this.world.inside(nx, ny)) {
-        this.prevTile = { ...this.tile };
+      // RuneScape run speed: 2 tiles per 600ms tick. The render anchor
+      // is the tile before this tick's movement, so the glide spans
+      // both tiles smoothly. Near an edge, move 1 if the 2nd is outside.
+      const start = { ...this.tile };
+      let moved = false;
+      for (let s = 0; s < RUN_TILES_PER_TICK; s++) {
+        const nx = this.tile.x + dir.x;
+        const ny = this.tile.y + dir.y;
+        // World edges stop the player from walking off.
+        if (!this.world.inside(nx, ny)) break;
         this.tile = { x: nx, y: ny };
+        moved = true;
+      }
+      if (moved) {
+        this.prevTile = start;
         this.facing = dir;
         this.steppedThisTick = true;
       }
@@ -133,25 +166,29 @@ class Game {
 
   private render(): void {
     const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     const p = this.playerPixel();
+    // Visible world size at the current zoom (world pixels).
+    const visW = this.viewW / this.zoom;
+    const visH = this.viewH / this.zoom;
     // Camera follows the player, clamped to the world edges.
-    let camX = p.x - this.viewW / 2;
-    let camY = p.y - this.viewH / 2;
-    camX = Math.max(0, Math.min(this.world.pixelWidth - this.viewW, camX));
-    camY = Math.max(0, Math.min(this.world.pixelHeight - this.viewH, camY));
-    // If the viewport is wider than the world, centre the world.
-    if (this.world.pixelWidth < this.viewW) camX = (this.world.pixelWidth - this.viewW) / 2;
-    if (this.world.pixelHeight < this.viewH) camY = (this.world.pixelHeight - this.viewH) / 2;
+    let camX = p.x - visW / 2;
+    let camY = p.y - visH / 2;
+    camX = Math.max(0, Math.min(this.world.pixelWidth - visW, camX));
+    camY = Math.max(0, Math.min(this.world.pixelHeight - visH, camY));
+    // If the viewport (at this zoom) is wider than the world, centre it.
+    if (this.world.pixelWidth < visW) camX = (this.world.pixelWidth - visW) / 2;
+    if (this.world.pixelHeight < visH) camY = (this.world.pixelHeight - visH) / 2;
 
+    // World-space transform: everything below draws in world pixels.
+    ctx.setTransform(this.dpr * this.zoom, 0, 0, this.dpr * this.zoom, -camX * this.dpr * this.zoom, -camY * this.dpr * this.zoom);
     ctx.fillStyle = '#2c5a24';
-    ctx.fillRect(0, 0, this.viewW, this.viewH);
-    this.world.draw(ctx, camX, camY, this.viewW, this.viewH);
+    ctx.fillRect(camX, camY, visW, visH);
+    this.world.draw(ctx, camX, camY, visW, visH);
 
-    // Walk bob: a small hop mid-step while the sprite glides.
-    const bob = this.steppedThisTick ? -Math.sin(this.clock.alpha * Math.PI) * 2 : 0;
-    this.drawPlayer(ctx, p.x - camX, p.y - camY + bob);
+    // Run bob: a small hop mid-step while the sprite glides.
+    const bob = this.steppedThisTick ? -Math.sin(this.clock.alpha * Math.PI) * 3 : 0;
+    this.drawPlayer(ctx, p.x, p.y + bob);
   }
 
   /** Original blocky character, drawn from canvas rects. ~24×28px. */
