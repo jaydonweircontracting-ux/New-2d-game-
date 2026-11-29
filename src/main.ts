@@ -411,11 +411,20 @@ class Game {
   /** Eve follows you: each tick, if she is more than 2 tiles away
    * she takes up to 2 steps toward you (so she keeps up when you
    * run), stepping around water, trees and boulders. She never
-   * blocks you — you can walk through her tile. */
+   * blocks you — you can walk through her tile. Her glide anchors
+   * at the position she was last rendered at (lastRenderTile,
+   * updated every frame in drawEve), exactly like yours — so a
+   * tick firing mid-glide does not snap her back to a whole tile. */
   private eveFollow(): void {
     const dx = this.tile.x - this.eve.tile.x;
     const dy = this.tile.y - this.eve.tile.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) <= 2) return;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) <= 2) {
+      // Standing still: pin the render anchor to the logical tile,
+      // so she does not drift while she waits.
+      this.eve.prevTile = { ...this.eve.tile };
+      this.eve.lastRenderTile = { ...this.eve.tile };
+      return;
+    }
     this.eve.prevTile = { ...this.eve.lastRenderTile };
     let steps = 0;
     while (steps < 2 && Math.max(Math.abs(this.tile.x - this.eve.tile.x), Math.abs(this.tile.y - this.eve.tile.y)) > 2) {
@@ -449,7 +458,11 @@ class Game {
       if (!moved) break;
       steps++;
     }
-    this.eve.lastRenderTile = { ...this.eve.tile };
+    // Do NOT set lastRenderTile here: drawEve is its only writer, so
+    // it always holds the position she was last rendered at (a
+    // fractional tile). If eveFollow wrote the whole destination
+    // tile, the next tick's prevTile would snap her there before
+    // drawEve could correct it — the flash.
   }
 
   /** Talk to Eve (she must be within 2 tiles): she waves, her favor
@@ -473,6 +486,7 @@ class Game {
     setText('eve-name', 'Eve · Companion');
     setText('eve-greeting', line);
     setText('eve-favor-text', `Favor ${this.eve.favor}/${NPC_FAVOR_MAX}`);
+    setText('eve-favor-badge', `♥ ${this.eve.favor}/${NPC_FAVOR_MAX}`);
     const fill = document.getElementById('eve-favor-fill') as HTMLElement | null;
     if (fill) fill.style.width = `${(this.eve.favor / NPC_FAVOR_MAX) * 100}%`;
     this.showOverlayPanel('eve');
@@ -868,6 +882,7 @@ class Game {
       treeHpAt: (x: number, y: number) => World.treeHpAt(x, y),
       chopAt: (x: number, y: number) => this.chopAt(x, y),
       eve: () => ({ tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor }),
+      eveRender: () => ({ ...this.eve.lastRenderTile }),
       talkToEve: () => this.talkToEve(),
       equipment: () => ({ ...this.equipment }),
       skills: () => this.skills.map((s) => ({ ...s })),
@@ -1367,6 +1382,10 @@ class Game {
     const a = this.clock.alpha;
     const fx = this.eve.prevTile.x + (this.eve.tile.x - this.eve.prevTile.x) * a;
     const fy = this.eve.prevTile.y + (this.eve.tile.y - this.eve.prevTile.y) * a;
+    // Remember where she was last rendered (a fractional tile), so
+    // the next step's glide anchors there instead of snapping back
+    // to a whole tile — the same fix as your own walk (v21).
+    this.eve.lastRenderTile = { x: fx, y: fy };
     const cx = (fx + 0.5) * TILE;
     const cy = (fy + 0.5) * TILE;
     if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) return;
