@@ -215,6 +215,17 @@
         cursor: pointer; touch-action: manipulation;
       }
       #apple-pickup[hidden] { display: none; }
+      /* The Talk button: it pops up when you are next to Eve, so
+       * her dialogue opens with one tap even if tapping her sprite
+       * misses. It sits above the Pickup button. */
+      #eve-talk {
+        position: fixed; left: 50%; bottom: 235px; transform: translateX(-50%);
+        z-index: 25; padding: 10px 18px; border-radius: 10px;
+        background: rgba(0, 0, 0, 0.75); color: #f2a0b0;
+        border: 2px solid rgba(242, 160, 176, 0.8); font-size: 16px; font-weight: 700;
+        cursor: pointer; touch-action: manipulation;
+      }
+      #eve-talk[hidden] { display: none; }
       /* Bag equip buttons: small Left / Right buttons on an item row. */
       .bag-equip { display: flex; gap: 6px; }
       .bag-equip button {
@@ -289,7 +300,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-DgzMQl-O.js"></script>
+    <script type="module" crossorigin src="./assets/index-cg48Np6o.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -369,6 +380,7 @@
       <button class="hand-slot" id="hand-right" aria-label="right hand: empty"><span class="hand-label">R</span><span class="hand-icon"></span><span class="hand-count"></span></button>
     </div>
     <button id="apple-pickup" hidden>Pickup 🍎</button>
+    <button id="eve-talk" hidden>Talk 💬</button>
     <div id="start-menu">
       <div class="panel start-panel">
         <h1>HOLLOWVALE</h1>
