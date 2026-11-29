@@ -119,8 +119,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 68;
-const RECENT_UPDATE = 'Chests are in — craft one, place it, and your workers store wood, stone and berries in it when they get near their weight limit. Carry too much and you walk slow.';
+const HOLLOWVALE_VERSION = 69;
+const RECENT_UPDATE = 'The bag is a grid now — tap a slot to select it, drag a slot onto a hand, or drag a hand back onto the bag to put it away.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -310,6 +310,10 @@ class Game {
    * highlights yellow). The selected hand is the one you place
    * from or swing with; tapping a hand slot never unequips it. */
   private selectedHand: 'left' | 'right' | null = null;
+  /** The bag slot selected in the menu (tap a grid slot to select
+   * it — it highlights yellow and an action row appears below the
+   * grid with Left / Right / Eat). Transient UI state, not saved. */
+  private selectedBagItem: string | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
   private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[] } = {
@@ -1927,14 +1931,29 @@ class Game {
     // (the L / R squares stay visible above the menu) to put the
     // stack in that hand.
     const fmtW = (w: number) => (Math.round(w * 10) / 10).toFixed(1);
+    // Bag: a grid of slots (5 columns). Each stack is one slot
+    // with its icon and count; the rest are empty slots. Tap a slot
+    // to select it (an action row appears below the grid with Left
+    // / Right / Eat), or drag it onto a hand slot to put the stack
+    // in that hand.
+    if (this.selectedBagItem && !this.items.some((s) => s.id === this.selectedBagItem)) this.selectedBagItem = null;
+    const BAG_GRID_SLOTS = 20;
+    const bagSlots = this.items.map((it) => {
+      const sel = this.selectedBagItem === it.id ? ' selected' : '';
+      return `<div class="bag-slot${sel}" data-drag-item="${it.id}" data-bag-select="${it.id}">${Game.itemIcon(it.id)}<span class="bag-count">×${it.count}</span></div>`;
+    }).join('');
+    const emptySlots = Array.from({ length: Math.max(0, BAG_GRID_SLOTS - this.items.length) }, () => '<div class="bag-slot empty"></div>').join('');
+    const bagAction = this.selectedBagItem && this.items.find((s) => s.id === this.selectedBagItem)
+      ? (() => {
+          const it = this.items.find((s) => s.id === this.selectedBagItem)!;
+          const eat = Game.itemHunger(it.id) > 0 ? `<button data-eat="${it.id}">Eat +${Game.itemHunger(it.id)}</button>` : '';
+          return `<div class="bag-action"><span>${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button>${eat}</div>`;
+        })()
+      : '';
     set('bag', this.items.length === 0
       ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
-      : this.items.map((it) => {
-          const eat = Game.itemHunger(it.id) > 0
-            ? `<button data-eat="${it.id}">Eat +${Game.itemHunger(it.id)}</button>` : '';
-          return `<div class="tab-row" data-drag-item="${it.id}"><span>${Game.itemIcon(it.id)} ${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><span class="bag-equip">${eat}<button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button></span></div>`;
-        }).join('')
-        + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap Left or Right, or drag a row onto a hand slot, to put a stack in that hand</div>`);
+      : `<div class="bag-grid">${bagSlots}${emptySlots}</div>${bagAction}`
+        + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap a slot to select it, or drag a slot onto a hand. Drag a hand back onto the bag to put it away.</div>`);
     // Equipment: the 8 slots (all empty for now) + the two hands,
     // each with its weight, and the equipped total.
     const slotLabel: Record<string, string> = {
@@ -2259,6 +2278,8 @@ class Game {
       placingItem: () => this.placingItem,
       heldPlaceableHand: () => this.heldPlaceableHand(),
       selectedHand: () => this.selectedHand,
+      selectedBagItem: () => this.selectedBagItem,
+      bagSlots: () => this.items.map((s) => ({ ...s })),
       canPlaceItemAt: (item: string, x: number, y: number) => this.canPlaceItemAt(item, x, y),
       placeItemAt: (item: string, x: number, y: number) => this.placeItemAt(item, x, y),
       placedTables: () => this.placedTables.map((t) => ({ ...t })),
@@ -2563,6 +2584,15 @@ class Game {
         if (this.craft(craftBtn.dataset.craft)) this.renderMenuTab();
         return;
       }
+      // Tapping a bag grid slot selects it (an action row appears
+      // below the grid); tapping it again deselects it.
+      const slot = (e.target as HTMLElement).closest('[data-bag-select]') as HTMLElement | null;
+      if (slot && slot.dataset.bagSelect) {
+        const id = slot.dataset.bagSelect;
+        this.selectedBagItem = this.selectedBagItem === id ? null : id;
+        this.renderMenuTab();
+        return;
+      }
       const btn = (e.target as HTMLElement).closest('button[data-equip]') as HTMLButtonElement | null;
       if (!btn) return;
       const hand = btn.dataset.hand as 'left' | 'right';
@@ -2743,50 +2773,81 @@ class Game {
   private wireBagDrag(): void {
     const content = document.getElementById('menu-tab-content');
     if (!content) return;
+    // A drag has one source: a bag slot (dragItem) or a hand slot
+    // (dragHand). Bag -> hand equips the stack; hand -> bag puts
+    // it back in the bag (unequip).
     let dragItem: string | null = null;
+    let dragHand: 'left' | 'right' | null = null;
     let ghost: HTMLElement | null = null;
     let dragging = false;
     const start = { x: 0, y: 0 };
     const clearDrag = () => {
       dragItem = null;
+      dragHand = null;
       dragging = false;
       ghost?.remove();
       ghost = null;
       document.querySelectorAll('.hand-slot.drag-over').forEach((el) => el.classList.remove('drag-over'));
+      document.querySelectorAll('.bag-grid.drag-over').forEach((el) => el.classList.remove('drag-over'));
     };
     content.addEventListener('pointerdown', (e) => {
       if ((e.target as HTMLElement).closest('button')) return;
       const row = (e.target as HTMLElement).closest('[data-drag-item]') as HTMLElement | null;
       if (!row || !row.dataset.dragItem) return;
       dragItem = row.dataset.dragItem;
+      dragHand = null;
       start.x = e.clientX;
       start.y = e.clientY;
       dragging = false;
     });
+    // A hand slot is also a drag source: press a filled hand and
+    // drag it onto the bag grid to put the stack back in the bag.
+    for (const hand of ['left', 'right'] as const) {
+      document.getElementById(`hand-${hand}`)?.addEventListener('pointerdown', (e) => {
+        if (!this.hands[hand]) return;
+        dragHand = hand;
+        dragItem = null;
+        start.x = e.clientX;
+        start.y = e.clientY;
+        dragging = false;
+      });
+    }
     window.addEventListener('pointermove', (e) => {
-      if (!dragItem) return;
+      if (!dragItem && !dragHand) return;
       if (!dragging) {
         if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8) return;
         dragging = true;
         ghost = document.createElement('div');
         ghost.className = 'drag-ghost';
-        ghost.textContent = ITEM_DEFS[dragItem]?.name ?? dragItem;
+        ghost.textContent = dragItem
+          ? (ITEM_DEFS[dragItem]?.name ?? dragItem)
+          : (this.hands[dragHand!]?.name ?? 'Item');
         document.body.appendChild(ghost);
       }
       if (ghost) {
         ghost.style.left = `${e.clientX + 12}px`;
         ghost.style.top = `${e.clientY - 14}px`;
       }
-      const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.hand-slot') as HTMLElement | null;
-      document.querySelectorAll('.hand-slot').forEach((el) => el.classList.toggle('drag-over', el === under));
+      // Highlight the drop target for the direction being dragged.
+      const underHand = document.elementFromPoint(e.clientX, e.clientY)?.closest('.hand-slot') as HTMLElement | null;
+      const underBag = document.elementFromPoint(e.clientX, e.clientY)?.closest('.bag-grid') as HTMLElement | null;
+      document.querySelectorAll('.hand-slot').forEach((el) => el.classList.toggle('drag-over', !!dragItem && el === underHand));
+      document.querySelectorAll('.bag-grid').forEach((el) => el.classList.toggle('drag-over', !!dragHand && el === underBag));
     });
     window.addEventListener('pointerup', (e) => {
-      if (!dragItem) return;
+      if (!dragItem && !dragHand) return;
       if (dragging) {
-        const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.hand-slot') as HTMLElement | null;
-        if (under) {
-          const hand = under.id === 'hand-left' ? 'left' : 'right';
-          if (this.equipHand(hand, dragItem)) this.renderMenuTab();
+        if (dragItem) {
+          const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.hand-slot') as HTMLElement | null;
+          if (under) {
+            const hand = under.id === 'hand-left' ? 'left' : 'right';
+            if (this.equipHand(hand, dragItem)) this.renderMenuTab();
+          }
+        } else if (dragHand) {
+          const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.bag-grid') as HTMLElement | null;
+          if (under) {
+            if (this.unequipHand(dragHand)) this.renderMenuTab();
+          }
         }
       }
       clearDrag();
