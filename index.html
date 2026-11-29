@@ -209,7 +209,17 @@
         background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.45);
         border-radius: 6px; color: #fff; font-size: 13px; padding: 3px 8px; cursor: pointer;
       }
-      /* Eve's dialogue: greeting + favor. */
+      /* Eve's dialogue: her name on the left, your favor with her
+       * in the top-right corner (a heart badge), then what she says.
+       * The favor bar below the greeting shows the same number. */
+      .eve-head {
+        display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+      }
+      .eve-head h1 { margin: 0; }
+      .eve-favor-badge {
+        color: #ff8a7a; font-size: 15px; font-weight: 700; white-space: nowrap;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+      }
       .eve-text {
         color: #fff; font-size: 15px; line-height: 1.5; padding: 4px 2px;
       }
@@ -245,7 +255,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-CY7khjpB.js"></script>
+    <script type="module" crossorigin src="./assets/index-kw-RKrqB.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -310,7 +320,7 @@
         <button id="worldmap-close">Close</button>
       </div>
       <div id="eve-panel" class="panel" hidden>
-        <h1 id="eve-name">Eve · Companion</h1>
+        <div class="eve-head"><h1 id="eve-name">Eve · Companion</h1><span class="eve-favor-badge" id="eve-favor-badge">♥ 5/10</span></div>
         <div class="eve-text" id="eve-greeting"></div>
         <div class="eve-favor"><span id="eve-favor-text">Favor 5/10</span><span class="mini-bar"><span class="fill" id="eve-favor-fill" style="width: 50%"></span></span></div>
         <button id="eve-close">Close</button>
