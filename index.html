@@ -171,10 +171,54 @@
       }
       #start-menu[hidden], #creator[hidden] { display: none; }
       body.playing #start-menu, body.playing #creator { display: none; }
+      /* Hand slots beside the D-pad: two grid squares (left hand,
+       * right hand), like a hotbar with two slots. An empty slot
+       * shows its L / R label; a filled one shows the item's icon
+       * and count. Tap a filled slot to put it back in the bag. */
+      #hands {
+        position: fixed; left: 204px; bottom: max(16px, env(safe-area-inset-bottom));
+        display: flex; gap: 8px; z-index: 10;
+      }
+      .hand-slot {
+        position: relative; width: 58px; height: 58px;
+        background: rgba(0, 0, 0, 0.35); border: 2px solid rgba(255, 255, 255, 0.55);
+        border-radius: 12px; color: #fff; cursor: pointer;
+        touch-action: none; padding: 0;
+        -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+      }
+      .hand-slot.filled { background: rgba(255, 255, 255, 0.22); }
+      .hand-slot .hand-label {
+        position: absolute; top: 2px; left: 5px; font-size: 11px; font-weight: 700;
+        color: rgba(255, 255, 255, 0.75);
+      }
+      .hand-slot .hand-icon {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        font-size: 26px; line-height: 1;
+      }
+      .hand-slot .hand-count {
+        position: absolute; bottom: 2px; right: 5px; font-size: 12px; font-weight: 700;
+        color: #ffd75e; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+      }
+      /* Bag equip buttons: small Left / Right buttons on an item row. */
+      .bag-equip { display: flex; gap: 6px; }
+      .bag-equip button {
+        background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.45);
+        border-radius: 6px; color: #fff; font-size: 13px; padding: 3px 8px; cursor: pointer;
+      }
+      /* Eve's dialogue: greeting + favor. */
+      .eve-text {
+        color: #fff; font-size: 15px; line-height: 1.5; padding: 4px 2px;
+      }
+      .eve-favor {
+        display: flex; align-items: center; gap: 10px;
+        color: #fff; font-size: 14px; padding: 4px 2px;
+      }
+      .eve-favor .mini-bar { flex: 1; width: auto; }
       /* The game UI stays hidden until the game boots. */
       body:not(.playing) #topleft,
       body:not(.playing) #controls,
-      body:not(.playing) #dpad { display: none; }
+      body:not(.playing) #dpad,
+      body:not(.playing) #hands { display: none; }
       .start-panel h1 { font-size: 30px; }
       .start-sub {
         color: rgba(255, 255, 255, 0.7); font-size: 14px; text-align: center;
@@ -192,7 +236,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-BfLIFLqf.js"></script>
+    <script type="module" crossorigin src="./assets/index-DHtoclZj.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -252,11 +296,21 @@
         </div>
         <button id="worldmap-close">Close</button>
       </div>
+      <div id="eve-panel" class="panel" hidden>
+        <h1 id="eve-name">Eve · Companion</h1>
+        <div class="eve-text" id="eve-greeting"></div>
+        <div class="eve-favor"><span id="eve-favor-text">Favor 5/10</span><span class="mini-bar"><span class="fill" id="eve-favor-fill" style="width: 50%"></span></span></div>
+        <button id="eve-close">Close</button>
+      </div>
     </div>
     <div id="dpad">
       <span class="spacer"></span><button data-dir="up" aria-label="Up">▲</button><span class="spacer"></span>
       <button data-dir="left" aria-label="Left">◀</button><span class="spacer"></span><button data-dir="right" aria-label="Right">▶</button>
       <span class="spacer"></span><button data-dir="down" aria-label="Down">▼</button><span class="spacer"></span>
+    </div>
+    <div id="hands">
+      <button class="hand-slot" id="hand-left" aria-label="left hand: empty"><span class="hand-label">L</span><span class="hand-icon"></span><span class="hand-count"></span></button>
+      <button class="hand-slot" id="hand-right" aria-label="right hand: empty"><span class="hand-label">R</span><span class="hand-icon"></span><span class="hand-count"></span></button>
     </div>
     <div id="start-menu">
       <div class="panel start-panel">
