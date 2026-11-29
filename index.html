@@ -123,6 +123,11 @@
         -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
       }
       .panel button:active { background: rgba(255, 255, 255, 0.35); }
+      #menu-head { display: flex; justify-content: space-between; align-items: flex-start; }
+      #menu-head h1 { margin: 0; }
+      #menu-version { text-align: right; color: #fff; font-size: 11px; line-height: 1.4; max-width: 55%; }
+      #menu-version-num { display: block; font-weight: bold; font-size: 12px; }
+      #menu-version-note { display: block; opacity: 0.85; }
       #menu-tabs { display: flex; gap: 4px; }
       #menu-tabs button {
         flex: 1; font-size: 12px; padding: 8px 2px;
@@ -327,7 +332,10 @@
     </div>
     <div id="overlay" hidden>
       <div id="menu-panel" class="panel">
-        <h1>HOLLOWVALE</h1>
+        <div id="menu-head">
+          <h1>HOLLOWVALE</h1>
+          <div id="menu-version"><span id="menu-version-num"></span><span id="menu-version-note"></span></div>
+        </div>
         <div id="menu-tabs">
           <button data-tab="bag" class="active">Bag</button>
           <button data-tab="equipment">Equipment</button>

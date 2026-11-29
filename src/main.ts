@@ -59,6 +59,7 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   bed: { name: 'Bed', weight: 5 },
   sapling: { name: 'Sapling', weight: 0.5 },
   craftingTable: { name: 'Crafting Table', weight: 4 },
+  plank: { name: 'Wood Plank', weight: 0.5 },
 };
 
 /** Crafting recipes: what you need and what you get. A bed takes
@@ -68,6 +69,8 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
 const RECIPES: { id: string; name: string; needs: { id: string; count: number }[]; makes: { id: string; count: number } }[] = [
   { id: 'bed', name: 'Bed', needs: [{ id: 'wood', count: 5 }], makes: { id: 'bed', count: 1 } },
   { id: 'craftingTable', name: 'Crafting Table', needs: [{ id: 'wood', count: 4 }], makes: { id: 'craftingTable', count: 1 } },
+  // Wood planks need no crafting table — 1 wood makes 4 planks.
+  { id: 'plank', name: 'Wood Plank', needs: [{ id: 'wood', count: 1 }], makes: { id: 'plank', count: 4 } },
 ];
 
 interface SaveData {
@@ -105,6 +108,11 @@ interface SaveData {
   placedTables: [number, number][];
   kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number } | null;
 }
+
+/** The build shown in the menu (top right), and the one-line note
+ * describing the most recent update. Bump both every release. */
+const HOLLOWVALE_VERSION = 51;
+const RECENT_UPDATE = 'Wood planks: craft 4 planks from 1 wood, no table needed.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1250,6 +1258,7 @@ class Game {
     if (id === 'bed') return '🛏️';
     if (id === 'sapling') return '🌱';
     if (id === 'craftingTable') return '🔨';
+    if (id === 'plank') return '🟫';
     return '▣';
   }
 
@@ -1746,6 +1755,11 @@ class Game {
 
   /** Wire the zoom, menu and options buttons + the overlay panels. */
   private wireControls(): void {
+    // The build number and the latest update, top right of the menu.
+    const verNum = document.getElementById('menu-version-num');
+    if (verNum) verNum.textContent = `v${HOLLOWVALE_VERSION}`;
+    const verNote = document.getElementById('menu-version-note');
+    if (verNote) verNote.textContent = RECENT_UPDATE;
     // Zoom buttons (+ / -): tap steps the zoom x1.25, clamped 0.25x..5x.
     document.querySelectorAll<HTMLButtonElement>('#zoom button[data-zoom]').forEach((btn) => {
       btn.addEventListener('click', () => {
