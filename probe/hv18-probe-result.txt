@@ -1,0 +1,12 @@
+PASS
+{
+  "zMax": 5,
+  "zMin": 0.25,
+  "z1": 1.25,
+  "z2": 1,
+  "zIn": 5,
+  "zOut": 0.25,
+  "wideGrass": 12,
+  "closeGrass": 12,
+  "errors": []
+}

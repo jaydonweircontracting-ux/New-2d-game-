@@ -2,7 +2,7 @@
 // Run speed + zoom buttons.
 // Proves: (1) holding a direction moves 2 tiles per 600ms tick (RuneScape
 // run speed); (2) the sprite stays still while idle (no snap-back);
-// (3) + / - buttons step zoom x1.25; (4) zoom clamps at 0.5x and 3x;
+// (3) + / - buttons step zoom x1.25; (4) zoom clamps at 0.25x and 5x;
 // (5) movement still works zoomed in; (6) 0 page errors.
 import { createRequire } from 'module';
 const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
@@ -86,8 +86,8 @@ if (Math.abs(z3 - 1.25) > 0.001) fails.push(`zoom after ++- is ${z3}, expected 1
 const zMax = await page.evaluate(() => window.__hv.setZoom(10));
 const zMin = await page.evaluate(() => window.__hv.setZoom(0.01));
 console.log('clamps: setZoom(10) ->', zMax, ', setZoom(0.01) ->', zMin);
-if (zMax !== 3) fails.push(`zoom max clamp failed: ${zMax}`);
-if (zMin !== 0.5) fails.push(`zoom min clamp failed: ${zMin}`);
+if (zMax !== 5) fails.push(`zoom max clamp failed: ${zMax}`);
+if (zMin !== 0.25) fails.push(`zoom min clamp failed: ${zMin}`);
 
 // --- Movement still works zoomed in: setZoom(2), hold right 700ms ---
 await page.evaluate(() => window.__hv.setZoom(2));

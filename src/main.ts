@@ -17,8 +17,8 @@ const SPAWN = { x: 32, y: 32 };
 /** RuneScape run speed: tiles stepped per 600ms tick. */
 const RUN_TILES_PER_TICK = 2;
 /** Zoom limits and per-tap step (x1.25). */
-const ZOOM_MIN = 0.5;
-const ZOOM_MAX = 3;
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 5;
 const ZOOM_STEP = 1.25;
 /** Minimap: a 32x32-tile window around the player at 4px per tile. */
 const MINIMAP_TILES = 32;
@@ -254,7 +254,7 @@ class Game {
 
   /** Wire the zoom, menu and options buttons + the overlay panels. */
   private wireControls(): void {
-    // Zoom buttons (+ / -): tap steps the zoom x1.25, clamped 0.5x..3x.
+    // Zoom buttons (+ / -): tap steps the zoom x1.25, clamped 0.25x..5x.
     document.querySelectorAll<HTMLButtonElement>('#zoom button[data-zoom]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.setZoom(this.zoom * (btn.dataset.zoom === 'in' ? ZOOM_STEP : 1 / ZOOM_STEP));
