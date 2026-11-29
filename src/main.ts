@@ -415,6 +415,21 @@ class Game {
     return true;
   }
 
+  /** The Talk button: it pops up while you are next to Eve (within
+   * 2 tiles — the same range as the Pickup button) so her dialogue
+   * opens with one tap even if tapping her sprite misses. It hides
+   * while a panel is open. (The Eve panel lives inside the overlay,
+   * so the overlay check alone covers "her dialogue is open" —
+   * hideOverlayPanel never resets the panel's own hidden flag.) */
+  private syncEveTalkButton(): void {
+    const btn = document.getElementById('eve-talk') as HTMLButtonElement | null;
+    if (!btn) return;
+    const overlayOpen = !(document.getElementById('overlay') as HTMLElement | null)?.hidden;
+    const near = !overlayOpen
+      && Math.max(Math.abs(this.eve.tile.x - this.tile.x), Math.abs(this.eve.tile.y - this.tile.y)) <= 2;
+    if (btn.hidden === near) btn.hidden = !near;
+  }
+
   /** The Pickup button: it pops up while you are near the golden
    * apple (within 2 tiles — the same range as tapping the apple
    * itself) and the apple is still there. It hides while a menu or
@@ -1036,6 +1051,7 @@ class Game {
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
+    document.getElementById('eve-talk')?.addEventListener('click', () => this.talkToEve());
     // Hand slots beside the D-pad: tapping one attacks the tree in
     // front of you (if you face one), otherwise it puts that hand's
     // stack back in the bag. The attack is how you chop: 3 hits on
@@ -1092,7 +1108,11 @@ class Game {
         const cy = (tile.y + 0.5) * TILE;
         return Math.hypot(wx - cx, wy - cy) <= radius;
       };
-      if (near(this.eve.tile)) {
+      // Eve gets a wider radius (28px) than the apple: she is the
+      // one you tap to talk, and her sprite is the one a finger
+      // aims at. It stays under 32px so a tap on the apple (one
+      // tile away) still picks up the apple.
+      if (near(this.eve.tile, 28)) {
         this.talkToEve();
         return;
       }
@@ -1539,9 +1559,10 @@ class Game {
     this.drawPlayer(ctx, p.x, p.y + bob);
 
     this.drawMinimap();
-    // The Pickup button follows your position every frame (so it
-    // appears the moment you step or teleport onto the apple).
+    // The Pickup and Talk buttons follow your position every frame
+    // (so they appear the moment you step or teleport into range).
     this.syncApplePickupButton();
+    this.syncEveTalkButton();
   }
 
   /** Eve — a blocky companion with long golden hair and a rose dress,

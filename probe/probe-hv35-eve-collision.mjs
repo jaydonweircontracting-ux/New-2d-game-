@@ -135,6 +135,40 @@ const zoomTalk = await page.evaluate(() => ({
 console.log('tap at zoom 0.5:', JSON.stringify(zoomTalk));
 if (!zoomTalk.open) fails.push('tapping Eve at zoom 0.5 should open her dialogue');
 if (zoomTalk.favor !== 8) fails.push(`tapping her at zoom 0.5 should raise her favor 7 -> 8, got ${zoomTalk.favor}`);
+await page.click('#eve-close');
+await page.waitForTimeout(300);
+
+// (4) The Talk button: it pops up when you are next to Eve, and
+// tapping it opens her dialogue even if tapping her sprite misses.
+await page.evaluate(() => window.__hv.setZoom(1));
+await page.evaluate(() => window.__hv.teleport(32, 33));
+await page.waitForTimeout(600);
+const talkBtn = await page.evaluate(() => ({
+  visible: !document.querySelector('#eve-talk').hidden,
+  text: document.querySelector('#eve-talk')?.textContent,
+}));
+console.log('next to Eve, Talk button:', JSON.stringify(talkBtn));
+if (!talkBtn.visible) fails.push('the Talk button should show when you are next to Eve');
+if (!talkBtn.text?.includes('Talk')) fails.push(`the button should say Talk, got ${JSON.stringify(talkBtn.text)}`);
+await page.click('#eve-talk');
+await page.waitForTimeout(400);
+const btnTalk = await page.evaluate(() => ({
+  open: !document.querySelector('#eve-panel').hidden,
+  favor: window.__hv.eve().favor,
+  talkHidden: document.querySelector('#eve-talk').hidden,
+}));
+console.log('after tapping Talk:', JSON.stringify(btnTalk));
+if (!btnTalk.open) fails.push('tapping the Talk button should open her dialogue');
+if (btnTalk.favor !== 9) fails.push(`tapping Talk should raise her favor 8 -> 9, got ${btnTalk.favor}`);
+if (!btnTalk.talkHidden) fails.push('the Talk button should hide once her dialogue is open');
+await page.click('#eve-close');
+await page.waitForTimeout(300);
+// Far away it hides.
+await page.evaluate(() => window.__hv.teleport(50, 32));
+await page.waitForTimeout(600);
+const farTalk = await page.evaluate(() => ({ visible: !document.querySelector('#eve-talk').hidden }));
+console.log('far from Eve, Talk button:', JSON.stringify(farTalk));
+if (farTalk.visible) fails.push('the Talk button should hide when you are far from Eve');
 
 await browser.close();
 if (errors.length > 0) fails.push('page/console errors: ' + errors.join(' | '));
