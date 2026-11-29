@@ -35,8 +35,13 @@ class Game {
 
   /** Current tile the player logically occupies. */
   private tile: Vec = { ...SPAWN };
-  /** Tile the player occupied before the current step (render interpolation). */
+  /** Tile the player occupied before the current step (render interpolation). May be fractional mid-glide. */
   private prevTile: Vec = { ...SPAWN };
+  /** Tile coords (fractional) of the player as last rendered. A step
+   * anchors its glide here, so turning or reversing mid-glide keeps
+   * the sprite moving from where it visibly is instead of snapping
+   * back to a tile (up to a full tile in one frame — the flash). */
+  private lastRenderTile: Vec = { ...SPAWN };
   /** Facing direction (for the sprite's eyes). */
   private facing: Dir = { x: 0, y: 1 };
   /** True while the player stepped on the most recent tick. */
@@ -483,12 +488,9 @@ class Game {
     if (dir) {
       // Face the direction you're trying to walk, even if the step is blocked.
       this.facing = dir;
-      // Run speed: 2 tiles per 600ms tick (walk: 1). The render anchor
-      // is the tile before this tick's movement, so the glide spans
-      // the stepped tiles smoothly. There is no border any more:
-      // stepping somewhere new generates its chunk. A sanity bound
-      // keeps coordinates in float-safe range.
-      const start = { ...this.tile };
+      // Run speed: 2 tiles per 600ms tick (walk: 1). There is no
+      // border any more: stepping somewhere new generates its chunk.
+      // A sanity bound keeps coordinates in float-safe range.
       let moved = false;
       const tiles = this.runMode ? RUN_TILES_PER_TICK : 1;
       for (let s = 0; s < tiles; s++) {
@@ -503,7 +505,18 @@ class Game {
         moved = true;
       }
       if (moved) {
-        this.prevTile = start;
+        // Anchor the new glide at the position the player was last
+        // rendered at. When a press fires a tick mid-glide, that is
+        // the fractional mid-glide position — the sprite keeps moving
+        // from there instead of snapping to the logical tile. When a
+        // scheduled tick fires, the last render was at alpha ~1, so
+        // this is the tile, exactly as before.
+        this.prevTile = { ...this.lastRenderTile };
+        // Record the new logical tile, so a second tick firing in the
+        // same update (after a stall) anchors there instead of back
+        // at the pre-burst render position. The next frame's render
+        // overwrites this with the interpolated position anyway.
+        this.lastRenderTile = { ...this.tile };
         this.steppedThisTick = true;
       }
     }
@@ -543,6 +556,9 @@ class Game {
     const ctx = this.ctx;
 
     const p = this.playerPixel();
+    // playerPixel() is the tile CENTRE ((tile + 0.5) * TILE), so
+    // subtract the half-tile to get the fractional tile coordinate.
+    this.lastRenderTile = { x: p.x / TILE - 0.5, y: p.y / TILE - 0.5 };
     // Visible world size at the current zoom (world pixels).
     const visW = this.viewW / this.zoom;
     const visH = this.viewH / this.zoom;
