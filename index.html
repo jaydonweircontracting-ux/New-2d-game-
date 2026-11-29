@@ -119,9 +119,9 @@
         -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
       }
       .panel button:active { background: rgba(255, 255, 255, 0.35); }
-      #menu-tabs { display: flex; gap: 6px; }
+      #menu-tabs { display: flex; gap: 4px; }
       #menu-tabs button {
-        flex: 1; font-size: 14px; padding: 8px 4px;
+        flex: 1; font-size: 12px; padding: 8px 2px;
       }
       #menu-tabs button.active {
         background: rgba(255, 255, 255, 0.35); border-color: #fff;
@@ -155,6 +155,35 @@
         border-radius: 8px; color: #fff; font-size: 16px; padding: 8px 10px;
         text-align: right;
       }
+      /* Logbook entries: a person's row + what they told you. */
+      .log-entry { margin-bottom: 6px; }
+      .log-detail {
+        color: rgba(255, 255, 255, 0.7); font-size: 13px; line-height: 1.5;
+        padding: 6px 2px 10px;
+      }
+      /* NPC dialogue: greeting + what they tell you + favor. */
+      .npc-text {
+        color: #fff; font-size: 15px; line-height: 1.5; padding: 4px 2px;
+      }
+      .npc-detail {
+        color: rgba(255, 255, 255, 0.75); font-size: 14px; line-height: 1.5;
+        padding: 4px 2px;
+      }
+      .npc-favor {
+        display: flex; align-items: center; gap: 10px;
+        color: #fff; font-size: 14px; padding: 4px 2px;
+      }
+      .npc-favor .mini-bar { flex: 1; width: auto; }
+      /* Toast: a brief message at the bottom-right (the D-pad is bottom-left). */
+      #toast {
+        position: fixed; right: max(10px, env(safe-area-inset-right));
+        bottom: max(16px, env(safe-area-inset-bottom)); z-index: 25;
+        max-width: 62vw;
+        background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 14px;
+        padding: 8px 14px; border-radius: 8px; pointer-events: none;
+        text-align: right;
+      }
+      #toast[hidden] { display: none; }
       .panel button:disabled { opacity: 0.4; }
       /* Start menu + character creator: full-screen title screens
        * shown until the game boots (body.playing hides them). */
@@ -186,7 +215,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-C9e6MtwN.js"></script>
+    <script type="module" crossorigin src="./assets/index-6nZpH3AP.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -214,12 +243,14 @@
           <button data-tab="equipment">Equipment</button>
           <button data-tab="skills">Skills</button>
           <button data-tab="stats">Stats</button>
+          <button data-tab="logbook">Logbook</button>
         </div>
         <div id="menu-tab-content">
           <div data-content="bag"></div>
           <div data-content="equipment" hidden></div>
           <div data-content="skills" hidden></div>
           <div data-content="stats" hidden></div>
+          <div data-content="logbook" hidden></div>
         </div>
         <button id="menu-resume">Resume</button>
         <button id="menu-options">Options</button>
@@ -244,7 +275,15 @@
         </div>
         <button id="worldmap-close">Close</button>
       </div>
+      <div id="npc-panel" class="panel" hidden>
+        <h1 id="npc-name">Name · Title</h1>
+        <div class="npc-text" id="npc-greeting"></div>
+        <div class="npc-detail" id="npc-detail"></div>
+        <div class="npc-favor"><span id="npc-favor-text">Favor 5/10</span><span class="mini-bar"><span class="fill" id="npc-favor-fill" style="width: 50%"></span></span></div>
+        <button id="npc-close">Close</button>
+      </div>
     </div>
+    <div id="toast" hidden></div>
     <div id="dpad">
       <span class="spacer"></span><button data-dir="up" aria-label="Up">▲</button><span class="spacer"></span>
       <button data-dir="left" aria-label="Left">◀</button><span class="spacer"></span><button data-dir="right" aria-label="Right">▶</button>
