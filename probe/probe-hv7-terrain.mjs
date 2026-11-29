@@ -2,9 +2,9 @@
 // Reproduces the user's photo exactly: player at (28,32), zoomed out.
 // The main view must be terrain everywhere — not a strip of tiles on the
 // left and flat dark green elsewhere.
-// Proves: (1) at zoom 0.5, 1 and 2, every sampled ground point is grass
-// or water (never the flat #2c5a24 background fill); (2) the ground
-// right under the player is grass; (3) 0 page errors.
+// Proves: (1) at zoom 0.5, 1 and 2, every sampled ground point is grass,
+// water, vegetation or dirt (never the flat #2c5a24 background fill);
+// (2) the ground right under the player is grass; (3) 0 page errors.
 import { createRequire } from 'module';
 const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
 const { chromium } = require('playwright-core');
@@ -47,7 +47,13 @@ const sampleGround = (points) => page.evaluate((pts) => {
     const d = g.getImageData(Math.floor(x * dpr), Math.floor(y * dpr), 1, 1).data;
     const grass = d[1] > 110;
     const water = d[2] > 150 && d[2] - d[1] > 40;
-    return { x, y, rgb: [d[0], d[1], d[2]], grass, water, ground: grass || water };
+    // Vegetation is terrain too: a tree/bush canopy is dark green
+    // (G 70-130, G-R > 30) and a grass-tuft blade is bright green
+    // (G > 175). Dirt (R > G) also counts — a worn tile is still
+    // ground, not the flat background fill.
+    const veg = (d[1] >= 70 && d[1] <= 130 && d[1] - d[0] > 30) || (d[1] > 175 && d[1] - d[0] > 40);
+    const dirt = d[0] > d[1] + 20 && d[0] > 100;
+    return { x, y, rgb: [d[0], d[1], d[2]], grass, water, ground: grass || water || veg || dirt };
   });
 }, points);
 

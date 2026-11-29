@@ -10,6 +10,11 @@ export const TILE = 32;
 /** Tiles per chunk edge. */
 export const CHUNK_TILES = 16;
 
+/** Where the player starts. Trees never grow within 5 tiles of it. */
+export const SPAWN = { x: 32, y: 32 };
+/** No tree within this many tiles of spawn (Chebyshev distance). */
+const TREE_CLEAR_RADIUS = 5;
+
 /** Foot traffic: passes over one tile before it is fully dirt. */
 export const DIRT_WEAR_FULL = 10;
 
@@ -141,6 +146,29 @@ export class World {
     return World.isOcean(tx, ty) || World.isRiver(tx, ty);
   }
 
+  /**
+   * Vegetation, placed deterministically by hashing offset coords so
+   * each kind rolls independently of the grass lightness hash.
+   * Trees (~2% of land) block movement; bushes (~4%) and grass
+   * tufts (~15%) are walkable scenery. Nothing grows on water, and
+   * no tree grows within 5 tiles of spawn.
+   */
+  static isTree(tx: number, ty: number): boolean {
+    if (World.isWater(tx, ty)) return false;
+    if (Math.abs(tx - SPAWN.x) <= TREE_CLEAR_RADIUS && Math.abs(ty - SPAWN.y) <= TREE_CLEAR_RADIUS) return false;
+    return World.hash(tx + 733, ty + 911) < 0.02;
+  }
+
+  static isBush(tx: number, ty: number): boolean {
+    if (World.isWater(tx, ty) || World.isTree(tx, ty)) return false;
+    return World.hash(tx + 1499, ty + 733) < 0.04;
+  }
+
+  static isTuft(tx: number, ty: number): boolean {
+    if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBush(tx, ty)) return false;
+    return World.hash(tx + 2111, ty + 1709) < 0.15;
+  }
+
   /** Draw every visible grass tile. Speckles are individual fillRect dots. */
   draw(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number): void {
     const x0 = Math.floor(camX / TILE);
@@ -180,6 +208,40 @@ export class World {
           const oy = Math.floor(World.hash(tx, ty + 1000) * 26) + 2;
           ctx.fillRect(px + ox, py + oy, 2, 3);
           ctx.fillRect(px + ((ox + 9) % 28), py + ((oy + 13) % 28), 2, 3);
+        }
+        // Vegetation on top of the ground: a tree (round canopy),
+        // a low bush, or a tuft of tall grass.
+        if (World.isTree(tx, ty)) {
+          ctx.fillStyle = 'hsl(122, 45%, 26%)';
+          ctx.beginPath();
+          ctx.arc(px + 16, py + 16, 13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'hsl(122, 50%, 36%)';
+          ctx.beginPath();
+          ctx.arc(px + 13, py + 13, 8, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (World.isBush(tx, ty)) {
+          ctx.fillStyle = 'hsl(115, 42%, 30%)';
+          ctx.beginPath();
+          ctx.arc(px + 16, py + 18, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'hsl(115, 48%, 38%)';
+          ctx.beginPath();
+          ctx.arc(px + 14, py + 16, 5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (World.isTuft(tx, ty)) {
+          ctx.strokeStyle = 'hsl(95, 55%, 48%)';
+          ctx.lineWidth = 1.5;
+          const bx = px + 8 + Math.floor(World.hash(tx + 300, ty) * 14);
+          const by = py + 12 + Math.floor(World.hash(tx, ty + 300) * 10);
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx - 2, by - 7);
+          ctx.moveTo(bx + 3, by);
+          ctx.lineTo(bx + 3, by - 8);
+          ctx.moveTo(bx + 6, by);
+          ctx.lineTo(bx + 8, by - 6);
+          ctx.stroke();
         }
       }
     }

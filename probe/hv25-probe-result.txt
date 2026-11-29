@@ -1,0 +1,22 @@
+PASS
+{
+  "counts": {
+    "trees": 18,
+    "bushes": 44,
+    "tufts": 147,
+    "nearTree": null
+  },
+  "tree": {
+    "x": 33,
+    "y": 38
+  },
+  "bush": {
+    "x": 33,
+    "y": 31
+  },
+  "tuft": {
+    "x": 33,
+    "y": 32
+  },
+  "errors": []
+}

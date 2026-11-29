@@ -4,15 +4,13 @@
 // steps exactly 1 tile per tick; the sprite glides between tiles.
 
 import { TickClock } from './tick';
-import { World, TILE, CHUNK_TILES } from './world';
+import { World, TILE, CHUNK_TILES, SPAWN } from './world';
 import { Input, type Dir } from './input';
 
 interface Vec {
   x: number;
   y: number;
 }
-
-const SPAWN = { x: 32, y: 32 };
 
 /** RuneScape run speed: tiles stepped per 600ms tick. */
 const RUN_TILES_PER_TICK = 2;
@@ -248,6 +246,9 @@ class Game {
       hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
       isWater: (x: number, y: number) => World.isWater(x, y),
       isOcean: (x: number, y: number) => World.isOcean(x, y),
+      isTree: (x: number, y: number) => World.isTree(x, y),
+      isBush: (x: number, y: number) => World.isBush(x, y),
+      isTuft: (x: number, y: number) => World.isTuft(x, y),
       wearAt: (x: number, y: number) => this.world.wearAt(x, y),
       mapView: () => ({ scale: this.mapScale, centerX: this.mapCenter.x, centerY: this.mapCenter.y }),
       name: () => this.name,
@@ -420,6 +421,11 @@ class Game {
           for (let tx = x0; tx < x0 + MINIMAP_TILES; tx++) {
             if (World.isWater(tx, ty)) {
               g.fillStyle = '#2a5aaa';
+            } else if (World.isTree(tx, ty)) {
+              // Forests read as dark patches on the minimap.
+              g.fillStyle = 'hsl(122, 45%, 26%)';
+            } else if (World.isBush(tx, ty)) {
+              g.fillStyle = 'hsl(115, 42%, 32%)';
             } else {
               // Grass blended toward dirt where foot traffic wore it.
               g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
@@ -486,6 +492,11 @@ class Game {
         if (!this.world.hasChunk(ccx, ccy)) continue;
         if (World.isWater(tx, ty)) {
           g.fillStyle = '#2a5aaa';
+        } else if (World.isTree(tx, ty)) {
+          // Forests read as dark patches on the world map.
+          g.fillStyle = 'hsl(122, 45%, 26%)';
+        } else if (World.isBush(tx, ty)) {
+          g.fillStyle = 'hsl(115, 42%, 32%)';
         } else {
           // Grass blended toward dirt where foot traffic wore it.
           g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
@@ -555,6 +566,8 @@ class Game {
         // yet). Stepping into a water tile breaks the step loop, so
         // the player stops at the last land tile.
         if (World.isWater(nx, ny)) break;
+        // Trees block too (bushes and grass tufts do not).
+        if (World.isTree(nx, ny)) break;
         this.world.ensureTile(nx, ny);
         this.tile = { x: nx, y: ny };
         // Foot traffic: every tile stepped on wears toward dirt.
