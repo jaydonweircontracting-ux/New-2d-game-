@@ -54,6 +54,29 @@ class Game {
   private xp = 0;
   private level = 1;
 
+  /** Character stats — base 10 each. No system reads them yet; shown as-is. */
+  private stats = { str: 10, dex: 10, con: 10, int: 10, wis: 10, luck: 10 };
+  /** Bag contents — empty: no items exist in the world yet. */
+  private items: string[] = [];
+  /** Equipment slots — all empty. */
+  private equipment: Record<string, string | null> = {
+    head: null, body: null, legs: null, feet: null,
+    weapon: null, shield: null, amulet: null, ring: null,
+  };
+  /** Skills — all level 1, 0 XP. Nothing trains them yet. */
+  private skills: { name: string; level: number; xp: number }[] = [
+    { name: 'Attack', level: 1, xp: 0 },
+    { name: 'Strength', level: 1, xp: 0 },
+    { name: 'Defence', level: 1, xp: 0 },
+    { name: 'Magic', level: 1, xp: 0 },
+    { name: 'Mining', level: 1, xp: 0 },
+    { name: 'Woodcutting', level: 1, xp: 0 },
+    { name: 'Fishing', level: 1, xp: 0 },
+    { name: 'Cooking', level: 1, xp: 0 },
+  ];
+  /** Which menu tab is open (bag / equipment / skills / stats). */
+  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' = 'bag';
+
   /** XP needed to go from `level` to `level + 1`. */
   private static xpForLevel(level: number): number {
     return 100 * level;
@@ -103,6 +126,45 @@ class Game {
     const need = Game.xpForLevel(this.level);
     if (xpFill) xpFill.style.width = `${(this.xp / need) * 100}%`;
     if (xpText) xpText.textContent = `${this.xp}/${need} XP`;
+  }
+
+  /** Render the four menu tabs from real state. Nothing here is faked:
+   * the bag is empty, the equipment slots are empty, the skills are all
+   * level 1 with 0 XP, and the stats are base 10 — until the world
+   * gives the player something to gain or wear. */
+  private renderMenuTab(): void {
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const set = (tab: string, html: string) => {
+      const el = document.querySelector(`#menu-tab-content > div[data-content="${tab}"]`);
+      if (el) el.innerHTML = html;
+    };
+    // Bag.
+    set('bag', this.items.length === 0
+      ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
+      : this.items.map((it) => `<div class="tab-row"><span>${esc(it)}</span></div>`).join('')
+        + `<div class="tab-note">${this.items.length} item${this.items.length === 1 ? '' : 's'}</div>`);
+    // Equipment.
+    const slotLabel: Record<string, string> = {
+      head: 'Head', body: 'Body', legs: 'Legs', feet: 'Feet',
+      weapon: 'Weapon', shield: 'Shield', amulet: 'Amulet', ring: 'Ring',
+    };
+    set('equipment', Object.entries(this.equipment).map(([slot, item]) =>
+      `<div class="tab-row"><span>${slotLabel[slot] ?? slot}</span><span>${item ? esc(item) : '<span class="muted">Empty</span>'}</span></div>`,
+    ).join(''));
+    // Skills.
+    set('skills', this.skills.map((s) => {
+      const need = Game.xpForLevel(s.level);
+      const pct = Math.min(100, (s.xp / need) * 100);
+      return `<div class="tab-row"><span>${s.name}</span><span class="skill-right">Lv ${s.level}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span><span class="muted">${s.xp}/${need} XP</span></span></div>`;
+    }).join('') + '<div class="tab-note">Nothing trains skills yet — they only rise from real actions.</div>');
+    // Stats.
+    const statLabel: Record<string, string> = {
+      str: 'Strength', dex: 'Dexterity', con: 'Constitution',
+      int: 'Intelligence', wis: 'Wisdom', luck: 'Luck',
+    };
+    set('stats', Object.entries(this.stats).map(([key, val]) =>
+      `<div class="tab-row"><span>${statLabel[key] ?? key}</span><span>${val}</span></div>`,
+    ).join('') + '<div class="tab-note">Base 10. Stats don\'t change anything yet.</div>');
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
@@ -162,6 +224,11 @@ class Game {
       maxHp: () => this.maxHp,
       xp: () => this.xp,
       level: () => this.level,
+      stats: () => ({ ...this.stats }),
+      bag: () => [...this.items],
+      equipment: () => ({ ...this.equipment }),
+      skills: () => this.skills.map((s) => ({ ...s })),
+      menuTab: () => this.menuTab,
       setName: (n: string) => this.setName(n),
       gainXp: (n: number) => this.gainXp(n),
       damage: (n: number) => this.damage(n),
@@ -195,10 +262,25 @@ class Game {
       overlay.hidden = false;
       menuPanel.hidden = panel !== 'menu';
       optionsPanel.hidden = panel !== 'options';
+      if (panel === 'menu') this.renderMenuTab();
     };
     const hideOverlay = () => {
       overlay.hidden = true;
     };
+    // Menu tabs (Bag / Equipment / Skills / Stats) switch the content
+    // inside the menu panel.
+    document.querySelectorAll<HTMLButtonElement>('#menu-tabs button[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats';
+        document.querySelectorAll<HTMLButtonElement>('#menu-tabs button').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        document.querySelectorAll<HTMLElement>('#menu-tab-content > div').forEach((d) => {
+          d.hidden = d.getAttribute('data-content') !== this.menuTab;
+        });
+        this.renderMenuTab();
+      });
+    });
     // Tapping the health UI (HUD) opens the menu — the HUD is the menu
     // button now; there is no separate menu button on screen.
     document.getElementById('hud')?.addEventListener('click', () => {

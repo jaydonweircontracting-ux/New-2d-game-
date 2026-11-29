@@ -104,6 +104,32 @@
         -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
       }
       .panel button:active { background: rgba(255, 255, 255, 0.35); }
+      #menu-tabs { display: flex; gap: 6px; }
+      #menu-tabs button {
+        flex: 1; font-size: 14px; padding: 8px 4px;
+      }
+      #menu-tabs button.active {
+        background: rgba(255, 255, 255, 0.35); border-color: #fff;
+      }
+      #menu-tab-content { min-height: 120px; max-height: 46vh; overflow-y: auto; }
+      #menu-tab-content > div[hidden] { display: none; }
+      .tab-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        color: #fff; font-size: 15px; padding: 7px 2px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      }
+      .tab-row:last-child { border-bottom: none; }
+      .tab-row .muted { color: rgba(255, 255, 255, 0.55); font-size: 13px; }
+      .tab-note {
+        color: rgba(255, 255, 255, 0.6); font-size: 13px; text-align: center;
+        padding: 12px 4px; line-height: 1.5;
+      }
+      .skill-right { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+      .mini-bar {
+        width: 80px; height: 8px; border-radius: 4px;
+        background: rgba(0, 0, 0, 0.55); overflow: hidden;
+      }
+      .mini-bar .fill { display: block; height: 100%; background: #e8b923; }
       .opt-row {
         display: flex; align-items: center; justify-content: space-between; gap: 10px;
         color: #fff; font-size: 16px;
@@ -136,6 +162,18 @@
     <div id="overlay" hidden>
       <div id="menu-panel" class="panel">
         <h1>HOLLOWVALE</h1>
+        <div id="menu-tabs">
+          <button data-tab="bag" class="active">Bag</button>
+          <button data-tab="equipment">Equipment</button>
+          <button data-tab="skills">Skills</button>
+          <button data-tab="stats">Stats</button>
+        </div>
+        <div id="menu-tab-content">
+          <div data-content="bag"></div>
+          <div data-content="equipment" hidden></div>
+          <div data-content="skills" hidden></div>
+          <div data-content="stats" hidden></div>
+        </div>
         <button id="menu-resume">Resume</button>
         <button id="menu-options">Options</button>
       </div>

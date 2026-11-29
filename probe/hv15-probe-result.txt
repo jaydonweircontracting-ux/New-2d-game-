@@ -1,0 +1,22 @@
+PASS
+{
+  "tabs": [
+    "Bag",
+    "Equipment",
+    "Skills",
+    "Stats"
+  ],
+  "bagText": "Your bag is empty.0 items",
+  "eqText": "HeadEmptyBodyEmptyLegsEmptyFeetEmptyWeaponEmptyShieldEmptyAmuletEmptyRingEmpty",
+  "skText": "AttackLv 10/100 XPStrengthLv 10/100 XPDefenceLv 10/100 XPMagicLv 10/100 XPMiningLv 10/100 XPWoodcuttingLv 10/100 XPFishingLv 10/100 XPCookingLv 10/100 XPNothing trains skills yet — they only rise from real actions.",
+  "stText": "Strength10Dexterity10Constitution10Intelligence10Wisdom10Luck10Base 10. Stats don't change anything yet.",
+  "stState": {
+    "str": 10,
+    "dex": 10,
+    "con": 10,
+    "int": 10,
+    "wis": 10,
+    "luck": 10
+  },
+  "errors": []
+}

@@ -23,7 +23,7 @@ PASS
     "zoomIn": {
       "top": 188.796875,
       "bottom": 232.796875,
-      "right": 380
+      "right": 328
     }
   },
   "menuOpen": {
