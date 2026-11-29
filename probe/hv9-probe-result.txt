@@ -1,0 +1,35 @@
+PASS
+{
+  "rects": {
+    "vw": 390,
+    "minimap": {
+      "top": 8,
+      "bottom": 140,
+      "left": 248,
+      "right": 380
+    },
+    "menu": {
+      "top": 152,
+      "bottom": 196,
+      "left": 336,
+      "right": 380
+    },
+    "zoomIn": {
+      "top": 208,
+      "bottom": 252,
+      "left": 336,
+      "right": 380
+    },
+    "zoomOut": {
+      "top": 260,
+      "bottom": 304,
+      "left": 336,
+      "right": 380
+    }
+  },
+  "menuOpen": true,
+  "optOpen": true,
+  "z0": 1,
+  "z1": 1.25,
+  "errors": []
+}
