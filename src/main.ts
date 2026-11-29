@@ -61,6 +61,8 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   sapling: { name: 'Sapling', weight: 0.5 },
   craftingTable: { name: 'Crafting Table', weight: 4 },
   plank: { name: 'Wood Plank', weight: 0.5 },
+  stone: { name: 'Stone', weight: 2 },
+  chest: { name: 'Chest', weight: 6 },
 };
 
 /** Crafting recipes: what you need and what you get. A bed takes
@@ -72,6 +74,8 @@ const RECIPES: { id: string; name: string; needs: { id: string; count: number }[
   { id: 'craftingTable', name: 'Crafting Table', needs: [{ id: 'wood', count: 4 }], makes: { id: 'craftingTable', count: 1 } },
   // Wood planks need no crafting table — 1 wood makes 4 planks.
   { id: 'plank', name: 'Wood Plank', needs: [{ id: 'wood', count: 1 }], makes: { id: 'plank', count: 4 } },
+  // A chest stores what you and your workers gather — 8 wood.
+  { id: 'chest', name: 'Chest', needs: [{ id: 'wood', count: 8 }], makes: { id: 'chest', count: 1 } },
 ];
 
 interface SaveData {
@@ -91,7 +95,7 @@ interface SaveData {
     skills: { name: string; level: number; xp: number }[];
     items: ItemStack[];
     hands: { left: ItemStack | null; right: ItemStack | null };
-    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | null };
+    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null };
     goldenAppleTaken: boolean;
     hunger: number;
     thirst: number;
@@ -108,13 +112,15 @@ interface SaveData {
   placedBeds: [number, number][];
   placedTables: [number, number][];
   placedPlanks: [number, number][];
-  kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | null } | null;
+  placedChests: { x: number; y: number; items: { id: string; name: string; count: number }[] }[];
+  boulders: [string, number][];
+  kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null } | null;
 }
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 67;
-const RECENT_UPDATE = 'Talk to Eve or your child to see their needs and growth, and give them work — chop wood or gather berries — or stop it so they go back to wandering.';
+const HOLLOWVALE_VERSION = 68;
+const RECENT_UPDATE = 'Chests are in — craft one, place it, and your workers store wood, stone and berries in it when they get near their weight limit. Carry too much and you walk slow.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -171,11 +177,15 @@ interface Kid {
   energy: number;
   seekKind: 'water' | 'bush' | 'rest' | null;
   /** Assigned work ('wood' = chop trees, 'berries' = gather
-   * berries, null = no work, just wandering). workTarget is the
-   * resource tile they are heading to. What they gather goes to
-   * you. */
-  work: 'wood' | 'berries' | null;
+   * berries, 'stone' = mine boulders, null = no work, just
+   * wandering). workTarget is the resource tile they are heading
+   * to. What they gather goes to you. */
+  work: 'wood' | 'berries' | 'stone' | null;
   workTarget: { x: number; y: number } | null;
+  /** What they are carrying right now (gathered wood, berries,
+   * stone). They deposit it in a chest when they get near their
+   * weight limit, or when you stop their work. */
+  carried: ItemStack[];
 }
 
 /** Ticks per growth stage (600 ticks = 360s = 6 real minutes at
@@ -195,6 +205,15 @@ const NPC_NEED_LOW = 30;
 const NPC_REST_LOW = 20;
 const NPC_REST_UNTIL = 50;
 const NPC_SEEK_RADIUS = 20;
+
+/** NPC carrying: a worker can carry NPC_MAX_CARRY weight of
+ * gathered wood, berries and stone. At NPC_DEPOSIT_AT (near the
+ * limit) they walk to the nearest chest and store it all, so they
+ * never get stuck full mid-task. At the limit itself they walk
+ * SLOW (one tile every two ticks), just like you do when
+ * overencumbered. */
+const NPC_MAX_CARRY = 20;
+const NPC_DEPOSIT_AT = 16;
 
 const KID_NAMES = ['Rowan', 'Ash', 'Willow', 'Sage', 'Briar', 'Fern', 'Juniper', 'Wren'];
 
@@ -269,6 +288,10 @@ class Game {
    * (and Eve and your child) walk over them. They save with the
    * game. */
   private placedPlanks: { x: number; y: number }[] = [];
+  /** Chests placed in the world. Each chest is furniture (blocks
+   * movement) and holds its own items — what you and your workers
+   * store. They save with the game. */
+  private placedChests: { x: number; y: number; items: ItemStack[] }[] = [];
   /** Your child with Eve (null until you spend the night with her
    * at 10 hearts with a bed placed). Stays where it was born. */
   private kid: Kid | null = null;
@@ -289,10 +312,10 @@ class Game {
   private selectedHand: 'left' | 'right' | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | null; workTarget: Vec | null } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[] } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
-    hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null,
+    hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null, carried: [],
   };
   /** Eve's lines when you talk to her — she cycles through them. */
   private eveLine = 0;
@@ -423,6 +446,138 @@ class Game {
     return true;
   }
 
+  /** Is there a placed chest on this tile? */
+  private isPlacedChest(x: number, y: number): boolean {
+    return this.placedChests.some((c) => c.x === x && c.y === y);
+  }
+
+  /** The chest on this tile, if any. */
+  private chestAt(x: number, y: number): { x: number; y: number; items: ItemStack[] } | null {
+    return this.placedChests.find((c) => c.x === x && c.y === y) ?? null;
+  }
+
+  /** Can a chest go on this tile? Same rules as a bed or table. */
+  private canPlaceChestAt(x: number, y: number): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (World.isSapling(x, y)) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
+    if (this.isPlacedBed(x, y)) return false;
+    if (this.isPlacedTable(x, y)) return false;
+    if (this.isPlacedPlank(x, y)) return false;
+    if (this.isPlacedChest(x, y)) return false;
+    return true;
+  }
+
+  /** Place the chest from your hand onto a tile. */
+  private placeChestAt(x: number, y: number): boolean {
+    const h = this.heldPlaceableHand();
+    if (!h || h.item !== 'chest') return false;
+    if (!this.canPlaceChestAt(x, y)) return false;
+    const stack = this.hands[h.hand];
+    if (!stack) return false;
+    stack.count -= 1;
+    if (stack.count === 0) this.hands[h.hand] = null;
+    this.placedChests.push({ x, y, items: [] });
+    this.renderHands();
+    return true;
+  }
+
+  /** The nearest chest to (x, y), or null if there is none. */
+  private nearestChest(x: number, y: number): { x: number; y: number; items: ItemStack[] } | null {
+    let best: { x: number; y: number; items: ItemStack[] } | null = null;
+    let bestDist = Infinity;
+    for (const c of this.placedChests) {
+      const d = Math.abs(c.x - x) + Math.abs(c.y - y);
+      if (d < bestDist) { bestDist = d; best = c; }
+    }
+    return best;
+  }
+
+  /** Move a stack of an item into a chest. */
+  private storeInChest(chest: { items: ItemStack[] }, id: string, name: string, n: number): void {
+    if (n <= 0) return;
+    const stack = chest.items.find((s) => s.id === id);
+    if (stack) stack.count += n;
+    else chest.items.push({ id, name, count: n });
+  }
+
+  /** Which chest is open in the chest panel right now, if any. */
+  private openChestTile: { x: number; y: number } | null = null;
+
+  /** Open a chest (tap it within 2 tiles): its panel shows what is
+   * stored, and your bag so you can put things in. */
+  openChest(x: number, y: number): boolean {
+    if (!this.isPlacedChest(x, y)) return false;
+    if (Math.max(Math.abs(x - this.tile.x), Math.abs(y - this.tile.y)) > 2) return false;
+    this.openChestTile = { x, y };
+    this.renderChestPanel();
+    this.showOverlayPanel('chest');
+    return true;
+  }
+
+  /** Fill the chest panel: what is in the chest (with a Take
+   * button per stack) and your bag (with a Store button per stack). */
+  private renderChestPanel(): void {
+    const chest = this.openChestTile ? this.chestAt(this.openChestTile.x, this.openChestTile.y) : null;
+    const contentsEl = document.getElementById('chest-contents');
+    const bagEl = document.getElementById('chest-bag');
+    if (!chest || !contentsEl || !bagEl) return;
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    setText('chest-title', 'Chest');
+    setText('chest-note', chest.items.length === 0
+      ? 'Empty. Your workers store wood, stone and berries here.'
+      : `${chest.items.reduce((n, s) => n + s.count, 0)} item${chest.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} stored here.`);
+    contentsEl.innerHTML = chest.items.length === 0
+      ? '<div class="tab-note">Nothing stored yet.</div>'
+      : chest.items.map((s) => `<div class="tab-row"><span>${Game.itemIcon(s.id)} ${esc(s.name)} ×${s.count}</span><span><button data-chest-take="${s.id}">Take</button></span></div>`).join('');
+    const mine = [...this.items, ...(['left', 'right'] as const).map((h) => this.hands[h]).filter((s): s is ItemStack => !!s)];
+    bagEl.innerHTML = mine.length === 0
+      ? '<div class="tab-note">Your bag and hands are empty.</div>'
+      : mine.map((s) => `<div class="tab-row"><span>${Game.itemIcon(s.id)} ${esc(s.name)} ×${s.count}</span><span><button data-chest-store="${s.id}">Store</button></span></div>`).join('');
+  }
+
+  /** Take a whole stack out of the open chest (into a hand if one
+   * is free, else the bag). */
+  takeFromChest(id: string): boolean {
+    const chest = this.openChestTile ? this.chestAt(this.openChestTile.x, this.openChestTile.y) : null;
+    if (!chest) return false;
+    const stack = chest.items.find((s) => s.id === id);
+    if (!stack) return false;
+    chest.items = chest.items.filter((s) => s.id !== id);
+    this.gainItem(stack.id, stack.name, stack.count);
+    this.renderChestPanel();
+    return true;
+  }
+
+  /** Put a whole stack from your bag (or a hand) into the open
+   * chest. */
+  storeToChest(id: string): boolean {
+    const chest = this.openChestTile ? this.chestAt(this.openChestTile.x, this.openChestTile.y) : null;
+    if (!chest) return false;
+    // Bag first, then a hand.
+    const bagStack = this.items.find((s) => s.id === id);
+    if (bagStack) {
+      this.items = this.items.filter((s) => s.id !== id);
+      this.storeInChest(chest, bagStack.id, bagStack.name, bagStack.count);
+      this.renderChestPanel();
+      this.renderHands();
+      return true;
+    }
+    for (const hand of ['left', 'right'] as const) {
+      const s = this.hands[hand];
+      if (s && s.id === id) {
+        this.hands[hand] = null;
+        this.storeInChest(chest, s.id, s.name, s.count);
+        this.renderChestPanel();
+        this.renderHands();
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Is there a placed plank (wooden floor) on this tile? */
   private isPlacedPlank(x: number, y: number): boolean {
     return this.placedPlanks.some((p) => p.x === x && p.y === y);
@@ -440,6 +595,7 @@ class Game {
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedPlank(x, y)) return false;
+    if (this.isPlacedChest(x, y)) return false;
     return true;
   }
 
@@ -483,6 +639,7 @@ class Game {
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedPlank(x, y)) return false;
+    if (this.isPlacedChest(x, y)) return false;
     return true;
   }
 
@@ -501,6 +658,7 @@ class Game {
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedPlank(x, y)) return false;
+    if (this.isPlacedChest(x, y)) return false;
     return true;
   }
 
@@ -510,7 +668,7 @@ class Game {
    * for use, and placing takes from the hand you selected. With no
    * hand selected it is the first hand holding a placeable. */
   private heldPlaceableHand(): { hand: 'left' | 'right'; item: string } | null {
-    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank';
+    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest';
     if (this.selectedHand) {
       const id = this.hands[this.selectedHand]?.id;
       if (isPlaceable(id)) return { hand: this.selectedHand, item: id as string };
@@ -528,6 +686,7 @@ class Game {
     if (item === 'sapling') return this.canPlantSaplingAt(x, y);
     if (item === 'craftingTable') return this.canPlaceTableAt(x, y);
     if (item === 'plank') return this.canPlacePlankAt(x, y);
+    if (item === 'chest') return this.canPlaceChestAt(x, y);
     return false;
   }
 
@@ -551,6 +710,7 @@ class Game {
     if (item === 'sapling') return this.plantSaplingAt(x, y);
     if (item === 'craftingTable') return this.placeTableAt(x, y);
     if (item === 'plank') return this.placePlankAt(x, y);
+    if (item === 'chest') return this.placeChestAt(x, y);
     return false;
   }
 
@@ -617,7 +777,7 @@ class Game {
       prevTile: { ...tile }, lastRenderTile: { ...tile },
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
-      work: null, workTarget: null,
+      work: null, workTarget: null, carried: [],
     };
     this.npcs.push({
       id: 'kid', name, title: 'Your child',
@@ -675,6 +835,8 @@ class Game {
   private isWalkableForNpc(x: number, y: number, self: 'eve' | 'kid'): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (this.isPlacedBed(x, y)) return false;
+    if (this.isPlacedTable(x, y)) return false;
+    if (this.isPlacedChest(x, y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (self === 'eve') {
       if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) return false;
@@ -751,6 +913,22 @@ class Game {
     return null;
   }
 
+  /** The nearest boulder to (x, y) within NPC_SEEK_RADIUS, or null
+   * if there is none nearby. (For assigning stone-mining work.) */
+  private findNearestBoulder(x: number, y: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestDist = Infinity;
+    for (let dy = -NPC_SEEK_RADIUS; dy <= NPC_SEEK_RADIUS; dy++) {
+      for (let dx = -NPC_SEEK_RADIUS; dx <= NPC_SEEK_RADIUS; dx++) {
+        const tx = x + dx, ty = y + dy;
+        if (!World.isBoulder(tx, ty)) continue;
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (d < bestDist) { bestDist = d; best = { x: tx, y: ty }; }
+      }
+    }
+    return best;
+  }
+
   /** A walkable tile next to a water tile (an NPC cannot stand on
    * water, so it drinks from beside it). */
   private waterSideTile(water: { x: number; y: number }, self: 'eve' | 'kid'): { x: number; y: number } | null {
@@ -779,7 +957,7 @@ class Game {
    * until their energy recovers. Thirst comes first, then hunger,
    * then rest — and an exhausted NPC (energy 0) rests no matter
    * what. */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | null; workTarget: Vec | null }, self: 'eve' | 'kid'): void {
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[] }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
     if (this.clock.tick % 12 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
@@ -834,27 +1012,62 @@ class Game {
       this.pinNpc(npc);
       return;
     }
+    // Carrying too much: walk SLOW (one tile every two ticks)
+    // until you store some of it, just like the player when
+    // overencumbered.
+    if (this.npcCarriedWeight(npc) >= NPC_MAX_CARRY && this.clock.tick % 2 === 0) {
+      this.pinNpc(npc);
+      this.restNpc(npc);
+      return;
+    }
+    // Storing: when what they carry gets near the weight limit,
+    // they walk to the nearest chest and store it all, then go
+    // back to work — so they never get stuck full mid-task. They
+    // also store it when their work ends (no assignment) and they
+    // are carrying anything. (No chest in the world: nothing to
+    // store in, so they keep carrying; npcGather already hands it
+    // to you instead.)
+    const carrying = this.npcCarriedWeight(npc);
+    if (carrying > 0 && this.placedChests.length > 0 && (carrying >= NPC_DEPOSIT_AT || !npc.work)) {
+      const spot = this.npcChestSpot(npc, self);
+      if (spot) {
+        if (npc.tile.x === spot.spot.x && npc.tile.y === spot.spot.y) {
+          this.npcDepositInto(npc, spot.chest);
+          npc.wanderTarget = null;
+          this.pinNpc(npc);
+          this.restNpc(npc);
+          return;
+        }
+        npc.wanderTarget = { ...spot.spot };
+        // Fall through to the step logic, which walks them there.
+      }
+    }
     // Work: if they have an assigned job and no pressing need, go
-    // to the nearest resource and work it. What they gather goes to
-    // you. Needs (above) still win — a thirsty or hungry worker
-    // eats and drinks first, then goes back to work. When no
-    // resource is nearby they just wander (the assignment stays).
+    // to the nearest resource and work it. What they gather goes
+    // into what they carry (and then into a chest, or to you if
+    // there is no chest). Needs (above) still win — a thirsty or
+    // hungry worker eats and drinks first, then goes back to work.
+    // When no resource is nearby they just wander (the assignment
+    // stays).
     if (npc.work && !npc.seekKind) {
       if (!npc.workTarget) {
         const res = npc.work === 'wood'
           ? this.findNearestTree(npc.tile.x, npc.tile.y)
-          : this.findNearestBush(npc.tile.x, npc.tile.y);
+          : npc.work === 'stone'
+            ? this.findNearestBoulder(npc.tile.x, npc.tile.y)
+            : this.findNearestBush(npc.tile.x, npc.tile.y);
         if (res) {
           npc.workTarget = { ...res };
         }
       }
       if (npc.workTarget) {
         // (Re)point at the work spot — a need may have diverted
-        // them. For wood, the destination is a walkable tile beside
-        // the tree (trees block); for berries, the bush tile itself.
-        npc.wanderTarget = npc.work === 'wood'
-          ? this.treeSideTile(npc.workTarget, self)
-          : { ...npc.workTarget };
+        // them. For wood and stone, the destination is a walkable
+        // tile beside it (trees and boulders block); for berries,
+        // the bush tile itself.
+        npc.wanderTarget = npc.work === 'berries'
+          ? { ...npc.workTarget }
+          : this.treeSideTile(npc.workTarget, self);
         if (!npc.wanderTarget) {
           // No way to stand by it — drop this target and wander.
           npc.workTarget = null;
@@ -862,10 +1075,10 @@ class Game {
           // Arrived at the work spot: work it.
           if (npc.work === 'wood') {
             // One chop per tick; the tree falls on the third, and
-            // the wood goes to you.
+            // the wood goes into what they carry.
             if (World.chopTree(npc.workTarget.x, npc.workTarget.y)) {
               if (World.treeHpAt(npc.workTarget.x, npc.workTarget.y) <= 0) {
-                this.gainItem('wood', 'Wood', 1);
+                this.npcGather(npc, 'wood', 'Wood', 1);
                 npc.workTarget = null;
                 npc.wanderTarget = null;
               }
@@ -874,8 +1087,21 @@ class Game {
               npc.workTarget = null;
               npc.wanderTarget = null;
             }
+          } else if (npc.work === 'stone') {
+            // One hit per tick; the boulder breaks on the third,
+            // and the stone goes into what they carry.
+            if (World.mineBoulder(npc.workTarget.x, npc.workTarget.y)) {
+              if (World.boulderHpAt(npc.workTarget.x, npc.workTarget.y) <= 0) {
+                this.npcGather(npc, 'stone', 'Stone', 1);
+                npc.workTarget = null;
+                npc.wanderTarget = null;
+              }
+            } else {
+              npc.workTarget = null;
+              npc.wanderTarget = null;
+            }
           } else {
-            this.gainItem('berry', 'Berry', 1);
+            this.npcGather(npc, 'berry', 'Berry', 1);
             npc.workTarget = null;
             npc.wanderTarget = null;
           }
@@ -1106,6 +1332,18 @@ class Game {
     return true;
   }
 
+  /** Mine the boulder at (tx, ty) — 3 hits breaks it and gives 1
+   * stone, which goes into a hand if one is free, else the bag. */
+  mineAt(tx: number, ty: number): boolean {
+    if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
+    if (!World.mineBoulder(tx, ty)) return false;
+    this.gainSkillXp('Mining', 10);
+    if (World.boulderHpAt(tx, ty) <= 0) {
+      this.gainItem('stone', 'Stone', 1);
+    }
+    return true;
+  }
+
   /** Plant a sapling on a free tile near (x, y) — the drop from a
    * chop. Tries up to 8 random tiles within 2 of the tree. */
   private dropSaplingNear(x: number, y: number): void {
@@ -1160,12 +1398,15 @@ class Game {
     return true;
   }
 
-  /** Attack the tree in front of you (the tile your facing points
-   * at) with a hand. Returns false if no tree is in front of you. */
+  /** Attack the tree or boulder in front of you (the tile your
+   * facing points at) with a hand. Trees give wood, boulders give
+   * stone. Returns false if neither is in front of you. */
   attackTreeInFront(): boolean {
     const tx = this.tile.x + this.facing.x;
     const ty = this.tile.y + this.facing.y;
-    return this.chopAt(tx, ty);
+    if (World.isTree(tx, ty)) return this.chopAt(tx, ty);
+    if (World.isBoulder(tx, ty)) return this.mineAt(tx, ty);
+    return false;
   }
 
   /** Pick up the golden apple (from the ground tile it lies on, or
@@ -1326,17 +1567,63 @@ class Game {
   }
 
   /** One-line work status for an NPC, for their dialogue panel. */
-  private npcWorkText(npc: { work: 'wood' | 'berries' | null }): string {
+  private npcWorkText(npc: { work: 'wood' | 'berries' | 'stone' | null }): string {
     if (npc.work === 'wood') return 'Working: chopping wood for you. 🪓';
     if (npc.work === 'berries') return 'Working: gathering berries for you. 🫐';
+    if (npc.work === 'stone') return 'Working: mining stone for you. ⛏️';
     return 'No work assigned.';
+  }
+
+  /** How much weight an NPC is carrying right now. */
+  private npcCarriedWeight(npc: { carried: ItemStack[] }): number {
+    return npc.carried.reduce((n, s) => n + Game.stackWeight(s), 0);
+  }
+
+  /** Add gathered items to what an NPC is carrying. */
+  private npcAddCarried(npc: { carried: ItemStack[] }, id: string, name: string, n: number): void {
+    if (n <= 0) return;
+    const stack = npc.carried.find((s) => s.id === id);
+    if (stack) stack.count += n;
+    else npc.carried.push({ id, name, count: n });
+  }
+
+  /** An NPC gathers something while working. It goes into what they
+   * are carrying. If there is a chest in the world, they will store
+   * it there when they get near their weight limit (see
+   * wanderNpc). If there is no chest at all, it goes straight to
+   * you instead, so work still pays without a chest. */
+  private npcGather(npc: { carried: ItemStack[] }, id: string, name: string, n: number): void {
+    if (this.placedChests.length === 0) {
+      this.gainItem(id, name, n);
+      return;
+    }
+    this.npcAddCarried(npc, id, name, n);
+  }
+
+  /** Move everything an NPC is carrying into a chest. */
+  private npcDepositInto(npc: { carried: ItemStack[] }, chest: { items: ItemStack[] }): void {
+    for (const s of npc.carried) this.storeInChest(chest, s.id, s.name, s.count);
+    npc.carried = [];
+  }
+
+  /** The nearest chest to an NPC, and a walkable tile beside it to
+   * stand on while storing. Null if there is no chest, or no way
+   * to stand by one. */
+  private npcChestSpot(npc: { tile: Vec }, self: 'eve' | 'kid'): { chest: { x: number; y: number; items: ItemStack[] }; spot: Vec } | null {
+    const chest = this.nearestChest(npc.tile.x, npc.tile.y);
+    if (!chest) return null;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const x = chest.x + dx, y = chest.y + dy;
+      if (this.isWalkableForNpc(x, y, self)) return { chest, spot: { x, y } };
+    }
+    return null;
   }
 
   /** Assign work to Eve or your child: 'wood' (chop the nearest
    * tree, the log goes to you) or 'berries' (gather from the
    * nearest bush, the berry goes to you). They keep the assignment
    * until you stop it; needs still come first. */
-  assignWork(who: 'eve' | 'kid', work: 'wood' | 'berries'): boolean {
+  assignWork(who: 'eve' | 'kid', work: 'wood' | 'berries' | 'stone'): boolean {
     const npc = who === 'eve' ? this.eve : this.kid;
     if (!npc) return false;
     npc.work = work;
@@ -1519,20 +1806,22 @@ class Game {
   /** Show one overlay panel (menu / options / world map / Eve /
    * kid), hiding the others. Opening the menu re-renders its tabs;
    * opening the map centres it on the player at the default zoom. */
-  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'eve' | 'kid'): void {
+  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'eve' | 'kid' | 'chest'): void {
     const overlay = document.getElementById('overlay');
     const menuPanel = document.getElementById('menu-panel');
     const optionsPanel = document.getElementById('options-panel');
     const worldmapPanel = document.getElementById('worldmap-panel');
     const evePanel = document.getElementById('eve-panel');
     const kidPanel = document.getElementById('kid-panel');
-    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel || !kidPanel) return;
+    const chestPanel = document.getElementById('chest-panel');
+    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel || !kidPanel || !chestPanel) return;
     overlay.hidden = false;
     menuPanel.hidden = panel !== 'menu';
     optionsPanel.hidden = panel !== 'options';
     worldmapPanel.hidden = panel !== 'worldmap';
     evePanel.hidden = panel !== 'eve';
     kidPanel.hidden = panel !== 'kid';
+    chestPanel.hidden = panel !== 'chest';
     if (panel === 'menu') this.renderMenuTab();
     // The map always opens centred on the player at the default
     // zoom, showing the discovered land around you.
@@ -1590,6 +1879,8 @@ class Game {
       placedBeds: this.placedBeds.map((b) => [b.x, b.y] as [number, number]),
       placedTables: this.placedTables.map((t) => [t.x, t.y] as [number, number]),
       placedPlanks: this.placedPlanks.map((p) => [p.x, p.y] as [number, number]),
+      placedChests: this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
+      boulders: World.boulderHpEntries(),
       kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick, hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy, work: this.kid.work } : null,
     };
     try {
@@ -1779,8 +2070,9 @@ class Game {
         this.eve.thirst = typeof p.eve.thirst === 'number' ? p.eve.thirst : 100;
         this.eve.energy = typeof p.eve.energy === 'number' ? p.eve.energy : 100;
         this.eve.seekKind = null;
-        this.eve.work = p.eve.work === 'wood' || p.eve.work === 'berries' ? p.eve.work : null;
+        this.eve.work = p.eve.work === 'wood' || p.eve.work === 'berries' || p.eve.work === 'stone' ? p.eve.work : null;
         this.eve.workTarget = null;
+        this.eve.carried = [];
       } else {
         this.placeEve();
       }
@@ -1796,14 +2088,17 @@ class Game {
       this.placedPlanks = Array.isArray(save.placedPlanks)
         ? save.placedPlanks.map(([x, y]) => ({ x, y }))
         : [];
+      this.placedChests = Array.isArray(save.placedChests)
+        ? save.placedChests.map((c) => ({ x: c.x, y: c.y, items: Array.isArray(c.items) ? c.items.map((s) => ({ ...s })) : [] }))
+        : [];
       this.kid = save.kid ? {
         name: save.kid.name, tile: { ...save.kid.tile }, bornTick: save.kid.bornTick,
         prevTile: { ...save.kid.tile }, lastRenderTile: { ...save.kid.tile },
         facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
         hunger: save.kid.hunger ?? 100, thirst: save.kid.thirst ?? 100,
         energy: save.kid.energy ?? 100, seekKind: null,
-        work: save.kid.work === 'wood' || save.kid.work === 'berries' ? save.kid.work : null,
-        workTarget: null,
+        work: save.kid.work === 'wood' || save.kid.work === 'berries' || save.kid.work === 'stone' ? save.kid.work : null,
+        workTarget: null, carried: [],
       } : null;
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
@@ -1813,6 +2108,7 @@ class Game {
       this.world.setWear(save.wear);
       this.world.restoreChunks(save.chunks);
       World.setTreeHp(save.trees ?? []);
+      World.setBoulderHp(save.boulders ?? []);
       World.setSaplings(save.saplings ?? []);
       World.setPlantedTrees(save.plantedTrees ?? []);
       this.mapCenter = { ...p.tile };
@@ -2024,8 +2320,29 @@ class Game {
       hasBerry: () => this.hasBerry(),
       eveWork: () => this.eve.work,
       kidWork: () => (this.kid ? this.kid.work : null),
-      assignWork: (who: 'eve' | 'kid', work: 'wood' | 'berries') => this.assignWork(who, work),
+      assignWork: (who: 'eve' | 'kid', work: 'wood' | 'berries' | 'stone') => this.assignWork(who, work),
       stopWork: (who: 'eve' | 'kid') => this.stopWork(who),
+      placedChests: () => this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
+      isPlacedChest: (x: number, y: number) => this.isPlacedChest(x, y),
+      canPlaceChestAt: (x: number, y: number) => this.canPlaceChestAt(x, y),
+      placeChestAt: (x: number, y: number) => this.placeChestAt(x, y),
+      openChest: (x: number, y: number) => this.openChest(x, y),
+      takeFromChest: (id: string) => this.takeFromChest(id),
+      storeToChest: (id: string) => this.storeToChest(id),
+      boulderHpAt: (x: number, y: number) => World.boulderHpAt(x, y),
+      mineAt: (x: number, y: number) => this.mineAt(x, y),
+      eveCarried: () => this.eve.carried.map((s) => ({ ...s })),
+      kidCarried: () => (this.kid ? this.kid.carried.map((s) => ({ ...s })) : []),
+      setNpcCarried: (who: 'eve' | 'kid', id: string, n: number) => {
+        const npc = who === 'eve' ? this.eve : this.kid;
+        if (!npc) return false;
+        this.npcAddCarried(npc, id, ITEM_DEFS[id]?.name ?? id, n);
+        return true;
+      },
+      npcCarriedWeight: (who: 'eve' | 'kid') => {
+        const npc = who === 'eve' ? this.eve : this.kid;
+        return npc ? this.npcCarriedWeight(npc) : 0;
+      },
       kidGrowth: () => {
         if (!this.kid) return null;
         const stage = this.kidStage() ?? 'Child';
@@ -2150,11 +2467,13 @@ class Game {
     // they go back to their regular behavior.
     document.getElementById('eve-work-wood')?.addEventListener('click', () => this.assignWork('eve', 'wood'));
     document.getElementById('eve-work-berries')?.addEventListener('click', () => this.assignWork('eve', 'berries'));
+    document.getElementById('eve-work-stone')?.addEventListener('click', () => this.assignWork('eve', 'stone'));
     document.getElementById('eve-work-stop')?.addEventListener('click', () => this.stopWork('eve'));
     document.getElementById('kid-close')?.addEventListener('click', hideOverlay);
     document.getElementById('kid-berry')?.addEventListener('click', () => this.giveBerryToKid());
     document.getElementById('kid-work-wood')?.addEventListener('click', () => this.assignWork('kid', 'wood'));
     document.getElementById('kid-work-berries')?.addEventListener('click', () => this.assignWork('kid', 'berries'));
+    document.getElementById('kid-work-stone')?.addEventListener('click', () => this.assignWork('kid', 'stone'));
     document.getElementById('kid-work-stop')?.addEventListener('click', () => this.stopWork('kid'));
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
@@ -2210,6 +2529,21 @@ class Game {
         this.attackTreeInFront();
       });
     }
+    // Chest panel: Take moves a stack out of the chest, Store puts
+    // one of yours in (delegated — the panel re-renders).
+    document.getElementById('chest-panel')?.addEventListener('click', (e) => {
+      const takeBtn = (e.target as HTMLElement).closest('button[data-chest-take]') as HTMLButtonElement | null;
+      if (takeBtn && takeBtn.dataset.chestTake) {
+        this.takeFromChest(takeBtn.dataset.chestTake);
+        return;
+      }
+      const storeBtn = (e.target as HTMLElement).closest('button[data-chest-store]') as HTMLButtonElement | null;
+      if (storeBtn && storeBtn.dataset.chestStore) {
+        this.storeToChest(storeBtn.dataset.chestStore);
+        return;
+      }
+    });
+    document.getElementById('chest-close')?.addEventListener('click', hideOverlay);
     // Bag equip buttons: tap Left / Right on an item row to put that
     // stack in the hand, or Eat on a food item (delegated — the rows
     // re-render).
@@ -2317,11 +2651,17 @@ class Game {
       // talk to Eve or chop a tree while a bed is selected.
       if (this.selectedHand) {
         const sel = this.hands[this.selectedHand];
-        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank')
+        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank' || sel.id === 'chest')
           && this.canPlaceItemAt(sel.id, tx, ty)) {
           this.placeItemAt(sel.id, tx, ty);
           return;
         }
+      }
+      // A chest: tap it (within 2 tiles) to open it and see what is
+      // stored, take things out, or put things in.
+      if (this.isPlacedChest(tx, ty)) {
+        this.openChest(tx, ty);
+        return;
       }
       // Your child gets a tap first (it stands near Eve, and its
       // radius must win over hers when the two are close).
@@ -2342,6 +2682,7 @@ class Game {
         return;
       }
       if (World.isTree(tx, ty)) { this.chopAt(tx, ty); return; }
+      if (World.isBoulder(tx, ty)) { this.mineAt(tx, ty); return; }
       if (World.isWater(tx, ty)) { this.drinkAt(tx, ty); return; }
       if (World.isBush(tx, ty)) this.gatherBerry(tx, ty);
     });
@@ -2542,6 +2883,14 @@ class Game {
       ctx.fillStyle = '#8a5a2a';
       ctx.fillRect(tx, ty, MINIMAP_SCALE, MINIMAP_SCALE);
     }
+    // Placed chests (dark-gold squares).
+    for (const c of this.placedChests) {
+      const cx = (c.x - x0) * MINIMAP_SCALE;
+      const cy = (c.y - y0) * MINIMAP_SCALE;
+      if (cx < 0 || cx >= MINIMAP_PX || cy < 0 || cy >= MINIMAP_PX) continue;
+      ctx.fillStyle = '#a8763e';
+      ctx.fillRect(cx, cy, MINIMAP_SCALE, MINIMAP_SCALE);
+    }
     for (const [key] of World.saplings) {
       const [sx, sy] = key.split(',').map(Number);
       dot(sx, sy, 1.5, '#7dd87d');
@@ -2673,12 +3022,17 @@ class Game {
     if (dir) {
       // Face the direction you're trying to walk, even if the step is blocked.
       this.facing = dir;
+      // Overencumbered (carrying more than your Strength allows)
+      // you walk SLOW: one tile every two ticks, not one per tick.
+      // (Run is already off — see the tiles line below.) So a full
+      // pack really does slow you down, and a chest is the fix.
+      const slowTick = this.isOverencumbered() && this.clock.tick % 2 === 0;
       // Run speed: 2 tiles per 600ms tick (walk: 1). Carrying more
       // than your Strength allows forces walk speed (overencumbered).
       // A fresh press steps only 1 tile (see onPress) — run speed
       // applies to holding, not to a tap.
       let moved = false;
-      const tiles = this.pressStep ? 1 : (this.runMode && !this.isOverencumbered() ? RUN_TILES_PER_TICK : 1);
+      const tiles = slowTick ? 0 : (this.pressStep ? 1 : (this.runMode && !this.isOverencumbered() ? RUN_TILES_PER_TICK : 1));
       for (let s = 0; s < tiles; s++) {
         const nx = this.tile.x + dir.x;
         const ny = this.tile.y + dir.y;
@@ -2697,6 +3051,8 @@ class Game {
         if (this.isPlacedBed(nx, ny)) break;
         // A placed crafting table blocks too.
         if (this.isPlacedTable(nx, ny)) break;
+        // A placed chest blocks too.
+        if (this.isPlacedChest(nx, ny)) break;
         // Eve blocks too — she is a person, not a tile you walk
         // through. You stop at the tile next to her, facing her
         // (the facing was already set above), and tap her to talk.
@@ -2899,6 +3255,24 @@ class Game {
       ctx.fillStyle = '#c8c8c8'; // a hammer and a saw on top
       ctx.fillRect(tx + 8, ty + 14, 6, 2);
       ctx.fillRect(tx + 19, ty + 15, 7, 2);
+    }
+
+    // Placed chests: a wooden box with a darker lid band and a gold
+    // latch, so it reads as storage at a glance. Drawn after the
+    // tables.
+    for (const c of this.placedChests) {
+      const cx = c.x * TILE, cy = c.y * TILE;
+      if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) continue;
+      ctx.fillStyle = '#6b4a2a'; // wooden box
+      ctx.fillRect(cx + 3, cy + 10, 26, 18);
+      ctx.fillStyle = '#8a5a2a'; // lid
+      ctx.fillRect(cx + 3, cy + 10, 26, 7);
+      ctx.fillStyle = '#a8763e'; // lighter lid edge
+      ctx.fillRect(cx + 3, cy + 10, 26, 2);
+      ctx.fillStyle = '#4a2f1a'; // dark band around the lid
+      ctx.fillRect(cx + 3, cy + 16, 26, 2);
+      ctx.fillStyle = '#e8b923'; // gold latch
+      ctx.fillRect(cx + 14, cy + 15, 4, 5);
     }
 
     // Hold-to-place: while the finger is held down with a placeable

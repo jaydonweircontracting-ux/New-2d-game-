@@ -47,6 +47,10 @@ export class World {
    * A tree starts at 3 HP; each chop takes 1 and gives 1 wood.
    * At 0 the tree has fallen (isTree is false) and stays down. */
   static treeHp = new Map<string, number>();
+  /** Boulders mined away, by tile — mirrors treeHp. A boulder has
+   * BOULDER_HP hits; at 0 it is gone and gives 1 stone. */
+  static boulderHp = new Map<string, number>();
+  static readonly BOULDER_HP = 3;
   static TREE_HP = 3;
   /** The last chop (tile + time), for the shake animation. */
   static lastChop: { key: string; at: number } | null = null;
@@ -162,6 +166,33 @@ export class World {
     World.treeHp.clear();
     for (const [k, v] of entries) {
       if (typeof k === 'string' && typeof v === 'number' && v >= 0 && v < World.TREE_HP) World.treeHp.set(k, v);
+    }
+  }
+
+  static boulderHpAt(tx: number, ty: number): number {
+    return World.boulderHp.get(tx + ',' + ty) ?? World.BOULDER_HP;
+  }
+
+  /** Mine the boulder at (tx, ty): lose 1 HP. Returns true if a
+   * boulder was there to mine. The caller hands out the stone. */
+  static mineBoulder(tx: number, ty: number): boolean {
+    if (!World.isBoulder(tx, ty)) return false;
+    const key = tx + ',' + ty;
+    const hp = World.boulderHpAt(tx, ty) - 1;
+    World.boulderHp.set(key, hp);
+    return true;
+  }
+
+  /** Mined-boulder entries (for saving). */
+  static boulderHpEntries(): [string, number][] {
+    return [...World.boulderHp.entries()];
+  }
+
+  /** Restore mined-boulder state from a save. */
+  static setBoulderHp(entries: [string, number][]): void {
+    World.boulderHp.clear();
+    for (const [k, v] of entries) {
+      if (typeof k === 'string' && typeof v === 'number' && v >= 0 && v < World.BOULDER_HP) World.boulderHp.set(k, v);
     }
   }
 
@@ -514,6 +545,7 @@ export class World {
    * 5 tiles of spawn (so you never start stuck). */
   static isBoulder(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty) || World.isTree(tx, ty)) return false;
+    if (World.boulderHpAt(tx, ty) <= 0) return false; // mined away
     if (Math.abs(tx - SPAWN.x) <= TREE_CLEAR_RADIUS && Math.abs(ty - SPAWN.y) <= TREE_CLEAR_RADIUS) return false;
     const biome = World.regionBiomeAt(tx, ty);
     return World.hash(tx + 2909, ty + 1709) < (biome === 'dry' ? 0.04 : 0.01);
