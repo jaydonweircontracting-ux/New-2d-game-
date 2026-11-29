@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 61;
-const RECENT_UPDATE = 'Hands select for use (yellow) — tap a tile to place, tap the hand to swing. Pickup only on the apple. Paths last longer the more they are walked.';
+const HOLLOWVALE_VERSION = 62;
+const RECENT_UPDATE = 'One tap on a hand with wood still chops — it selects (yellow) and swings at once.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1906,22 +1906,25 @@ class Game {
     // Hand slots beside the D-pad: tapping one SELECTS that hand
     // for use — it highlights yellow and the item stays in the
     // slot (tapping never unequips it). A selected hand is the one
-    // you place from (tap a tile) or swing with: tap the selected
-    // hand again to swing a weapon/tool at the tree in front of
-    // you; a selected placeable toggles off instead, since you
-    // place it by tapping a tile. To take an item out of a hand,
-    // use Unequip on the Equipment tab.
+    // you place from (tap a tile) or swing with. A tool/weapon
+    // swings at once on the tap that selects it, so one tap still
+    // chops like it used to; tapping the selected hand again
+    // swings again. A selected placeable toggles off instead,
+    // since you place it by tapping a tile. To take an item out of
+    // a hand, use Unequip on the Equipment tab.
     for (const hand of ['left', 'right'] as const) {
       document.getElementById(`hand-${hand}`)?.addEventListener('click', () => {
         const stack = this.hands[hand];
         if (!stack) { this.selectedHand = null; this.renderHands(); return; }
+        const id = stack.id;
+        const isPlaceable = id === 'bed' || id === 'sapling' || id === 'craftingTable';
         if (this.selectedHand !== hand) {
           this.selectedHand = hand;
           this.renderHands();
+          if (!isPlaceable) this.attackTreeInFront();
           return;
         }
-        const id = stack.id;
-        if (id === 'bed' || id === 'sapling' || id === 'craftingTable') {
+        if (isPlaceable) {
           this.selectedHand = null;
           this.renderHands();
           return;

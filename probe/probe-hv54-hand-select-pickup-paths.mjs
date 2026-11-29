@@ -88,7 +88,8 @@ else {
   await page.keyboard.press('ArrowRight');
   await sleep(300);
   const hpBefore = await page.evaluate(({ x, y }) => window.__hv.treeHpAt(x, y), tree);
-  // Tap the left hand once: it selects (yellow), the wood stays.
+  // Tap the left hand once: it selects (yellow), the wood stays,
+  // AND it swings at once — one tap still chops like it used to.
   await page.click('#hand-left');
   await sleep(200);
   const afterSelect = await page.evaluate(() => ({
@@ -100,12 +101,15 @@ else {
   if (afterSelect.sel !== 'left') fails.push('tapping the left hand should select it, but selectedHand is ' + afterSelect.sel);
   if (!afterSelect.hands.left || afterSelect.hands.left.id !== 'wood') fails.push('tapping a hand slot should NOT unequip the item, but the wood left the left hand');
   if (!afterSelect.cls) fails.push('the selected hand should highlight yellow (selected class), but it does not');
-  // Tap the left hand again: it swings — the tree loses HP.
+  const hpAfterFirstTap = await page.evaluate(({ x, y }) => window.__hv.treeHpAt(x, y), tree);
+  console.log('tree HP before/after the first tap:', hpBefore, hpAfterFirstTap);
+  if (hpAfterFirstTap >= hpBefore) fails.push('the first tap on a hand (wood) should select it AND swing at the tree in front, but its HP did not drop');
+  // Tap the left hand again: it swings again — the tree loses HP.
   await page.click('#hand-left');
   await sleep(200);
   const hpAfter = await page.evaluate(({ x, y }) => window.__hv.treeHpAt(x, y), tree);
-  console.log('tree HP before/after the second tap:', hpBefore, hpAfter);
-  if (hpAfter >= hpBefore) fails.push('tapping the selected hand (wood) should swing and chop the tree in front, but its HP did not drop');
+  console.log('tree HP after the second tap:', hpAfter);
+  if (hpAfter >= hpAfterFirstTap) fails.push('tapping the selected hand (wood) should swing and chop the tree in front, but its HP did not drop');
 }
 // Tap to place: select the right hand (bed) and tap a grass tile
 // one tile east of the player — the bed lands there.
