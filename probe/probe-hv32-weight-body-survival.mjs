@@ -111,14 +111,17 @@ else {
     await page.waitForTimeout(250);
   };
   for (let i = 0; i < 3; i++) await tapTile(tree.x, tree.y);
-  const w = await page.evaluate(() => ({ wood: window.__hv.wood(), bagW: window.__hv.bagWeight(), carried: window.__hv.carriedWeight(), max: window.__hv.maxCarry() }));
+  const w = await page.evaluate(() => ({ wood: window.__hv.wood(), saplings: window.__hv.saplingCount(), bagW: window.__hv.bagWeight(), carried: window.__hv.carriedWeight(), max: window.__hv.maxCarry() }));
   console.log('after 3 chops:', JSON.stringify(w));
+  // (A felled tree can also drop a sapling into the bag, 0.5 each,
+  // so the total is the wood plus whatever saplings came with it.)
+  const expectedW = 2 + w.saplings * 0.5;
   if (w.wood !== 1) fails.push(`expected 1 log, got ${w.wood}`);
-  if (w.bagW !== 2) fails.push(`1 log should weigh 2.0, got ${w.bagW}`);
+  if (w.bagW !== expectedW) fails.push(`1 log should weigh ${expectedW}, got ${w.bagW}`);
   if (w.max !== 20) fails.push(`max carry at Str 0 should be 20, got ${w.max}`);
   const bagText = await openTab('bag');
   console.log('bag:', JSON.stringify(bagText));
-  if (!bagText.includes('2.0 / 20')) fails.push(`the bag should show "2.0 / 20": ${JSON.stringify(bagText)}`);
+  if (!bagText.includes(`${expectedW.toFixed(1)} / 20`)) fails.push(`the bag should show "${expectedW.toFixed(1)} / 20": ${JSON.stringify(bagText)}`);
   await closeMenu();
 }
 

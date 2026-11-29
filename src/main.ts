@@ -2000,45 +2000,80 @@ class Game {
   /** Draw the minimap: a 32x32-tile window centred on the player, with
    * the viewport rect and the player dot. The grass is re-rendered only
    * when the window's tile origin moves. */
+  /** The minimap: a 32x32-tile window around you. The grass layer
+   * repaints every frame (not just when the window moves) so dirt
+   * pathways show as they wear in under your feet and fade back
+   * to grass when nobody walks them. On top of it: Eve (a rose
+   * dot) and your child (a green dot), both gliding smoothly at
+   * their rendered positions; placed beds (tan squares); saplings
+   * (light-green dots); and the golden apple (a gold dot) while
+   * it is still on the ground. */
   private drawMinimap(): void {
     if (!this.showMinimap) return;
     const x0 = this.tile.x - MINIMAP_TILES / 2;
     const y0 = this.tile.y - MINIMAP_TILES / 2;
-    if (x0 !== this.minimapOrigin.x || y0 !== this.minimapOrigin.y) {
-      this.minimapOrigin = { x: x0, y: y0 };
-      const g = this.minimapGrass.getContext('2d');
-      if (g) {
-        for (let ty = y0; ty < y0 + MINIMAP_TILES; ty++) {
-          for (let tx = x0; tx < x0 + MINIMAP_TILES; tx++) {
-            if (World.isWater(tx, ty)) {
-              g.fillStyle = '#2a5aaa';
-            } else if (World.isTree(tx, ty)) {
-              // Forests read as dark patches on the minimap.
-              g.fillStyle = 'hsl(122, 45%, 26%)';
-            } else if (World.isBoulder(tx, ty)) {
-              g.fillStyle = 'hsl(0, 0%, 45%)';
-            } else if (World.isRock(tx, ty)) {
-              g.fillStyle = 'hsl(0, 0%, 60%)';
-            } else if (World.isBush(tx, ty)) {
-              g.fillStyle = 'hsl(115, 42%, 32%)';
-            } else if (World.isFlower(tx, ty)) {
-              g.fillStyle = World.flowerColor(tx, ty);
-            } else {
-              // Grass blended toward dirt where foot traffic wore it.
-              g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
-            }
-            g.fillRect((tx - x0) * MINIMAP_SCALE, (ty - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
+    this.minimapOrigin = { x: x0, y: y0 };
+    const g = this.minimapGrass.getContext('2d');
+    if (g) {
+      for (let ty = y0; ty < y0 + MINIMAP_TILES; ty++) {
+        for (let tx = x0; tx < x0 + MINIMAP_TILES; tx++) {
+          if (World.isWater(tx, ty)) {
+            g.fillStyle = '#2a5aaa';
+          } else if (World.isTree(tx, ty)) {
+            // Forests read as dark patches on the minimap.
+            g.fillStyle = 'hsl(122, 45%, 26%)';
+          } else if (World.isBoulder(tx, ty)) {
+            g.fillStyle = 'hsl(0, 0%, 45%)';
+          } else if (World.isRock(tx, ty)) {
+            g.fillStyle = 'hsl(0, 0%, 60%)';
+          } else if (World.isBush(tx, ty)) {
+            g.fillStyle = 'hsl(115, 42%, 32%)';
+          } else if (World.isFlower(tx, ty)) {
+            g.fillStyle = World.flowerColor(tx, ty);
+          } else {
+            // Grass blended toward dirt where foot traffic wore it.
+            g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
           }
+          g.fillRect((tx - x0) * MINIMAP_SCALE, (ty - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
         }
       }
     }
-    const g = this.minimapCtx;
-    g.clearRect(0, 0, MINIMAP_PX, MINIMAP_PX);
-    g.drawImage(this.minimapGrass, 0, 0);
+    const ctx = this.minimapCtx;
+    ctx.clearRect(0, 0, MINIMAP_PX, MINIMAP_PX);
+    ctx.drawImage(this.minimapGrass, 0, 0);
+    const dot = (fx: number, fy: number, r: number, color: string) => {
+      const dx = (fx + 0.5 - x0) * MINIMAP_SCALE;
+      const dy = (fy + 0.5 - y0) * MINIMAP_SCALE;
+      if (dx < -r || dx > MINIMAP_PX + r || dy < -r || dy > MINIMAP_PX + r) return;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(dx, dy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.stroke();
+    };
+    // Placed beds (tan squares) and saplings (light-green dots).
+    for (const b of this.placedBeds) {
+      const bx = (b.x - x0) * MINIMAP_SCALE;
+      const by = (b.y - y0) * MINIMAP_SCALE;
+      if (bx < 0 || bx >= MINIMAP_PX || by < 0 || by >= MINIMAP_PX) continue;
+      ctx.fillStyle = '#d8a05a';
+      ctx.fillRect(bx, by, MINIMAP_SCALE, MINIMAP_SCALE);
+    }
+    for (const [key] of World.saplings) {
+      const [sx, sy] = key.split(',').map(Number);
+      dot(sx, sy, 1.5, '#7dd87d');
+    }
+    // The golden apple, while it is still on the ground.
+    if (!this.goldenAppleTaken) dot(Game.GOLDEN_APPLE_TILE.x, Game.GOLDEN_APPLE_TILE.y, 2, '#e8b923');
+    // Eve (rose) and your child (green), at their rendered
+    // positions so the dots glide while they walk.
+    dot(this.eve.lastRenderTile.x, this.eve.lastRenderTile.y, 3, '#c85a6a');
+    if (this.kid) dot(this.kid.lastRenderTile.x, this.kid.lastRenderTile.y, 2.5, '#3a8a4a');
     // Viewport rectangle (what the main view shows right now).
-    g.strokeStyle = 'rgba(255, 255, 255, 0.85)';
-    g.lineWidth = 1;
-    g.strokeRect(
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(
       (this.viewRect.x / TILE - x0) * MINIMAP_SCALE,
       (this.viewRect.y / TILE - y0) * MINIMAP_SCALE,
       (this.viewRect.w / TILE) * MINIMAP_SCALE,
@@ -2048,12 +2083,12 @@ class Game {
     const p = this.playerPixel();
     const cx = (p.x / TILE - x0) * MINIMAP_SCALE;
     const cy = (p.y / TILE - y0) * MINIMAP_SCALE;
-    g.fillStyle = '#ffffff';
-    g.beginPath();
-    g.arc(cx, cy, 3, 0, Math.PI * 2);
-    g.fill();
-    g.strokeStyle = 'rgba(0, 0, 0, 0.6)';
-    g.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+    ctx.stroke();
   }
 
   /** Paint the world map: every generated chunk as grass (unexplored
