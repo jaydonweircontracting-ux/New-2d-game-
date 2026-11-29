@@ -29,6 +29,13 @@ export class Input {
   /** Held directions, most-recently-pressed last. */
   private held: string[] = [];
 
+  /** Called when a fresh direction press starts — a new tap, or a
+   * switch to a different held direction. (Key auto-repeat and the
+   * touch+pointer double-fire for one press do NOT call it: the
+   * resolved direction didn't change.) The game uses it to step at
+   * once instead of waiting up to a full tick. */
+  onPress: ((dir: Dir) => void) | null = null;
+
   constructor() {
     window.addEventListener('keydown', (e) => {
       const dir = KEY_TO_DIR[e.key.toLowerCase()];
@@ -102,8 +109,10 @@ export class Input {
   }
 
   private press(dir: string): void {
+    const before = this.held.length === 0 ? null : this.held[this.held.length - 1];
     this.held = this.held.filter((d) => d !== dir);
     this.held.push(dir);
+    if (before !== dir) this.onPress?.(DIRS[dir]);
   }
 
   private release(dir: string): void {

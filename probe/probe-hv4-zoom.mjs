@@ -45,7 +45,9 @@ const s0 = await state();
 console.log('initial:', JSON.stringify(s0));
 if (s0.zoom !== 1) fails.push(`initial zoom not 1: ${s0.zoom}`);
 
-// --- Run: keyboard hold right 1300ms -> 2 tiles/tick, expect +3..+5 ---
+// --- Run: keyboard hold right 1300ms -> 2 tiles/tick, expect +4..+8
+// (the press fires a tick at once, then 2/tick; 8 only if the press
+// lands in the same frame as a scheduled tick) ---
 await page.keyboard.down('ArrowRight');
 await page.waitForTimeout(1300);
 await page.keyboard.up('ArrowRight');
@@ -53,7 +55,7 @@ await page.waitForTimeout(200);
 const sRun = await state();
 console.log('after run right 1300ms:', JSON.stringify(sRun.tile));
 const runDx = sRun.tile.x - s0.tile.x;
-if (runDx < 3 || runDx > 5) fails.push(`run moved ${runDx} tiles in 1300ms (expect 3-5 at 2/tick)`);
+if (runDx < 4 || runDx > 8) fails.push(`run moved ${runDx} tiles in 1300ms (expect 4-8 at 2/tick)`);
 
 // --- Idle stability: wait for a tick boundary, sample 2s ---
 const t = (await state()).tick;

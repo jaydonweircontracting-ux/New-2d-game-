@@ -206,6 +206,13 @@ class Game {
     this.updateHud();
     this.wireControls();
 
+    // A fresh direction press steps at once: fire a tick immediately
+    // instead of waiting up to 600ms for the next tick boundary.
+    // Holding still steps on the 600ms tick cadence.
+    this.input.onPress = () => {
+      this.clock.fireNow(() => this.onTick());
+    };
+
     (window as unknown as { __hv: unknown }).__hv = {
       tick: () => this.clock.tick,
       cycle: () => this.clock.cycle,

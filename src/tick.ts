@@ -59,6 +59,19 @@ export class TickClock {
     return Math.min(1, this.acc / TickClock.TICK_MS);
   }
 
+  /**
+   * Fire a tick immediately and restart the phase: the next regular
+   * tick comes a full 600ms later. Used when a fresh direction is
+   * pressed, so the first step happens at once instead of waiting up
+   * to a full tick for the next boundary. The tick counter still
+   * advances by exactly one, so logic stays tick-bound.
+   */
+  fireNow(onTick: () => void): void {
+    this.acc = 0;
+    this.tick += 1;
+    onTick();
+  }
+
   /** Schedule a callback to run after `ticks` ticks from now. */
   static atTick(fromTick: number, ticks: number): number {
     return fromTick + ticks;

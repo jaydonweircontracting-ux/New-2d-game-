@@ -91,11 +91,11 @@ await browser.close();
 
 // --- Verdicts ---
 const fails = [];
-if (sStep.tile.x - s0.tile.x < 1 || sStep.tile.x - s0.tile.x > 2 || sStep.tile.y !== s0.tile.y) fails.push(`one step moved ${sStep.tile.x - s0.tile.x} x in a 700ms hold (expect 1-2: a hold can span two 600ms tick boundaries depending on phase)`);
+if (sStep.tile.x - s0.tile.x < 2 || sStep.tile.x - s0.tile.x > 4 || sStep.tile.y !== s0.tile.y) fails.push(`one step moved ${sStep.tile.x - s0.tile.x} x in a 700ms hold (expect 2-4: the press fires a tick at once (+2 run), and a 700ms hold can span one more scheduled tick)`);
 if (tilesMoved !== 1) fails.push(`tile changed while idle: ${tilesMoved} distinct tiles (snap-back?)`);
 if (spreadX > 1 || spreadY > 1) fails.push(`rendered pixel position not stable while idle: spread x=${spreadX.toFixed(2)} y=${spreadY.toFixed(2)} (snap-back flash)`);
 const touchDx = afterTouch.tile.x - beforeTouch.tile.x;
-if (touchDx < 1 || touchDx > 3) fails.push(`touch dpad moved ${touchDx} tiles in 1300ms (expect 1-3)`);
+if (touchDx < 4 || touchDx > 8) fails.push(`touch dpad moved ${touchDx} tiles in 1300ms (expect 4-8: the press fires a tick at once (+2 run), then 2/tick)`);
 if (errors.length > 0) fails.push('page/console errors: ' + errors.join(' | '));
 
 console.log(fails.length === 0 ? 'PROBE PASS' : 'PROBE FAIL: ' + fails.join(' ; '));

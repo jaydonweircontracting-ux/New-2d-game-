@@ -55,6 +55,6 @@ PASS
     "speed": 1,
     "runMode": false
   },
-  "walkDx": 2,
+  "walkDx": 3,
   "errors": []
 }
