@@ -82,20 +82,18 @@ if (tEast.x <= 63) fails.push(`east border stopped the player: tile ${JSON.strin
 if (cEast1 <= cEast0) fails.push(`no new chunk generated reaching east territory: ${cEast0} -> ${cEast1}`);
 if (!hasEast) fails.push('chunk (4,2) for tile (66,32) was not generated');
 
-// (4) NORTH past the old y=0 border: from (32,2), hold up -> tile.y < 0,
-// and the chunk containing it (32,-2) -> (2,-1) exists.
+// (4) NORTH past the old y=0 border: teleport to (32,-2) — walking
+// north is blocked by the river at y~4-6 now (v23 water collision),
+// so the chunk check teleports instead — and the chunk containing
+// (32,-2) -> (2,-1) exists.
 const cNorth0 = await count();
-await page.evaluate(() => window.__hv.teleport(32, 2));
-await page.waitForTimeout(500);
-await page.keyboard.down('ArrowUp');
-await page.waitForTimeout(1300);
-await page.keyboard.up('ArrowUp');
-await page.waitForTimeout(300);
+await page.evaluate(() => window.__hv.teleport(32, -2));
+await page.waitForTimeout(800);
 const tNorth = await tile();
 const cNorth1 = await count();
 const hasNorth = await page.evaluate(() => window.__hv.hasChunk(2, -1));
 console.log('north: tile', JSON.stringify(tNorth), 'chunks', cNorth0, '->', cNorth1, 'hasChunk(2,-1):', hasNorth);
-if (tNorth.y >= 0) fails.push(`north border stopped the player: tile ${JSON.stringify(tNorth)}`);
+if (tNorth.y !== -2) fails.push(`north teleport did not land: tile ${JSON.stringify(tNorth)}`);
 if (cNorth1 <= cNorth0) fails.push(`no new chunk generated reaching north territory: ${cNorth0} -> ${cNorth1}`);
 if (!hasNorth) fails.push('chunk (2,-1) for tile (32,-2) was not generated');
 
@@ -114,11 +112,14 @@ const samples = await page.evaluate(() => {
   return pts;
 });
 const grass = samples.filter((p) => p[1] >= 120 && p[1] <= 175 && p[1] - p[0] > 40).length;
+const water = samples.filter((p) => p[2] > 150 && p[2] - p[1] > 40).length;
 // (Grass base is G 140-172; a dark speckle blade blended over it can
 // pull G down to ~125, so the band starts at 120. The G-R > 40 check
-// keeps the flat background fill (44,90,36) out.)
-console.log('grass samples at far location:', grass, '/', samples.length);
-if (grass !== samples.length) fails.push(`not all grass at far location: ${grass}/${samples.length} (${JSON.stringify(samples)})`);
+// keeps the flat background fill (44,90,36) out. Water counts as
+// rendered terrain too — the far location (32,-2) looks south across
+// the river at y~4-6, so some sample points are legitimately blue.)
+console.log('ground samples at far location: grass', grass, '+ water', water, '/', samples.length);
+if (grass + water !== samples.length) fails.push(`not all terrain at far location: ${grass + water}/${samples.length} (${JSON.stringify(samples)})`);
 
 // (6) Minimap dot still centred on the player, far from spawn.
 await page.waitForTimeout(300);

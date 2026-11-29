@@ -551,9 +551,11 @@ class Game {
         const nx = this.tile.x + dir.x;
         const ny = this.tile.y + dir.y;
         if (Math.abs(nx) > 1000000 || Math.abs(ny) > 1000000) break;
-        // Deep water (the ocean) blocks movement — no swimming yet.
-        // Rivers are shallow: you walk straight through them.
-        if (World.isOcean(nx, ny)) break;
+        // All water blocks movement — the ocean is deep, and rivers
+        // are real barriers now (no swimming, no bridges or fords
+        // yet). Stepping into a water tile breaks the step loop, so
+        // the player stops at the last land tile.
+        if (World.isWater(nx, ny)) break;
         this.world.ensureTile(nx, ny);
         this.tile = { x: nx, y: ny };
         moved = true;

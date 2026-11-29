@@ -1,15 +1,20 @@
 // Hollowvale v20 probe — 390x844.
-// Water: rivers and an ocean on the west side.
+// Water: rivers and an ocean on the west side. All water blocks
+// movement now (v23): the ocean is deep and rivers are real barriers
+// (no swimming, no bridges or fords yet). Rivers run east-west, one
+// every 64 tiles of latitude, so the land bands between them are wide.
 // Proves: (1) the ocean is west — teleporting to (-20, 32) puts the
 // player on water (blue canvas pixels, isOcean true); (2) spawn is dry
 // land (grass, isWater false); (3) a river runs near spawn — the first
 // water tile north of spawn at x=32 is a river, not ocean, and the
 // ground there is blue; (4) the ocean blocks movement — holding west
 // into it from the last land tile leaves the player in place, facing
-// the water; (5) rivers are shallow — holding north from just south
-// of the river carries the player straight through it; (6) the minimap
-// shows the ocean blue near the coast; (7) the world map shows water
-// blue; (8) 0 errors.
+// the water; (5) rivers block too — holding north into the river from
+// just south of it stops the player at the bank, facing the river;
+// (6) rivers are spread out — the land band between the river north
+// of spawn and the river south of it is at least 45 tiles wide;
+// (7) the minimap shows the ocean blue near the coast; (8) the world
+// map shows water blue; (9) 0 errors.
 //
 // Water pixels: B > 150 and B - G > 40. Grass is G 120-175, B ~40.
 import { createRequire } from 'module';
@@ -86,7 +91,7 @@ const riverY = await page.evaluate(() => {
   return null;
 });
 console.log('river band at x=32, first water tile north of spawn: y =', riverY);
-if (riverY === null || riverY > 28 || riverY < 4) fails.push(`no river found near spawn (first water tile north: ${riverY})`);
+if (riverY === null || riverY > 12 || riverY < 0) fails.push(`no river found near spawn (first water tile north: ${riverY})`);
 if (riverY !== null) {
   await page.evaluate((y) => window.__hv.teleport(32, y), riverY);
   await page.waitForTimeout(600);
@@ -119,7 +124,8 @@ else {
   if (facing.x !== -1 || facing.y !== 0) fails.push(`facing did not turn west at the coast: ${JSON.stringify(facing)}`);
 }
 
-// (5) Rivers are shallow: walk north straight through the river.
+// (5) Rivers block: holding north into the river from just south of
+// it stops the player at the bank, facing the river.
 if (riverY !== null) {
   await page.evaluate((y) => window.__hv.teleport(32, y + 2), riverY);
   await page.waitForTimeout(500);
@@ -127,9 +133,26 @@ if (riverY !== null) {
   await page.waitForTimeout(1300);
   await page.keyboard.up('ArrowUp');
   await page.waitForTimeout(300);
-  const crossed = await tile();
-  console.log('river crossing: start y =', riverY + 2, '-> end', JSON.stringify(crossed));
-  if (crossed.y >= riverY - 1) fails.push(`river blocked the player: ended at ${JSON.stringify(crossed)}, river band at y=${riverY}`);
+  const blocked = await tile();
+  const facing = await page.evaluate(() => window.__hv.facing());
+  console.log('river blocking: start y =', riverY + 2, '-> end', JSON.stringify(blocked), 'facing:', JSON.stringify(facing));
+  if (blocked.y !== riverY + 1) fails.push(`river did not block: player ended at ${JSON.stringify(blocked)}, river band at y=${riverY}`);
+  if (facing.x !== 0 || facing.y !== -1) fails.push(`facing did not turn north at the river: ${JSON.stringify(facing)}`);
+  if (await isWater(blocked.x, blocked.y)) fails.push(`player stopped ON water: ${JSON.stringify(blocked)}`);
+}
+
+// (6) Rivers are spread out: the land band between the river north
+// of spawn and the river south of it is wide.
+if (riverY !== null) {
+  const riverSouth = await page.evaluate(() => {
+    for (let y = 33; y < 200; y++) {
+      if (window.__hv.isWater(32, y) && !window.__hv.isOcean(32, y)) return y;
+    }
+    return null;
+  });
+  console.log('river south of spawn at x=32: y =', riverSouth, '-> land band', riverSouth !== null ? riverSouth - riverY : null, 'tiles');
+  if (riverSouth === null) fails.push('no river found south of spawn');
+  else if (riverSouth - riverY < 45) fails.push(`rivers too close together: land band only ${riverSouth - riverY} tiles (expect >= 45)`);
 }
 
 // (6) Minimap shows the ocean blue near the coast.

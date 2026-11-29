@@ -88,13 +88,15 @@ export class World {
   }
 
   /**
-   * Rivers run east-west, one every 36 tiles of latitude, winding
-   * toward the ocean. Shallow: you walk straight through them.
+   * Rivers run east-west, one every 64 tiles of latitude, winding
+   * toward the ocean. Deep enough to block: you cannot walk across
+   * (no bridges or fords yet) — they are real barriers, and the wide
+   * 64-tile bands between them are open land.
    */
   static isRiver(tx: number, ty: number): boolean {
-    const k0 = Math.round((ty - 12) / 36);
+    const k0 = Math.round(ty / 64);
     for (let k = k0 - 1; k <= k0 + 1; k++) {
-      const center = 12 + 36 * k + 6 * Math.sin(tx * 0.045 + k * 2.1) + 3 * Math.sin(tx * 0.11 + k * 1.3);
+      const center = 64 * k + 6 * Math.sin(tx * 0.045 + k * 2.1) + 3 * Math.sin(tx * 0.11 + k * 1.3);
       if (Math.abs(ty - center) < 1.2) return true;
     }
     return false;
