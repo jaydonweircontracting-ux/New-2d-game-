@@ -10,6 +10,9 @@ export const TILE = 32;
 /** Tiles per chunk edge. */
 export const CHUNK_TILES = 16;
 
+/** Foot traffic: passes over one tile before it is fully dirt. */
+export const DIRT_WEAR_FULL = 10;
+
 export interface Chunk {
   cx: number;
   cy: number;
@@ -18,6 +21,37 @@ export interface Chunk {
 export class World {
   /** Generated chunks, keyed "cx,cy". */
   private chunks = new Map<string, Chunk>();
+  /** Foot traffic: passes over each tile, keyed "tx,ty". Walking the
+   * same tiles wears the grass into a dirt path (see landColor). */
+  private wear = new Map<string, number>();
+
+  /** Passes the player has made over tile (tx, ty). */
+  wearAt(tx: number, ty: number): number {
+    return this.wear.get(tx + ',' + ty) ?? 0;
+  }
+
+  /** Record one pass over tile (tx, ty). Capped so values stay small. */
+  addWear(tx: number, ty: number): void {
+    const k = tx + ',' + ty;
+    this.wear.set(k, Math.min((this.wear.get(k) ?? 0) + 1, 50));
+  }
+
+  /** 0..1: how far tile (tx, ty) has worn from grass toward dirt. */
+  wearFraction(tx: number, ty: number): number {
+    return Math.min(this.wearAt(tx, ty) / DIRT_WEAR_FULL, 1);
+  }
+
+  /** Land colour for a tile: grass green blended toward dirt brown
+   * as foot traffic wears it (hue 108 -> 30, sat 46 -> 40), keeping
+   * the per-tile lightness whisper so a path is not flat. */
+  static landColor(tx: number, ty: number, wearF: number): string {
+    const v = World.hash(tx, ty);
+    const light = 42 + Math.floor(v * 8) - 4 + Math.round(2 * wearF); // 38..46, +2 dirt
+    if (wearF <= 0) return `hsl(108, 46%, ${light}%)`;
+    const hue = Math.round(108 - 78 * wearF);
+    const sat = Math.round(46 - 6 * wearF);
+    return `hsl(${hue}, ${sat}%, ${light}%)`;
+  }
 
   /** Chunk coords containing tile (tx, ty). Floor division, so negative tiles work. */
   static chunkFor(tx: number, ty: number): { cx: number; cy: number } {
@@ -133,12 +167,14 @@ export class World {
           ctx.fillRect(px, py, TILE, TILE);
           continue;
         }
-        // Base grass with a ±4% lightness whisper.
-        const light = 42 + Math.floor(v * 8) - 4; // 38..46
-        ctx.fillStyle = `hsl(108, 46%, ${light}%)`;
+        // Base grass with a ±4% lightness whisper, blended toward
+        // dirt brown where foot traffic has worn the tile.
+        const wearF = this.wearFraction(tx, ty);
+        ctx.fillStyle = World.landColor(tx, ty, wearF);
         ctx.fillRect(px, py, TILE, TILE);
-        // One or two darker blades of grass on some tiles.
-        if (v > 0.72) {
+        // One or two darker blades of grass on some tiles — they
+        // thin out as the dirt takes over (gone past half-worn).
+        if (v > 0.72 && wearF < 0.5) {
           ctx.fillStyle = 'rgba(0, 60, 0, 0.18)';
           const ox = Math.floor(World.hash(tx + 1000, ty) * 26) + 2;
           const oy = Math.floor(World.hash(tx, ty + 1000) * 26) + 2;

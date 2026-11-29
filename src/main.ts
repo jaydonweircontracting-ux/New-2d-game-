@@ -248,6 +248,7 @@ class Game {
       hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
       isWater: (x: number, y: number) => World.isWater(x, y),
       isOcean: (x: number, y: number) => World.isOcean(x, y),
+      wearAt: (x: number, y: number) => this.world.wearAt(x, y),
       mapView: () => ({ scale: this.mapScale, centerX: this.mapCenter.x, centerY: this.mapCenter.y }),
       name: () => this.name,
       hp: () => this.hp,
@@ -420,9 +421,8 @@ class Game {
             if (World.isWater(tx, ty)) {
               g.fillStyle = '#2a5aaa';
             } else {
-              const v = World.hash(tx, ty);
-              const light = 42 + Math.floor(v * 8) - 4;
-              g.fillStyle = `hsl(108, 46%, ${light}%)`;
+              // Grass blended toward dirt where foot traffic wore it.
+              g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
             }
             g.fillRect((tx - x0) * MINIMAP_SCALE, (ty - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
           }
@@ -487,9 +487,8 @@ class Game {
         if (World.isWater(tx, ty)) {
           g.fillStyle = '#2a5aaa';
         } else {
-          const v = World.hash(tx, ty);
-          const light = 42 + Math.floor(v * 8) - 4;
-          g.fillStyle = `hsl(108, 46%, ${light}%)`;
+          // Grass blended toward dirt where foot traffic wore it.
+          g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
         }
         const p = toPx(tx, ty);
         // +0.5 overlap so fractional tile sizes leave no dark seams.
@@ -558,6 +557,10 @@ class Game {
         if (World.isWater(nx, ny)) break;
         this.world.ensureTile(nx, ny);
         this.tile = { x: nx, y: ny };
+        // Foot traffic: every tile stepped on wears toward dirt.
+        // (Inside the loop, so run speed wears both tiles of a
+        // 2-tile step, not just the landing tile.)
+        this.world.addWear(nx, ny);
         moved = true;
       }
       if (moved) {
