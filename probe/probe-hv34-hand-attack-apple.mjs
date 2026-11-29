@@ -146,7 +146,8 @@ if (!(applePx[0] > 200 && applePx[1] > 150 && applePx[1] - applePx[2] > 80)) {
   fails.push(`the golden apple should read gold on the ground, got ${JSON.stringify(applePx)}`);
 }
 // Walk onto it to pick it up.
-await page.evaluate(() => window.__hv.teleport(34, 32));
+const appleTile = await page.evaluate(() => window.__hv.goldenAppleTile());
+await page.evaluate(([tx, ty]) => window.__hv.teleport(tx, ty), [appleTile.x, appleTile.y]);
 await page.waitForTimeout(800);
 const picked = await page.evaluate(() => ({
   taken: window.__hv.goldenAppleTaken(),

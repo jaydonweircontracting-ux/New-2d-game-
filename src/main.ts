@@ -174,9 +174,9 @@ class Game {
   private hunger = 100;
   private thirst = 100;
   /** The one golden apple: it lies on the ground by the spawn
-   * (tile (34, 32), just past Eve) until you pick it up. Once
+   * (tile (34, 33), just east of Eve) until you pick it up. Once
    * taken it is gone for good — there is only one. */
-  private static readonly GOLDEN_APPLE_TILE: Vec = { x: 34, y: 32 };
+  private static readonly GOLDEN_APPLE_TILE: Vec = { x: 34, y: 33 };
   private goldenAppleTaken = false;
   /** Bag contents — stacks of real items (wood from chopping trees). */
   private items: ItemStack[] = [];
@@ -446,10 +446,15 @@ class Game {
   /** Place Eve beside the player: the nearest walkable tile next to
    * spawn (not water, tree or boulder). */
   private placeEve(): void {
+    // Eve spawns beside you — diagonally southeast first, so she
+    // does not stand in the way of the eastward path out of the
+    // spawn (she has collision now, and a person standing directly
+    // east of you would block every step out of the spawn).
     const spots = [
-      { x: SPAWN.x + 1, y: SPAWN.y }, { x: SPAWN.x - 1, y: SPAWN.y },
-      { x: SPAWN.x, y: SPAWN.y + 1 }, { x: SPAWN.x, y: SPAWN.y - 1 },
       { x: SPAWN.x + 1, y: SPAWN.y + 1 }, { x: SPAWN.x - 1, y: SPAWN.y + 1 },
+      { x: SPAWN.x + 1, y: SPAWN.y - 1 }, { x: SPAWN.x - 1, y: SPAWN.y - 1 },
+      { x: SPAWN.x, y: SPAWN.y + 1 }, { x: SPAWN.x, y: SPAWN.y - 1 },
+      { x: SPAWN.x + 1, y: SPAWN.y }, { x: SPAWN.x - 1, y: SPAWN.y },
     ];
     for (const s of spots) {
       if (!World.isWater(s.x, s.y) && !World.isTree(s.x, s.y) && !World.isBoulder(s.x, s.y)) {
@@ -1364,6 +1369,10 @@ class Game {
         // grass tufts do not).
         if (World.isTree(nx, ny)) break;
         if (World.isBoulder(nx, ny)) break;
+        // Eve blocks too — she is a person, not a tile you walk
+        // through. You stop at the tile next to her, facing her
+        // (the facing was already set above), and tap her to talk.
+        if (nx === this.eve.tile.x && ny === this.eve.tile.y) break;
         this.world.ensureTile(nx, ny);
         this.tile = { x: nx, y: ny };
         // Foot traffic: every tile stepped on wears toward dirt.

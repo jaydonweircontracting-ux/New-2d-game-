@@ -1,7 +1,7 @@
 PASS
 {
-  "movedMs": 97,
-  "dpadMs": 32,
+  "movedMs": 99,
+  "dpadMs": 48,
   "holdDx": 6,
   "errors": []
 }

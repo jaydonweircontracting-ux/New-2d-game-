@@ -1,0 +1,100 @@
+// Hollowvale v36 probe — 390x844, ?testmode=1 (seed 0).
+// Eve has collision, and tapping her opens her dialogue.
+// Proves: (1) Eve blocks movement — standing west of her and
+// holding right for 2s leaves you on the same tile (you do not
+// walk through her), and you end up facing east, toward her;
+// running at her from 2 tiles away stops you on the tile next to
+// her; (2) tapping Eve's tile opens her dialogue (favor 5 -> 6)
+// and the corner badge reads "♥ 6/10"; (3) 0 errors.
+import { createRequire } from 'module';
+const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
+const { chromium } = require('playwright-core');
+import { writeFileSync } from 'fs';
+
+const BASE = process.env.HV_URL || 'http://localhost:8902/?testmode=1';
+const OUT = new URL('./', import.meta.url).pathname;
+
+const errors = [];
+const browser = await chromium.launch({
+  executablePath: '/home/hatch/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  headless: true,
+  args: ['--no-sandbox'],
+});
+const page = await browser.newPage({
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+});
+page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+page.on('console', (m) => {
+  if (m.type() === 'error') errors.push('console: ' + m.text());
+});
+
+await page.goto(BASE, { waitUntil: 'load' });
+await page.waitForFunction(() => window.__hv && document.querySelector('#game'), null, { timeout: 10000 });
+await page.waitForTimeout(500);
+
+const fails = [];
+const eveTile = await page.evaluate(() => window.__hv.eve().tile);
+console.log('eve tile:', JSON.stringify(eveTile));
+if (eveTile.x !== 33 || eveTile.y !== 33) fails.push(`Eve should spawn at (33, 33), got ${JSON.stringify(eveTile)}`);
+
+// (1) Eve blocks: stand west of her (32, 33), hold right 2s.
+await page.evaluate(() => window.__hv.teleport(32, 33));
+await page.waitForTimeout(600);
+const before = await page.evaluate(() => window.__hv.tile());
+await page.keyboard.down('ArrowRight');
+await page.waitForTimeout(2000);
+await page.keyboard.up('ArrowRight');
+const after = await page.evaluate(() => ({ tile: window.__hv.tile(), facing: window.__hv.facing() }));
+console.log('before:', JSON.stringify(before), 'after holding right 2s:', JSON.stringify(after));
+if (after.tile.x !== before.x || after.tile.y !== before.y) {
+  fails.push(`Eve should block you — you moved from ${JSON.stringify(before)} to ${JSON.stringify(after.tile)}`);
+}
+if (after.facing.x !== 1 || after.facing.y !== 0) {
+  fails.push(`you should end up facing east, toward Eve: ${JSON.stringify(after.facing)}`);
+}
+
+// Running at her from 2 tiles away stops on the tile next to her.
+await page.evaluate(() => window.__hv.teleport(31, 33));
+await page.waitForTimeout(600);
+await page.keyboard.down('ArrowRight');
+await page.waitForTimeout(2000);
+await page.keyboard.up('ArrowRight');
+const ran = await page.evaluate(() => window.__hv.tile());
+console.log('after running east from (31, 33):', JSON.stringify(ran));
+if (ran.x !== 32 || ran.y !== 33) {
+  fails.push(`running at Eve should stop you on the tile next to her (32, 33), got ${JSON.stringify(ran)}`);
+}
+
+// (2) Tapping Eve opens her dialogue so you can talk.
+const evePos = await page.evaluate(() => {
+  const p = window.__hv.pixel();
+  const e = window.__hv.eve();
+  return {
+    x: 195 + ((e.tile.x + 0.5) * 32 - p.x) * window.__hv.zoom(),
+    y: 422 + ((e.tile.y + 0.5) * 32 - p.y) * window.__hv.zoom(),
+  };
+});
+await page.touchscreen.tap(evePos.x, evePos.y);
+await page.waitForTimeout(400);
+const talk = await page.evaluate(() => ({
+  open: !document.querySelector('#eve-panel').hidden,
+  name: document.querySelector('#eve-name')?.textContent,
+  badge: document.querySelector('#eve-favor-badge')?.textContent,
+  favor: window.__hv.eve().favor,
+}));
+console.log('talk:', JSON.stringify(talk));
+if (!talk.open) fails.push('tapping Eve should open her dialogue');
+if (talk.name !== 'Eve · Companion') fails.push(`the dialogue name is wrong: ${JSON.stringify(talk.name)}`);
+if (talk.favor !== 6) fails.push(`talking to Eve should raise her favor 5 -> 6, got ${talk.favor}`);
+if (talk.badge !== '♥ 6/10') fails.push(`the corner badge should read "♥ 6/10", got ${JSON.stringify(talk.badge)}`);
+await page.screenshot({ path: OUT + 'hv35-eve-dialogue.png' });
+
+await browser.close();
+if (errors.length > 0) fails.push('page/console errors: ' + errors.join(' | '));
+
+console.log(fails.length === 0 ? 'PROBE PASS' : 'PROBE FAIL: ' + fails.join(' ; '));
+writeFileSync(OUT + 'hv35-probe-result.txt', (fails.length === 0 ? 'PASS' : 'FAIL: ' + fails.join(' ; ')) + '\n' + JSON.stringify({ errors }, null, 2));
+process.exit(fails.length === 0 ? 0 : 1);
