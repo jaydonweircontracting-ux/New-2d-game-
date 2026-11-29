@@ -34,8 +34,7 @@
       #dpad button.held { background: rgba(255, 255, 255, 0.45); }
       #dpad .spacer { visibility: hidden; }
       #zoom {
-        position: fixed; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
-        display: flex; flex-direction: column; gap: 8px; z-index: 10;
+        display: flex; flex-direction: column; gap: 8px;
       }
       #zoom button {
         width: 44px; height: 44px;
@@ -45,15 +44,81 @@
         -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
       }
       #zoom button:active { background: rgba(255, 255, 255, 0.45); }
+      #controls {
+        position: fixed; top: max(8px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+        display: flex; flex-direction: column; gap: 12px; z-index: 10;
+      }
+      #menubtns {
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      #menubtns button {
+        width: 44px; height: 44px;
+        background: rgba(255, 255, 255, 0.22); border: 2px solid rgba(255, 255, 255, 0.55);
+        border-radius: 12px; color: #fff; font-size: 20px; line-height: 1;
+        touch-action: none; padding: 0; cursor: pointer;
+        -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+      }
+      #menubtns button:active { background: rgba(255, 255, 255, 0.45); }
+      #minimap {
+        position: fixed; right: max(10px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
+        width: 128px; height: 128px; z-index: 10;
+        border: 2px solid rgba(255, 255, 255, 0.55); border-radius: 10px;
+        background: #2c5a24;
+      }
+      #overlay {
+        position: fixed; inset: 0; z-index: 20;
+        background: rgba(0, 0, 0, 0.55);
+        display: flex; align-items: center; justify-content: center;
+      }
+      #overlay[hidden] { display: none; }
+      .panel {
+        background: rgba(18, 46, 20, 0.96);
+        border: 2px solid rgba(255, 255, 255, 0.4); border-radius: 14px;
+        padding: 20px; min-width: 240px; max-width: 86vw;
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      .panel[hidden] { display: none; }
+      .panel h1 {
+        margin: 0 0 6px; color: #fff; font-size: 18px; letter-spacing: 0.12em;
+        text-align: center; font-weight: 600;
+      }
+      .panel button {
+        background: rgba(255, 255, 255, 0.16); border: 2px solid rgba(255, 255, 255, 0.45);
+        border-radius: 10px; color: #fff; font-size: 16px; padding: 12px 16px;
+        cursor: pointer; text-align: center;
+        -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+      }
+      .panel button:active { background: rgba(255, 255, 255, 0.35); }
     </style>
-    <script type="module" crossorigin src="./assets/index-DbSjwSDi.js"></script>
+    <script type="module" crossorigin src="./assets/index-EFf5ny__.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
     <div id="tick-readout">HOLLOWVALE · tick 0 · tile (32, 32)</div>
-    <div id="zoom">
-      <button data-zoom="in" aria-label="Zoom in">+</button>
-      <button data-zoom="out" aria-label="Zoom out">−</button>
+    <div id="controls">
+      <div id="zoom">
+        <button data-zoom="in" aria-label="Zoom in">+</button>
+        <button data-zoom="out" aria-label="Zoom out">−</button>
+      </div>
+      <div id="menubtns">
+        <button data-panel="menu" aria-label="Menu">☰</button>
+        <button data-panel="options" aria-label="Options">⚙</button>
+      </div>
+    </div>
+    <canvas id="minimap" width="128" height="128"></canvas>
+    <div id="overlay" hidden>
+      <div id="menu-panel" class="panel">
+        <h1>HOLLOWVALE</h1>
+        <button id="menu-resume">Resume</button>
+        <button id="menu-options">Options</button>
+      </div>
+      <div id="options-panel" class="panel" hidden>
+        <h1>OPTIONS</h1>
+        <button id="opt-speed">Movement: Run (2/tick)</button>
+        <button id="opt-minimap">Minimap: On</button>
+        <button id="opt-readout">Tick readout: On</button>
+        <button id="opt-back">Back</button>
+      </div>
     </div>
     <div id="dpad">
       <span class="spacer"></span><button data-dir="up" aria-label="Up">▲</button><span class="spacer"></span>
