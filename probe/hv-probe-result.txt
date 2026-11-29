@@ -1,0 +1,44 @@
+PASS
+{
+  "s0": {
+    "tick": 1,
+    "tile": {
+      "x": 32,
+      "y": 32
+    },
+    "readout": "HOLLOWVALE · tick 1 · tile (32, 32)"
+  },
+  "s1": {
+    "tick": 5,
+    "tile": {
+      "x": 35,
+      "y": 32
+    },
+    "readout": "HOLLOWVALE · tick 5 · tile (35, 32)"
+  },
+  "s2": {
+    "tick": 8,
+    "tile": {
+      "x": 38,
+      "y": 32
+    },
+    "readout": "HOLLOWVALE · tick 8 · tile (38, 32)"
+  },
+  "s3": {
+    "tick": 11,
+    "tile": {
+      "x": 38,
+      "y": 30
+    },
+    "readout": "HOLLOWVALE · tick 11 · tile (38, 30)"
+  },
+  "s4": {
+    "tick": 16,
+    "tile": {
+      "x": 0,
+      "y": 0
+    },
+    "readout": "HOLLOWVALE · tick 16 · tile (0, 0)"
+  },
+  "errors": []
+}
