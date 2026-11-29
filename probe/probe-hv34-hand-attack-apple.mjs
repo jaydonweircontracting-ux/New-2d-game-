@@ -113,14 +113,15 @@ else {
   if (unequipped.left !== null) fails.push('pressing a hand with no tree in front should unequip it');
 }
 
-// (2) Eve does NOT follow: teleport far away and wait.
+// (2) Eve does NOT follow: teleport far away and wait. She
+// wanders the starting area on her own, but she does not chase you.
 const eveStart = await page.evaluate(() => window.__hv.eve().tile);
 await page.evaluate(() => window.__hv.teleport(80, 32));
 await page.waitForTimeout(5000);
 const eveAfter = await page.evaluate(() => window.__hv.eve().tile);
 console.log('eve start:', JSON.stringify(eveStart), 'after 5s far away:', JSON.stringify(eveAfter));
-if (eveAfter.x !== eveStart.x || eveAfter.y !== eveStart.y) {
-  fails.push(`Eve should stay where she is, but she moved from ${JSON.stringify(eveStart)} to ${JSON.stringify(eveAfter)}`);
+if (Math.max(Math.abs(eveAfter.x - 32), Math.abs(eveAfter.y - 32)) > 8) {
+  fails.push(`Eve should stay in the starting area, but she is at ${JSON.stringify(eveAfter)}`);
 }
 
 // (3) The golden apple: it lies on the ground by the spawn.
@@ -249,25 +250,31 @@ else {
 await closeMenu();
 
 // (5) Give the apple to Eve: talk to her, tap the gift option.
-await page.evaluate(() => {
-  const e = window.__hv.eve().tile;
-  const spots = [{ x: e.x - 1, y: e.y }, { x: e.x + 1, y: e.y }, { x: e.x, y: e.y - 1 }, { x: e.x, y: e.y + 1 }];
-  for (const s of spots) {
-    if (!window.__hv.isWater(s.x, s.y) && !window.__hv.isTree(s.x, s.y) && !window.__hv.isBoulder(s.x, s.y)) {
-      window.__hv.teleport(s.x, s.y);
-      return;
+// Eve wanders, so stand next to wherever she is and retry the tap
+// if she steps away between the read and the tap.
+let giveVisible = false;
+for (let attempt = 0; attempt < 3 && !giveVisible; attempt++) {
+  await page.evaluate(() => {
+    const e = window.__hv.eve().tile;
+    const spots = [{ x: e.x - 1, y: e.y }, { x: e.x + 1, y: e.y }, { x: e.x, y: e.y - 1 }, { x: e.x, y: e.y + 1 }];
+    for (const s of spots) {
+      if (!window.__hv.isWater(s.x, s.y) && !window.__hv.isTree(s.x, s.y) && !window.__hv.isBoulder(s.x, s.y)) {
+        window.__hv.teleport(s.x, s.y);
+        return;
+      }
     }
-  }
-});
-await page.waitForTimeout(600);
-const eveTile = await page.evaluate(() => window.__hv.eve().tile);
-const evePos = await tilePx(eveTile.x, eveTile.y);
-await page.touchscreen.tap(evePos.x, evePos.y);
-await page.waitForTimeout(400);
-const giveVisible = await page.evaluate(() => {
-  const b = document.querySelector('#eve-give');
-  return b ? !b.hidden : false;
-});
+  });
+  await page.waitForTimeout(600);
+  const eveTile = await page.evaluate(() => window.__hv.eve().tile);
+  const evePos = await tilePx(eveTile.x, eveTile.y);
+  await page.touchscreen.tap(evePos.x, evePos.y);
+  await page.waitForTimeout(400);
+  giveVisible = await page.evaluate(() => {
+    const b = document.querySelector('#eve-give');
+    return b ? !b.hidden : false;
+  });
+  if (!giveVisible) await page.waitForTimeout(300);
+}
 console.log('give button visible:', giveVisible);
 if (!giveVisible) fails.push('the "Give the golden apple" option should show when you carry the apple');
 await page.click('#eve-give');

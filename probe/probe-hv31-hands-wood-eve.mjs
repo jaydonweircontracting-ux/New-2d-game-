@@ -67,16 +67,18 @@ const eve0 = await page.evaluate(() => window.__hv.eve());
 const player0 = await page.evaluate(() => window.__hv.tile());
 console.log('eve:', JSON.stringify(eve0), 'player:', JSON.stringify(player0));
 const eveDist0 = Math.max(Math.abs(eve0.tile.x - player0.x), Math.abs(eve0.tile.y - player0.y));
-if (eveDist0 !== 1) fails.push(`Eve did not spawn beside the player (distance ${eveDist0})`);
+if (eveDist0 > 2) fails.push(`Eve did not spawn beside the player (distance ${eveDist0})`);
 if (eve0.favor !== 5) fails.push(`Eve's favor should start at 5, got ${eve0.favor}`);
-// Eve's dress: a rose pixel at her tile (centre + 10px down, the dress).
+// Eve's dress: a rose pixel at her rendered position (centre + 10px
+// down, the dress). Use her render position, not her logical tile —
+// she walks now, so she may be gliding between tiles.
 const evePixel = await page.evaluate(() => {
   const c = document.querySelector('#game');
   const p = window.__hv.pixel();
-  const e = window.__hv.eve();
+  const r = window.__hv.eveRender();
   const dpr = window.devicePixelRatio || 1;
-  const x = Math.floor(c.width / 2 + ((e.tile.x + 0.5) * 32 - p.x) * dpr);
-  const y = Math.floor(c.height / 2 + ((e.tile.y + 0.5) * 32 + 10 - p.y) * dpr);
+  const x = Math.floor(c.width / 2 + ((r.x + 0.5) * 32 - p.x) * dpr);
+  const y = Math.floor(c.height / 2 + ((r.y + 0.5) * 32 + 10 - p.y) * dpr);
   const d = c.getContext('2d').getImageData(x, y, 1, 1).data;
   return [d[0], d[1], d[2]];
 });
@@ -85,15 +87,16 @@ if (!(evePixel[0] > 150 && evePixel[0] - evePixel[2] > 50)) {
   fails.push(`Eve's dress is not rose at her tile: ${JSON.stringify(evePixel)}`);
 }
 
-// Eve stays put: teleport the player away and wait — she should
-// still be at her spawn tile (she no longer follows).
+// Eve walks the starting area now (she no longer stands still):
+// teleport the player away and wait — she should still be within
+// 8 tiles of the spawn.
 const eveStart = await page.evaluate(() => window.__hv.eve().tile);
 await page.evaluate(() => window.__hv.teleport(50, 32));
 await page.waitForTimeout(5000);
 const eveAfter = await page.evaluate(() => window.__hv.eve().tile);
 console.log('eve start:', JSON.stringify(eveStart), 'after 5s:', JSON.stringify(eveAfter));
-if (eveAfter.x !== eveStart.x || eveAfter.y !== eveStart.y) {
-  fails.push(`Eve should stay where she is, but she moved from ${JSON.stringify(eveStart)} to ${JSON.stringify(eveAfter)}`);
+if (Math.max(Math.abs(eveAfter.x - 32), Math.abs(eveAfter.y - 32)) > 8) {
+  fails.push(`Eve should stay in the starting area, but she is at ${JSON.stringify(eveAfter)}`);
 }
 // Walk the player back near spawn for the chopping test.
 await page.evaluate(() => window.__hv.teleport(32, 32));

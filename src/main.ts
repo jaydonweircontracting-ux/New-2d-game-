@@ -132,16 +132,26 @@ interface Npc {
 
 /** Your child with Eve: born when you spend the night with her at
  * 10 hearts with a bed placed. Grows from Child to Teen to Adult
- * as the in-game ticks pass (one stage per KID_GROW_TICKS). */
+ * as the in-game ticks pass (one stage per KID_GROW_TICKS). Walks
+ * the starting area like Eve does. */
 interface Kid {
   name: string;
   tile: { x: number; y: number };
   bornTick: number;
+  prevTile: { x: number; y: number };
+  lastRenderTile: { x: number; y: number };
+  facing: { x: number; y: number };
+  wanderTarget: { x: number; y: number } | null;
+  wanderPauseUntil: number;
 }
 
 /** Ticks per growth stage (600 ticks = 360s = 6 real minutes at
  * 600ms/tick). Child 0–599, Teen 600–1199, Adult 1200+. */
 const KID_GROW_TICKS = 600;
+
+/** The starting area Eve and your child wander in (8 tiles around
+ * the spawn). They stay inside it, so they are always nearby. */
+const WANDER_RADIUS = 8;
 
 const KID_NAMES = ['Rowan', 'Ash', 'Willow', 'Sage', 'Briar', 'Fern', 'Juniper', 'Wren'];
 
@@ -220,9 +230,9 @@ class Game {
   private hands: { left: ItemStack | null; right: ItemStack | null } = { left: null, right: null };
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
-    facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0,
+    facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
   };
   /** Eve's lines when you talk to her — she cycles through them. */
   private eveLine = 0;
@@ -406,7 +416,11 @@ class Game {
     const tile = this.findFreeTileNear(this.eve.tile);
     if (!tile) return false;
     const name = KID_NAMES[Math.floor(Math.random() * KID_NAMES.length)];
-    this.kid = { name, tile, bornTick: this.clock.tick };
+    this.kid = {
+      name, tile, bornTick: this.clock.tick,
+      prevTile: { ...tile }, lastRenderTile: { ...tile },
+      facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
+    };
     this.npcs.push({
       id: 'kid', name, title: 'Your child',
       detail: 'Your child with Eve. Born by the bed you placed.',
@@ -448,6 +462,73 @@ class Game {
     setText('kid-greeting', line);
     this.showOverlayPanel('kid');
     return true;
+  }
+
+  /** Can an NPC step onto this tile? Not water, a tree, a boulder
+   * or a placed bed, and never onto you or the other NPC. */
+  private isWalkableForNpc(x: number, y: number, self: 'eve' | 'kid'): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (this.isPlacedBed(x, y)) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (self === 'eve') {
+      if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) return false;
+    } else if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    return true;
+  }
+
+  /** A random tile inside the starting area (within WANDER_RADIUS
+   * of the spawn). Falls back to the spawn itself. */
+  private pickWanderTarget(): { x: number; y: number } {
+    for (let tries = 0; tries < 12; tries++) {
+      const x = SPAWN.x + Math.floor(Math.random() * (WANDER_RADIUS * 2 + 1)) - WANDER_RADIUS;
+      const y = SPAWN.y + Math.floor(Math.random() * (WANDER_RADIUS * 2 + 1)) - WANDER_RADIUS;
+      if (Math.max(Math.abs(x - SPAWN.x), Math.abs(y - SPAWN.y)) <= WANDER_RADIUS) return { x, y };
+    }
+    return { ...SPAWN };
+  }
+
+  /** One tick of wandering for Eve or your child: pick a spot in
+   * the starting area, stroll to it one tile per tick (walk pace),
+   * linger 2–8 ticks at each stop, then pick another. They turn to
+   * face where they walk, and they glide like you do (the v34 fix:
+   * the glide anchors at the last rendered position). They never
+   * walk away while you are talking to them. */
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number }, self: 'eve' | 'kid'): void {
+    // Do not walk away mid-conversation. (The overlay's hidden flag
+    // is the real indicator a panel is showing: hideOverlayPanel
+    // hides the overlay but leaves each panel's own hidden flag as
+    // it was, so a panel flag alone reads stale.)
+    const overlay = document.getElementById('overlay');
+    const panel = document.getElementById(self === 'eve' ? 'eve-panel' : 'kid-panel');
+    if (overlay && panel && !overlay.hidden && !panel.hidden) return;
+    // Lingering at a stop: stand still until the pause tick passes.
+    if (this.clock.tick < npc.wanderPauseUntil) return;
+    // At the target (or no target yet): pick a new spot, then linger
+    // a while before setting off.
+    if (!npc.wanderTarget || (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y)) {
+      npc.wanderTarget = this.pickWanderTarget();
+      npc.wanderPauseUntil = this.clock.tick + 2 + Math.floor(Math.random() * 7);
+      return;
+    }
+    // Step one tile toward the target, preferring the axis with the
+    // longer way to go; if that way is blocked, try the other axis.
+    const dx = npc.wanderTarget.x - npc.tile.x;
+    const dy = npc.wanderTarget.y - npc.tile.y;
+    const steps: Vec[] = Math.abs(dx) >= Math.abs(dy)
+      ? [{ x: Math.sign(dx), y: 0 }, { x: 0, y: Math.sign(dy) }]
+      : [{ x: 0, y: Math.sign(dy) }, { x: Math.sign(dx), y: 0 }];
+    for (const s of steps) {
+      if (s.x === 0 && s.y === 0) continue;
+      const nx = npc.tile.x + s.x, ny = npc.tile.y + s.y;
+      if (!this.isWalkableForNpc(nx, ny, self)) continue;
+      npc.prevTile = { ...npc.lastRenderTile };
+      npc.tile = { x: nx, y: ny };
+      npc.facing = { ...s };
+      npc.lastRenderTile = { ...npc.tile };
+      return;
+    }
+    // Both ways blocked: give up on this spot and pick a new one.
+    npc.wanderTarget = null;
   }
 
   /** How many of an item are in the bag. */
@@ -1050,7 +1131,11 @@ class Game {
       this.placedBeds = Array.isArray(save.placedBeds)
         ? save.placedBeds.map(([x, y]) => ({ x, y }))
         : [];
-      this.kid = save.kid ? { name: save.kid.name, tile: { ...save.kid.tile }, bornTick: save.kid.bornTick } : null;
+      this.kid = save.kid ? {
+        name: save.kid.name, tile: { ...save.kid.tile }, bornTick: save.kid.bornTick,
+        prevTile: { ...save.kid.tile }, lastRenderTile: { ...save.kid.tile },
+        facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
+      } : null;
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -1071,7 +1156,7 @@ class Game {
     // logbook (met, favor 5) — she is the first person in it.
     this.npcs = [{
       id: 'eve', name: 'Eve', title: 'Companion',
-      detail: 'Your companion. She waits by the spawn — she likes the golden apple.',
+      detail: 'Your companion. She walks the starting area — she likes the golden apple.',
       favor: this.eve.favor, met: true,
     }];
     // A child born in a saved game is in the logbook too.
@@ -1200,6 +1285,7 @@ class Game {
       chopAt: (x: number, y: number) => this.chopAt(x, y),
       eve: () => ({ tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor }),
       eveRender: () => ({ ...this.eve.lastRenderTile }),
+      kidRender: () => (this.kid ? { ...this.kid.lastRenderTile } : null),
       talkToEve: () => this.talkToEve(),
       equipment: () => ({ ...this.equipment }),
       skills: () => this.skills.map((s) => ({ ...s })),
@@ -1780,9 +1866,14 @@ class Game {
       this.updateHud();
     }
     if (this.clock.tick % 10 === 0) this.updateHud();
+    // Eve and your child walk the starting area like they are
+    // alive: they pick a spot nearby, stroll to it, linger a while,
+    // then pick another. They never walk away mid-conversation.
+    this.wanderNpc(this.eve, 'eve');
+    if (this.kid) this.wanderNpc(this.kid, 'kid');
     // The golden apple does NOT auto-pickup: walking onto its tile
     // only shows the Pickup button (and tapping the apple picks it
-    // up). Eve stays where she is now — she no longer follows you.
+    // up).
     this.syncApplePickupButton();
     // Readout updates every tick so the tick number never goes stale
     // while the player stands still or is blocked at an edge.
@@ -1998,29 +2089,49 @@ class Game {
   /** Your child with Eve: a small blocky figure with golden hair
    * (like Mom) and a green tunic. It grows as the ticks pass —
    * Child is about half size, Teen three-quarters, Adult full
-   * size — and stands where it was born. */
+   * size — and it walks the starting area like Eve does, gliding
+   * between tiles and turning to face where it walks. */
   private drawKid(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
     if (!this.kid) return;
     const stage = this.kidStage() ?? 'Child';
     const scale = stage === 'Child' ? 0.55 : stage === 'Teen' ? 0.75 : 1;
-    const cx = (this.kid.tile.x + 0.5) * TILE;
-    const cy = (this.kid.tile.y + 0.5) * TILE;
+    const a = this.clock.alpha;
+    const fx = this.kid.prevTile.x + (this.kid.tile.x - this.kid.prevTile.x) * a;
+    const fy = this.kid.prevTile.y + (this.kid.tile.y - this.kid.prevTile.y) * a;
+    // Remember where it was last rendered (a fractional tile), so
+    // the next step's glide anchors there — the v34 fix.
+    this.kid.lastRenderTile = { x: fx, y: fy };
+    const cx = (fx + 0.5) * TILE;
+    const cy = (fy + 0.5) * TILE;
     if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) return;
-    const bob = Math.sin(performance.now() / 400) * 1.5;
+    const moving = this.kid.prevTile.x !== this.kid.tile.x || this.kid.prevTile.y !== this.kid.tile.y;
+    const bob = moving ? -Math.sin(a * Math.PI) * 2 : Math.sin(performance.now() / 400) * 1.5;
     const top = cy - 14 * scale + bob; // head top
+    const dir = this.kid.facing;
     const skin = '#f2c89b';
     const hair = '#e8c85a'; // golden hair, like Mom
     const tunic = '#3a8a4a'; // green tunic
-    // Hair cap.
+    // Hair: a cap on top; from behind it covers the whole head.
     ctx.fillStyle = hair;
-    ctx.fillRect(cx - 8 * scale, top, 16 * scale, 5 * scale);
-    // Head + face.
+    if (dir.y === -1) {
+      ctx.fillRect(cx - 8 * scale, top, 16 * scale, 14 * scale);
+    } else {
+      ctx.fillRect(cx - 8 * scale, top, 16 * scale, 5 * scale);
+    }
+    // Head.
     ctx.fillStyle = skin;
     ctx.fillRect(cx - 7 * scale, top + 2 * scale, 14 * scale, 12 * scale);
-    ctx.fillStyle = '#1a1a1a';
-    ctx.fillRect(cx - 4 * scale, top + 7 * scale, 2 * scale, 2 * scale);
-    ctx.fillRect(cx + 2 * scale, top + 7 * scale, 2 * scale, 2 * scale);
-    ctx.fillRect(cx - 2 * scale, top + 11 * scale, 4 * scale, 1 * scale);
+    if (dir.y === 1) {
+      // Front face: two eyes + a smile.
+      ctx.fillStyle = '#1a1a1a';
+      ctx.fillRect(cx - 4 * scale, top + 7 * scale, 2 * scale, 2 * scale);
+      ctx.fillRect(cx + 2 * scale, top + 7 * scale, 2 * scale, 2 * scale);
+      ctx.fillRect(cx - 2 * scale, top + 11 * scale, 4 * scale, 1 * scale);
+    } else if (dir.x !== 0) {
+      // Profile: one eye on the facing side.
+      ctx.fillStyle = '#1a1a1a';
+      ctx.fillRect(cx + (dir.x === 1 ? 2 : -4) * scale, top + 7 * scale, 2 * scale, 2 * scale);
+    }
     // Tunic.
     ctx.fillStyle = tunic;
     ctx.fillRect(cx - 6 * scale, top + 14 * scale, 12 * scale, 14 * scale);

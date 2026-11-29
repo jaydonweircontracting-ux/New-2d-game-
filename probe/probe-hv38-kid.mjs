@@ -80,8 +80,22 @@ console.log('placed beds:', JSON.stringify(beds));
 if (beds.length !== 1) fails.push(`expected 1 placed bed, got ${JSON.stringify(beds)}`);
 
 // (2) Below 10 hearts the night button is hidden (favor starts 5).
-await page.evaluate(() => window.__hv.teleport(32, 32));
-await page.waitForTimeout(400);
+// Eve wanders now, so stand next to wherever she is before talking.
+const standByEve = async () => {
+  const spot = await page.evaluate(() => {
+    const e = window.__hv.eve().tile;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1]]) {
+      const x = e.x + dx, y = e.y + dy;
+      if (!window.__hv.isWater(x, y) && !window.__hv.isTree(x, y) && !window.__hv.isBoulder(x, y) && !window.__hv.isPlacedBed(x, y)) return { x, y };
+    }
+    return null;
+  });
+  if (!spot) return false;
+  await page.evaluate(([x, y]) => window.__hv.teleport(x, y), [spot.x, spot.y]);
+  await page.waitForTimeout(400);
+  return true;
+};
+await standByEve();
 await page.evaluate(() => window.__hv.talkToEve());
 await page.waitForTimeout(300);
 const nightHidden = await page.evaluate(() => {
@@ -101,12 +115,14 @@ for (let i = 0; i < 4; i++) {
   await page.waitForTimeout(200);
   await page.evaluate(() => document.querySelector('#eve-close').click());
   await page.waitForTimeout(200);
+  await standByEve();
 }
 const favor = await page.evaluate(() => window.__hv.eve().favor);
 console.log('favor:', favor);
 if (favor !== 10) fails.push(`favor should be 10, got ${favor}`);
 
 // (1) At 10 hearts with a bed placed, the night button shows.
+await standByEve();
 await page.evaluate(() => window.__hv.talkToEve());
 await page.waitForTimeout(300);
 const nightVisible = await page.evaluate(() => {
@@ -128,8 +144,13 @@ console.log('kid:', JSON.stringify(kid), 'stage:', stage);
 if (!kid || !kid.name) fails.push(`a kid should be born: ${JSON.stringify(kid)}`);
 if (stage !== 'Child') fails.push(`the kid should start as a Child, got ${stage}`);
 if (kid) {
-  const dist = Math.max(Math.abs(kid.tile.x - 33), Math.abs(kid.tile.y - 33));
-  if (dist > 2) fails.push(`the kid should be born near Eve, got ${JSON.stringify(kid.tile)}`);
+  // Born near Eve wherever she is now (she wanders — her spawn
+  // tile is not where she stands at birth time). Allow 3: she is
+  // born within 2 of Eve at birth, and Eve may step once in the
+  // 400ms before this read.
+  const eveNow = await page.evaluate(() => window.__hv.eve().tile);
+  const dist = Math.max(Math.abs(kid.tile.x - eveNow.x), Math.abs(kid.tile.y - eveNow.y));
+  if (dist > 3) fails.push(`the kid should be born near Eve (${JSON.stringify(eveNow)}), got ${JSON.stringify(kid.tile)}`);
 }
 const greetingAfter = await page.evaluate(() => document.querySelector('#eve-greeting')?.textContent);
 console.log('greeting after the night:', JSON.stringify(greetingAfter));
