@@ -95,6 +95,7 @@ interface SaveData {
   chunks: string[];
   trees: [string, number][];
   placedBeds: [number, number][];
+  kid: { name: string; tile: { x: number; y: number }; bornTick: number } | null;
 }
 
 const SAVE_KEY = 'hollowvale-save-v1';
@@ -128,6 +129,21 @@ interface Npc {
   favor: number;
   met: boolean;
 }
+
+/** Your child with Eve: born when you spend the night with her at
+ * 10 hearts with a bed placed. Grows from Child to Teen to Adult
+ * as the in-game ticks pass (one stage per KID_GROW_TICKS). */
+interface Kid {
+  name: string;
+  tile: { x: number; y: number };
+  bornTick: number;
+}
+
+/** Ticks per growth stage (600 ticks = 360s = 6 real minutes at
+ * 600ms/tick). Child 0–599, Teen 600–1199, Adult 1200+. */
+const KID_GROW_TICKS = 600;
+
+const KID_NAMES = ['Rowan', 'Ash', 'Willow', 'Sage', 'Briar', 'Fern', 'Juniper', 'Wren'];
 
 /** Favor is rated 1-10. */
 const NPC_FAVOR_MAX = 10;
@@ -189,6 +205,9 @@ class Game {
   /** Beds placed in the world (tile coords). They block movement
    * like trees and boulders, and they save with the game. */
   private placedBeds: { x: number; y: number }[] = [];
+  /** Your child with Eve (null until you spend the night with her
+   * at 10 hearts with a bed placed). Stays where it was born. */
+  private kid: Kid | null = null;
   /** Hold-to-place: while true the finger is held down with a bed
    * in hand, and the tile under it highlights yellow until release. */
   private placingBed = false;
@@ -342,6 +361,92 @@ class Game {
     if (h.count === 0) this.hands[hand] = null;
     this.placedBeds.push({ x, y });
     this.renderHands();
+    return true;
+  }
+
+  /** Your child's growth stage, from the ticks since birth. Null
+   * until a child is born. */
+  private kidStage(): 'Child' | 'Teen' | 'Adult' | null {
+    if (!this.kid) return null;
+    const age = this.clock.tick - this.kid.bornTick;
+    if (age < KID_GROW_TICKS) return 'Child';
+    if (age < KID_GROW_TICKS * 2) return 'Teen';
+    return 'Adult';
+  }
+
+  /** A free tile near a spot (not water, tree, boulder, bed, Eve,
+   * you, or the apple), searching outward to radius 2. Null if
+   * none is free. */
+  private findFreeTileNear(at: { x: number; y: number }): { x: number; y: number } | null {
+    for (let r = 1; r <= 2; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = at.x + dx, y = at.y + dy;
+          if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) continue;
+          if (this.isPlacedBed(x, y)) continue;
+          if (x === this.eve.tile.x && y === this.eve.tile.y) continue;
+          if (x === this.tile.x && y === this.tile.y) continue;
+          if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) continue;
+          if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) continue;
+          return { x, y };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Spend the night with Eve. Needs 10 hearts, a placed bed, and
+   * no child yet. A baby is born by the bed, named at random, and
+   * added to the logbook. Returns false if it cannot happen. */
+  private spendNightWithEve(): boolean {
+    if (this.eve.favor < NPC_FAVOR_MAX) return false;
+    if (this.placedBeds.length === 0) return false;
+    if (this.kid) return false;
+    const tile = this.findFreeTileNear(this.eve.tile);
+    if (!tile) return false;
+    const name = KID_NAMES[Math.floor(Math.random() * KID_NAMES.length)];
+    this.kid = { name, tile, bornTick: this.clock.tick };
+    this.npcs.push({
+      id: 'kid', name, title: 'Your child',
+      detail: 'Your child with Eve. Born by the bed you placed.',
+      favor: 5, met: true,
+    });
+    setText('eve-greeting', `The night passes... and a baby is born. Meet ${name}, our child.`);
+    const nightBtn = document.getElementById('eve-night') as HTMLButtonElement | null;
+    if (nightBtn) nightBtn.hidden = true;
+    this.renderMenuTab();
+    return true;
+  }
+
+  /** Talk to your child (within 2 tiles): opens their dialogue.
+   * Returns false if there is no child or it is out of reach. */
+  private talkToKid(): boolean {
+    if (!this.kid) return false;
+    if (Math.max(Math.abs(this.kid.tile.x - this.tile.x), Math.abs(this.kid.tile.y - this.tile.y)) > 2) return false;
+    const stage = this.kidStage() ?? 'Child';
+    const lines: Record<string, string[]> = {
+      Child: [
+        `Hi! I'm ${this.kid.name}. Mom says you're my dad!`,
+        `I like the grass. It's soft. Can we play?`,
+        `Mom says I grow up fast. I want to be big like you!`,
+      ],
+      Teen: [
+        `I'm getting bigger, Dad. Soon I'll be as tall as you.`,
+        `Mom taught me to walk the valley. I know all the paths now.`,
+        `When I'm grown up, I'll chop trees just like you.`,
+      ],
+      Adult: [
+        `I'm all grown up now. Thanks for raising me, Dad.`,
+        `The valley is ours. I'll help you build it up.`,
+        `Mom's proud of us. So am I.`,
+      ],
+    };
+    const arr = lines[stage];
+    const line = arr[Math.floor(Math.random() * arr.length)];
+    setText('kid-name', `${this.kid.name} · ${stage}`);
+    setText('kid-greeting', line);
+    this.showOverlayPanel('kid');
     return true;
   }
 
@@ -611,7 +716,16 @@ class Game {
       'You chop, I\u2019ll carry. That\u2019s how it works, right?',
       'I like walking with you. The valley feels less empty when someone else is in it.',
     ];
-    const line = lines[this.eveLine % lines.length];
+    // A placed bed changes what she says: she notices it, and at
+    // 10 hearts she is ready to share it.
+    const bedLines = [
+      'You placed a bed... It\u2019s soft. I could sleep there. Maybe... we could share it one night.',
+      'A bed of our own. I like the sound of that.',
+      'That bed looks comfortable. Come find me when your heart is full — all ten of them.',
+    ];
+    const line = this.placedBeds.length > 0 && !this.kid
+      ? bedLines[this.eveLine % bedLines.length]
+      : lines[this.eveLine % lines.length];
     this.eveLine++;
     setText('eve-name', 'Eve · Companion');
     setText('eve-greeting', line);
@@ -623,6 +737,10 @@ class Game {
     // it maxes her favor to 10.
     const giveBtn = document.getElementById('eve-give') as HTMLButtonElement | null;
     if (giveBtn) giveBtn.hidden = !this.hasGoldenApple();
+    // The night option: only at 10 hearts, with a bed placed, and
+    // no child yet. Spending the night together makes a baby.
+    const nightBtn = document.getElementById('eve-night') as HTMLButtonElement | null;
+    if (nightBtn) nightBtn.hidden = !(this.eve.favor >= NPC_FAVOR_MAX && this.placedBeds.length > 0 && !this.kid);
     this.showOverlayPanel('eve');
     this.renderMenuTab();
     return true;
@@ -672,21 +790,23 @@ class Game {
     this.updateHud();
   }
 
-  /** Show one overlay panel (menu / options / world map / Eve),
-   * hiding the others. Opening the menu re-renders its tabs;
+  /** Show one overlay panel (menu / options / world map / Eve /
+   * kid), hiding the others. Opening the menu re-renders its tabs;
    * opening the map centres it on the player at the default zoom. */
-  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'eve'): void {
+  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'eve' | 'kid'): void {
     const overlay = document.getElementById('overlay');
     const menuPanel = document.getElementById('menu-panel');
     const optionsPanel = document.getElementById('options-panel');
     const worldmapPanel = document.getElementById('worldmap-panel');
     const evePanel = document.getElementById('eve-panel');
-    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel) return;
+    const kidPanel = document.getElementById('kid-panel');
+    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel || !kidPanel) return;
     overlay.hidden = false;
     menuPanel.hidden = panel !== 'menu';
     optionsPanel.hidden = panel !== 'options';
     worldmapPanel.hidden = panel !== 'worldmap';
     evePanel.hidden = panel !== 'eve';
+    kidPanel.hidden = panel !== 'kid';
     if (panel === 'menu') this.renderMenuTab();
     // The map always opens centred on the player at the default
     // zoom, showing the discovered land around you.
@@ -740,6 +860,7 @@ class Game {
       chunks: this.world.chunkKeys(),
       trees: World.treeHpEntries(),
       placedBeds: this.placedBeds.map((b) => [b.x, b.y] as [number, number]),
+      kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick } : null,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -929,6 +1050,7 @@ class Game {
       this.placedBeds = Array.isArray(save.placedBeds)
         ? save.placedBeds.map(([x, y]) => ({ x, y }))
         : [];
+      this.kid = save.kid ? { name: save.kid.name, tile: { ...save.kid.tile }, bornTick: save.kid.bornTick } : null;
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -952,6 +1074,14 @@ class Game {
       detail: 'Your companion. She waits by the spawn — she likes the golden apple.',
       favor: this.eve.favor, met: true,
     }];
+    // A child born in a saved game is in the logbook too.
+    if (this.kid) {
+      this.npcs.push({
+        id: 'kid', name: this.kid.name, title: 'Your child',
+        detail: `Your child with Eve. Born by the bed you placed.`,
+        favor: 5, met: true,
+      });
+    }
     const canvas = document.getElementById('game') as HTMLCanvasElement | null;
     const readout = document.getElementById('tick-readout');
     const minimap = document.getElementById('minimap') as HTMLCanvasElement | null;
@@ -984,6 +1114,7 @@ class Game {
 
     (window as unknown as { __hv: unknown }).__hv = {
       tick: () => this.clock.tick,
+      setTick: (n: number) => { this.clock.tick = n; },
       cycle: () => this.clock.cycle,
       alpha: () => this.clock.alpha,
       tile: () => ({ ...this.tile }),
@@ -1048,6 +1179,10 @@ class Game {
       placeBedAt: (x: number, y: number) => this.placeBedAt(x, y),
       placingBed: () => this.placingBed,
       placeTarget: () => (this.placeTarget ? { ...this.placeTarget } : null),
+      kid: () => (this.kid ? { ...this.kid, tile: { ...this.kid.tile } } : null),
+      kidStage: () => this.kidStage(),
+      spendNightWithEve: () => this.spendNightWithEve(),
+      talkToKid: () => this.talkToKid(),
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
@@ -1170,6 +1305,8 @@ class Game {
     document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
     document.getElementById('eve-close')?.addEventListener('click', hideOverlay);
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
+    document.getElementById('eve-night')?.addEventListener('click', () => this.spendNightWithEve());
+    document.getElementById('kid-close')?.addEventListener('click', hideOverlay);
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
@@ -1278,6 +1415,12 @@ class Game {
         const cy = (tile.y + 0.5) * TILE;
         return Math.hypot(wx - cx, wy - cy) <= radius;
       };
+      // Your child gets a tap first (it stands near Eve, and its
+      // radius must win over hers when the two are close).
+      if (this.kid && near(this.kid.tile)) {
+        this.talkToKid();
+        return;
+      }
       // Eve gets a wider radius (28px) than the apple: she is the
       // one you tap to talk, and her sprite is the one a finger
       // aims at. It stays under 32px so a tap on the apple (one
@@ -1755,6 +1898,9 @@ class Game {
     // you share a tile. She glides like you do, and bobs gently
     // when she stands still (idle animation).
     this.drawEve(ctx, camX, camY, visW, visH);
+    // Your child with Eve, standing where it was born. It grows
+    // from Child to Teen to Adult as the ticks pass.
+    this.drawKid(ctx, camX, camY, visW, visH);
 
     // Run bob: a small hop mid-step while the sprite glides.
     const bob = this.steppedThisTick ? -Math.sin(this.clock.alpha * Math.PI) * 3 : 0;
@@ -1847,6 +1993,48 @@ class Game {
     ctx.fillText('Eve', cx + 1, top - 5);
     ctx.fillStyle = '#fff';
     ctx.fillText('Eve', cx, top - 6);
+  }
+
+  /** Your child with Eve: a small blocky figure with golden hair
+   * (like Mom) and a green tunic. It grows as the ticks pass —
+   * Child is about half size, Teen three-quarters, Adult full
+   * size — and stands where it was born. */
+  private drawKid(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
+    if (!this.kid) return;
+    const stage = this.kidStage() ?? 'Child';
+    const scale = stage === 'Child' ? 0.55 : stage === 'Teen' ? 0.75 : 1;
+    const cx = (this.kid.tile.x + 0.5) * TILE;
+    const cy = (this.kid.tile.y + 0.5) * TILE;
+    if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) return;
+    const bob = Math.sin(performance.now() / 400) * 1.5;
+    const top = cy - 14 * scale + bob; // head top
+    const skin = '#f2c89b';
+    const hair = '#e8c85a'; // golden hair, like Mom
+    const tunic = '#3a8a4a'; // green tunic
+    // Hair cap.
+    ctx.fillStyle = hair;
+    ctx.fillRect(cx - 8 * scale, top, 16 * scale, 5 * scale);
+    // Head + face.
+    ctx.fillStyle = skin;
+    ctx.fillRect(cx - 7 * scale, top + 2 * scale, 14 * scale, 12 * scale);
+    ctx.fillStyle = '#1a1a1a';
+    ctx.fillRect(cx - 4 * scale, top + 7 * scale, 2 * scale, 2 * scale);
+    ctx.fillRect(cx + 2 * scale, top + 7 * scale, 2 * scale, 2 * scale);
+    ctx.fillRect(cx - 2 * scale, top + 11 * scale, 4 * scale, 1 * scale);
+    // Tunic.
+    ctx.fillStyle = tunic;
+    ctx.fillRect(cx - 6 * scale, top + 14 * scale, 12 * scale, 14 * scale);
+    // Arms.
+    ctx.fillStyle = skin;
+    ctx.fillRect(cx - 9 * scale, top + 15 * scale, 3 * scale, 8 * scale);
+    ctx.fillRect(cx + 6 * scale, top + 15 * scale, 3 * scale, 8 * scale);
+    // Name label.
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillText(this.kid.name, cx + 1, top - 5);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(this.kid.name, cx, top - 6);
   }
 
   /** Original blocky character, drawn from canvas rects. ~24×28px.
