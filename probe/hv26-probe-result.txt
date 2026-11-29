@@ -1,0 +1,34 @@
+PASS
+{
+  "savedTile": {
+    "x": 38,
+    "y": 32
+  },
+  "wearBefore": 1,
+  "backTile": {
+    "x": 38,
+    "y": 32
+  },
+  "backWear": 1,
+  "layout0": {
+    "count": 18,
+    "tiles": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "layout12345": {
+    "count": 22,
+    "tiles": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "errors": []
+}

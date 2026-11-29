@@ -24,11 +24,54 @@ export interface Chunk {
 }
 
 export class World {
+  /** World seed: 0 is the original layout; any other seed re-rolls
+   * the grass pattern, the coast's wobble, the rivers' winding and
+   * all vegetation (trees, bushes, tufts) — the same seed always
+   * makes the same world. */
+  static seed = 0;
+
+  /** Set the seed before the world is drawn. */
+  static setSeed(s: number): void {
+    World.seed = Math.floor(Math.abs(s)) % 2147483647;
+  }
+
+  /** 0..2π phase derived from the seed (0 when the seed is 0, so the
+   * original world is reproduced exactly). */
+  private static seedPhase(): number {
+    return ((World.seed % 1000) / 1000) * Math.PI * 2;
+  }
+
   /** Generated chunks, keyed "cx,cy". */
   private chunks = new Map<string, Chunk>();
   /** Foot traffic: passes over each tile, keyed "tx,ty". Walking the
    * same tiles wears the grass into a dirt path (see landColor). */
   private wear = new Map<string, number>();
+
+  /** Chunk keys (for saving the explored area / fog of discovery). */
+  chunkKeys(): string[] {
+    return [...this.chunks.keys()];
+  }
+
+  /** Re-generate the given chunks (restoring the explored area). */
+  restoreChunks(keys: string[]): void {
+    for (const k of keys) {
+      const [cx, cy] = k.split(',').map(Number);
+      if (Number.isFinite(cx) && Number.isFinite(cy)) this.ensureChunk(cx, cy);
+    }
+  }
+
+  /** Foot-traffic entries (for saving dirt paths). */
+  wearEntries(): [string, number][] {
+    return [...this.wear.entries()];
+  }
+
+  /** Restore foot traffic (dirt paths) from a save. */
+  setWear(entries: [string, number][]): void {
+    this.wear.clear();
+    for (const [k, v] of entries) {
+      if (typeof k === 'string' && typeof v === 'number' && v > 0) this.wear.set(k, Math.min(v, 50));
+    }
+  }
 
   /** Passes the player has made over tile (tx, ty). */
   wearAt(tx: number, ty: number): number {
@@ -107,7 +150,10 @@ export class World {
 
   /** Deterministic 0..1 hash for a tile — same tile, same variation, every load. */
   static hash(tx: number, ty: number): number {
-    let h = (tx * 374761393 + ty * 668265263) | 0;
+    // The seed mixes in, so a new seed re-rolls every hash-based
+    // pattern (grass, trees, bushes, tufts). Seed 0 adds nothing,
+    // so the original world is reproduced exactly.
+    let h = (tx * 374761393 + ty * 668265263 + World.seed * 1013904223) | 0;
     h = Math.imul(h ^ (h >>> 13), 1274126177);
     return (((h ^ (h >>> 16)) >>> 0) % 1000) / 1000;
   }
@@ -118,7 +164,8 @@ export class World {
    * the sea is ~38 tiles west.
    */
   static coastX(ty: number): number {
-    return -12 + 8 * Math.sin(ty * 0.05) + 4 * Math.sin(ty * 0.13 + 1.7);
+    const ph = World.seedPhase();
+    return -12 + 8 * Math.sin(ty * 0.05 + ph) + 4 * Math.sin(ty * 0.13 + 1.7 + ph);
   }
 
   /** Deep water: the ocean west of the coast. Blocks movement (no swimming yet). */
@@ -134,8 +181,9 @@ export class World {
    */
   static isRiver(tx: number, ty: number): boolean {
     const k0 = Math.round(ty / 64);
+    const ph = World.seedPhase();
     for (let k = k0 - 1; k <= k0 + 1; k++) {
-      const center = 64 * k + 6 * Math.sin(tx * 0.045 + k * 2.1) + 3 * Math.sin(tx * 0.11 + k * 1.3);
+      const center = 64 * k + 6 * Math.sin(tx * 0.045 + k * 2.1 + ph) + 3 * Math.sin(tx * 0.11 + k * 1.3 + ph);
       if (Math.abs(ty - center) < 1.2) return true;
     }
     return false;

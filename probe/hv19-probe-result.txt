@@ -19,6 +19,6 @@ PASS
     "white": 13,
     "gold": 15
   },
-  "note": "Explored 8 chunks · tile (60, 32)",
+  "note": "Seed 0 · Explored 8 chunks · tile (60, 32)",
   "errors": []
 }

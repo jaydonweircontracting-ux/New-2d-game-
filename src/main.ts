@@ -29,6 +29,60 @@ const MAP_SCALE_MIN = 1;
 const MAP_SCALE_MAX = 16;
 const MAP_ZOOM_STEP = 1.5;
 
+/** Character stats — assigned in the creator from 15 points, all
+ * starting at 0. No system reads them yet; shown as-is. */
+type Stats = { str: number; dex: number; con: number; int: number; wis: number; luck: number };
+
+/** Stat points a new character gets to assign in the creator. */
+const CREATOR_POINTS = 15;
+
+/** Save format (localStorage `hollowvale-save-v1`). Versioned so an
+ * old save can be recognised and ignored rather than misread. */
+interface SaveData {
+  version: 1;
+  seed: number;
+  tick: number;
+  player: {
+    name: string;
+    tile: Vec;
+    facing: Dir;
+    level: number;
+    xp: number;
+    hp: number;
+    maxHp: number;
+    stats: Stats;
+    pointsLeft: number;
+    skills: { name: string; level: number; xp: number }[];
+    items: string[];
+    equipment: Record<string, string | null>;
+    runMode: boolean;
+    showMinimap: boolean;
+    showReadout: boolean;
+  };
+  wear: [string, number][];
+  chunks: string[];
+}
+
+const SAVE_KEY = 'hollowvale-save-v1';
+
+/** Read the save from localStorage, or null (none / unreadable). */
+function loadSave(): SaveData | null {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as SaveData;
+    if (data.version !== 1 || typeof data.seed !== 'number' || !data.player) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/** A random world seed for a new game. */
+function randomSeed(): number {
+  return Math.floor(Math.random() * 2147483647);
+}
+
 class Game {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -63,8 +117,11 @@ class Game {
   private xp = 0;
   private level = 1;
 
-  /** Character stats — base 10 each. No system reads them yet; shown as-is. */
-  private stats = { str: 10, dex: 10, con: 10, int: 10, wis: 10, luck: 10 };
+  /** Character stats — assigned in the creator from 15 points, all
+   * starting at 0. No system reads them yet; shown as-is. */
+  private stats: Stats = { str: 0, dex: 0, con: 0, int: 0, wis: 0, luck: 0 };
+  /** Stat points still unspent (from the creator's 15). */
+  private pointsLeft = CREATOR_POINTS;
   /** Bag contents — empty: no items exist in the world yet. */
   private items: string[] = [];
   /** Equipment slots — all empty. */
@@ -120,6 +177,42 @@ class Game {
     this.updateHud();
   }
 
+  /** Save the game to localStorage (seed, character, position, dirt
+   * paths, explored chunks, tick). Returns false if it could not be
+   * written (e.g. storage full or blocked). */
+  save(): boolean {
+    const data: SaveData = {
+      version: 1,
+      seed: World.seed,
+      tick: this.clock.tick,
+      player: {
+        name: this.name,
+        tile: { ...this.tile },
+        facing: { ...this.facing },
+        level: this.level,
+        xp: this.xp,
+        hp: this.hp,
+        maxHp: this.maxHp,
+        stats: { ...this.stats },
+        pointsLeft: this.pointsLeft,
+        skills: this.skills.map((s) => ({ ...s })),
+        items: [...this.items],
+        equipment: { ...this.equipment },
+        runMode: this.runMode,
+        showMinimap: this.showMinimap,
+        showReadout: this.showReadout,
+      },
+      wear: this.world.wearEntries(),
+      chunks: this.world.chunkKeys(),
+    };
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Refresh the HUD bars from current state. */
   private updateHud(): void {
     const nameEl = document.getElementById('hud-name-text');
@@ -173,7 +266,7 @@ class Game {
     };
     set('stats', Object.entries(this.stats).map(([key, val]) =>
       `<div class="tab-row"><span>${statLabel[key] ?? key}</span><span>${val}</span></div>`,
-    ).join('') + '<div class="tab-note">Base 10. Stats don\'t change anything yet.</div>');
+    ).join('') + `<div class="tab-note">${this.pointsLeft} point${this.pointsLeft === 1 ? '' : 's'} left to spend.<br>Stats don't change anything yet.</div>`);
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
@@ -201,7 +294,40 @@ class Game {
   private viewH = 0;
   private dpr = 1;
 
-  constructor() {
+  /** Options a new game boots with: the world seed, and either a
+   * fresh character (name/stats) or a save to continue from. */
+  constructor(opts: { seed: number; name?: string; stats?: Stats; pointsLeft?: number; save?: SaveData }) {
+    World.setSeed(opts.seed);
+    const save = opts.save;
+    if (save) {
+      // Continue: restore the saved character and world state.
+      const p = save.player;
+      this.name = p.name;
+      this.tile = { ...p.tile };
+      this.prevTile = { ...p.tile };
+      this.lastRenderTile = { ...p.tile };
+      this.facing = { ...p.facing };
+      this.level = p.level;
+      this.xp = p.xp;
+      this.hp = p.hp;
+      this.maxHp = p.maxHp;
+      this.stats = { ...p.stats };
+      this.pointsLeft = p.pointsLeft;
+      this.skills = p.skills.map((s) => ({ ...s }));
+      this.items = [...p.items];
+      this.equipment = { ...p.equipment };
+      this.runMode = p.runMode;
+      this.showMinimap = p.showMinimap;
+      this.showReadout = p.showReadout;
+      this.clock.tick = save.tick;
+      this.world.setWear(save.wear);
+      this.world.restoreChunks(save.chunks);
+      this.mapCenter = { ...p.tile };
+    } else {
+      if (opts.name) this.name = opts.name;
+      if (opts.stats) this.stats = { ...opts.stats };
+      if (typeof opts.pointsLeft === 'number') this.pointsLeft = opts.pointsLeft;
+    }
     const canvas = document.getElementById('game') as HTMLCanvasElement | null;
     const readout = document.getElementById('tick-readout');
     const minimap = document.getElementById('minimap') as HTMLCanvasElement | null;
@@ -257,6 +383,9 @@ class Game {
       xp: () => this.xp,
       level: () => this.level,
       stats: () => ({ ...this.stats }),
+      pointsLeft: () => this.pointsLeft,
+      seed: () => World.seed,
+      save: () => this.save(),
       bag: () => [...this.items],
       equipment: () => ({ ...this.equipment }),
       skills: () => this.skills.map((s) => ({ ...s })),
@@ -375,25 +504,46 @@ class Game {
 
     // Options toggles — every one wires to real state and updates its label.
     const nameInput = document.getElementById('opt-name') as HTMLInputElement | null;
+    if (nameInput) nameInput.value = this.name;
     nameInput?.addEventListener('input', () => {
       this.setName(nameInput.value);
     });
     const speedBtn = document.getElementById('opt-speed') as HTMLButtonElement | null;
+    const syncToggles = () => {
+      if (speedBtn) speedBtn.textContent = this.runMode ? 'Movement: Run (2/tick)' : 'Movement: Walk (1/tick)';
+      if (minimapBtn) minimapBtn.textContent = this.showMinimap ? 'Minimap: On' : 'Minimap: Off';
+      if (readoutBtn) readoutBtn.textContent = this.showReadout ? 'Tick readout: On' : 'Tick readout: Off';
+      this.minimap.style.display = this.showMinimap ? '' : 'none';
+      this.readout.style.display = this.showReadout ? '' : 'none';
+    };
     speedBtn?.addEventListener('click', () => {
       this.runMode = !this.runMode;
-      speedBtn.textContent = this.runMode ? 'Movement: Run (2/tick)' : 'Movement: Walk (1/tick)';
+      syncToggles();
     });
     const minimapBtn = document.getElementById('opt-minimap') as HTMLButtonElement | null;
     minimapBtn?.addEventListener('click', () => {
       this.showMinimap = !this.showMinimap;
-      this.minimap.style.display = this.showMinimap ? '' : 'none';
-      minimapBtn.textContent = this.showMinimap ? 'Minimap: On' : 'Minimap: Off';
+      syncToggles();
     });
     const readoutBtn = document.getElementById('opt-readout') as HTMLButtonElement | null;
     readoutBtn?.addEventListener('click', () => {
       this.showReadout = !this.showReadout;
-      this.readout.style.display = this.showReadout ? '' : 'none';
-      readoutBtn.textContent = this.showReadout ? 'Tick readout: On' : 'Tick readout: Off';
+      syncToggles();
+    });
+    // Reflect a continued save's settings on the toggle labels.
+    syncToggles();
+    // Save Game — writes the save; the note confirms it (or says it failed).
+    const saveBtn = document.getElementById('opt-save') as HTMLButtonElement | null;
+    const saveStatus = document.getElementById('save-status');
+    saveBtn?.addEventListener('click', () => {
+      const ok = this.save();
+      if (saveStatus) {
+        saveStatus.hidden = false;
+        saveStatus.textContent = ok ? 'Saved ✓' : 'Could not save — storage unavailable.';
+        window.setTimeout(() => {
+          saveStatus.hidden = true;
+        }, 2000);
+      }
     });
   }
 
@@ -522,7 +672,7 @@ class Game {
     g.strokeStyle = 'rgba(0, 0, 0, 0.6)';
     g.stroke();
     const note = document.getElementById('worldmap-note');
-    if (note) note.textContent = `Explored ${this.world.chunkCount} chunks · tile (${this.tile.x}, ${this.tile.y})`;
+    if (note) note.textContent = `Seed ${World.seed} · Explored ${this.world.chunkCount} chunks · tile (${this.tile.x}, ${this.tile.y})`;
   }
 
   private resize(): void {
@@ -719,4 +869,110 @@ class Game {
   }
 }
 
-new Game();
+/** Boot the game world with the given seed + character, and show the
+ * game UI (hiding the start menu / creator). */
+function bootGame(opts: { seed: number; name?: string; stats?: Stats; pointsLeft?: number; save?: SaveData }): void {
+  new Game(opts);
+  document.body.classList.add('playing');
+}
+
+/** The start menu + character creator (shown on load, unless the
+ * game is booted straight in by ?testmode=1). */
+function setupStartMenu(): void {
+  const startMenu = document.getElementById('start-menu');
+  const creator = document.getElementById('creator');
+  const newBtn = document.getElementById('start-new') as HTMLButtonElement | null;
+  const continueBtn = document.getElementById('start-continue') as HTMLButtonElement | null;
+  if (!startMenu || !creator || !newBtn || !continueBtn) return;
+
+  // Continue is only available when a save exists; label it with
+  // the saved character so the player knows what they are resuming.
+  const save = loadSave();
+  if (save) {
+    continueBtn.disabled = false;
+    continueBtn.textContent = `Continue — ${save.player.name} (Lv ${save.player.level})`;
+  } else {
+    continueBtn.disabled = true;
+    continueBtn.textContent = 'Continue';
+  }
+
+  // Creator state: 15 points, all stats at 0.
+  const creatorStats: Stats = { str: 0, dex: 0, con: 0, int: 0, wis: 0, luck: 0 };
+  let creatorPointsLeft = CREATOR_POINTS;
+  const statLabel: Record<keyof Stats, string> = {
+    str: 'Strength', dex: 'Dexterity', con: 'Constitution',
+    int: 'Intelligence', wis: 'Wisdom', luck: 'Luck',
+  };
+  const pointsEl = document.getElementById('creator-points');
+  const syncCreator = () => {
+    if (pointsEl) pointsEl.textContent = `Points left: ${creatorPointsLeft}`;
+    (Object.keys(creatorStats) as (keyof Stats)[]).forEach((key) => {
+      const valEl = document.querySelector(`#creator-stats .stat-row[data-stat="${key}"] .stat-val`);
+      if (valEl) valEl.textContent = String(creatorStats[key]);
+      const inc = document.querySelector(`#creator-stats .stat-row[data-stat="${key}"] button[data-inc]`) as HTMLButtonElement | null;
+      const dec = document.querySelector(`#creator-stats .stat-row[data-stat="${key}"] button[data-dec]`) as HTMLButtonElement | null;
+      if (inc) inc.disabled = creatorPointsLeft <= 0;
+      if (dec) dec.disabled = creatorStats[key] <= 0;
+    });
+  };
+  document.querySelectorAll('#creator-stats .stat-row').forEach((row) => {
+    const key = (row as HTMLElement).dataset.stat as keyof Stats;
+    row.querySelector('button[data-inc]')?.addEventListener('click', () => {
+      if (creatorPointsLeft <= 0) return;
+      creatorStats[key] += 1;
+      creatorPointsLeft -= 1;
+      syncCreator();
+    });
+    row.querySelector('button[data-dec]')?.addEventListener('click', () => {
+      if (creatorStats[key] <= 0) return;
+      creatorStats[key] -= 1;
+      creatorPointsLeft += 1;
+      syncCreator();
+    });
+  });
+
+  // World seed: a fresh random one each time the creator opens; the
+  // player can re-roll it or type their own.
+  const seedInput = document.getElementById('creator-seed') as HTMLInputElement | null;
+  const rerollSeed = () => {
+    if (seedInput) seedInput.value = String(randomSeed());
+  };
+  document.getElementById('creator-reroll')?.addEventListener('click', rerollSeed);
+
+  const showCreator = () => {
+    startMenu.hidden = true;
+    creator.hidden = false;
+    rerollSeed();
+    syncCreator();
+  };
+  const showStart = () => {
+    creator.hidden = true;
+    startMenu.hidden = false;
+  };
+  newBtn.addEventListener('click', showCreator);
+  continueBtn.addEventListener('click', () => {
+    const s = loadSave();
+    if (!s) return;
+    bootGame({ seed: s.seed, save: s });
+  });
+  document.getElementById('creator-back')?.addEventListener('click', showStart);
+  document.getElementById('creator-begin')?.addEventListener('click', () => {
+    const nameInput = document.getElementById('creator-name') as HTMLInputElement | null;
+    const name = (nameInput?.value ?? '').trim() || 'Adventurer';
+    const seedRaw = Number(seedInput?.value);
+    const seed = Number.isFinite(seedRaw) ? seedRaw : randomSeed();
+    bootGame({ seed, name, stats: { ...creatorStats }, pointsLeft: creatorPointsLeft });
+  });
+}
+
+// Boot: ?testmode=1 skips the menu and drops straight into the world
+// with a fixed seed (seed 0 = the original layout) and a default
+// character — that is the probe path, so every existing probe keeps
+// working unchanged. A human player gets the start menu instead.
+const params = new URLSearchParams(window.location.search);
+if (params.get('testmode') === '1') {
+  const seedRaw = Number(params.get('seed') ?? 0);
+  bootGame({ seed: Number.isFinite(seedRaw) ? seedRaw : 0 });
+} else {
+  setupStartMenu();
+}

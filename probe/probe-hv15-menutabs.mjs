@@ -85,7 +85,9 @@ for (const skill of ['Attack', 'Strength', 'Defence', 'Magic', 'Mining', 'Woodcu
 if (!skText || (skText.match(/Lv 1/g) || []).length !== 8) fails.push(`skills should show 8x Lv 1: ${JSON.stringify(skText)}`);
 if (!skText || !/0\/100 XP/.test(skText)) fails.push(`skills should show 0/100 XP: ${JSON.stringify(skText)}`);
 
-// (5) Stats: Str, Dex, Con, Int, Wis, Luck — all 10.
+// (5) Stats: Str, Dex, Con, Int, Wis, Luck — all 0, with 15 points
+// left to spend (the creator assigns them; a fresh testmode
+// character has not assigned any).
 await page.click('#menu-tabs button[data-tab="stats"]');
 const stText = await tabText('stats');
 console.log('stats text:', JSON.stringify(stText));
@@ -94,9 +96,10 @@ for (const stat of ['Strength', 'Dexterity', 'Constitution', 'Intelligence', 'Wi
 }
 const stState = await page.evaluate(() => window.__hv.stats());
 console.log('stats state:', JSON.stringify(stState));
-if (JSON.stringify(stState) !== JSON.stringify({ str: 10, dex: 10, con: 10, int: 10, wis: 10, luck: 10 })) {
+if (JSON.stringify(stState) !== JSON.stringify({ str: 0, dex: 0, con: 0, int: 0, wis: 0, luck: 0 })) {
   fails.push(`stats state wrong: ${JSON.stringify(stState)}`);
 }
+if (!stText || !stText.includes('15 points left to spend')) fails.push(`stats tab should show the unspent points: ${JSON.stringify(stText)}`);
 
 // (6) Resume closes; Options still reachable.
 await page.click('#menu-resume');
