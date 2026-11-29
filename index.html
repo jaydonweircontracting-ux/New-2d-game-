@@ -155,8 +155,38 @@
         border-radius: 8px; color: #fff; font-size: 16px; padding: 8px 10px;
         text-align: right;
       }
+      .panel button:disabled { opacity: 0.4; }
+      /* Start menu + character creator: full-screen title screens
+       * shown until the game boots (body.playing hides them). */
+      #start-menu, #creator {
+        position: fixed; inset: 0; z-index: 30;
+        background: #1d3a17;
+        display: flex; align-items: center; justify-content: center;
+      }
+      #start-menu[hidden], #creator[hidden] { display: none; }
+      body.playing #start-menu, body.playing #creator { display: none; }
+      /* The game UI stays hidden until the game boots. */
+      body:not(.playing) #topleft,
+      body:not(.playing) #controls,
+      body:not(.playing) #dpad { display: none; }
+      .start-panel h1 { font-size: 30px; }
+      .start-sub {
+        color: rgba(255, 255, 255, 0.7); font-size: 14px; text-align: center;
+        line-height: 1.5; margin-bottom: 6px;
+      }
+      .creator-panel { max-height: 92vh; overflow-y: auto; }
+      .stat-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        color: #fff; font-size: 15px; padding: 6px 2px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      }
+      .stat-row > span:first-child { flex: 1; }
+      .stat-row .stat-val { min-width: 26px; text-align: center; font-weight: 600; }
+      .stat-row button {
+        width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
+      }
     </style>
-    <script type="module" crossorigin src="./assets/index-TM70G1N_.js"></script>
+    <script type="module" crossorigin src="./assets/index-C9e6MtwN.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -200,6 +230,8 @@
         <button id="opt-speed">Movement: Run (2/tick)</button>
         <button id="opt-minimap">Minimap: On</button>
         <button id="opt-readout">Tick readout: On</button>
+        <button id="opt-save">Save Game</button>
+        <div class="tab-note" id="save-status" hidden></div>
         <button id="opt-back">Back</button>
       </div>
       <div id="worldmap-panel" class="panel" hidden>
@@ -217,6 +249,33 @@
       <span class="spacer"></span><button data-dir="up" aria-label="Up">▲</button><span class="spacer"></span>
       <button data-dir="left" aria-label="Left">◀</button><span class="spacer"></span><button data-dir="right" aria-label="Right">▶</button>
       <span class="spacer"></span><button data-dir="down" aria-label="Down">▼</button><span class="spacer"></span>
+    </div>
+    <div id="start-menu">
+      <div class="panel start-panel">
+        <h1>HOLLOWVALE</h1>
+        <div class="start-sub">A tiny world, one tick at a time.<br>Every new game grows a different landscape.</div>
+        <button id="start-new">New Game</button>
+        <button id="start-continue" disabled>Continue</button>
+      </div>
+    </div>
+    <div id="creator" hidden>
+      <div class="panel creator-panel">
+        <h1>CREATE YOUR CHARACTER</h1>
+        <label class="opt-row">Name <input id="creator-name" type="text" placeholder="Adventurer" maxlength="16" /></label>
+        <div class="tab-note" id="creator-points">Points left: 15</div>
+        <div id="creator-stats">
+          <div class="stat-row" data-stat="str"><span>Strength</span><button data-dec aria-label="Less Strength">−</button><span class="stat-val">0</span><button data-inc aria-label="More Strength">+</button></div>
+          <div class="stat-row" data-stat="dex"><span>Dexterity</span><button data-dec aria-label="Less Dexterity">−</button><span class="stat-val">0</span><button data-inc aria-label="More Dexterity">+</button></div>
+          <div class="stat-row" data-stat="con"><span>Constitution</span><button data-dec aria-label="Less Constitution">−</button><span class="stat-val">0</span><button data-inc aria-label="More Constitution">+</button></div>
+          <div class="stat-row" data-stat="int"><span>Intelligence</span><button data-dec aria-label="Less Intelligence">−</button><span class="stat-val">0</span><button data-inc aria-label="More Intelligence">+</button></div>
+          <div class="stat-row" data-stat="wis"><span>Wisdom</span><button data-dec aria-label="Less Wisdom">−</button><span class="stat-val">0</span><button data-inc aria-label="More Wisdom">+</button></div>
+          <div class="stat-row" data-stat="luck"><span>Luck</span><button data-dec aria-label="Less Luck">−</button><span class="stat-val">0</span><button data-inc aria-label="More Luck">+</button></div>
+        </div>
+        <label class="opt-row">World seed <input id="creator-seed" type="number" inputmode="numeric" /></label>
+        <button id="creator-reroll">🎲 Random seed</button>
+        <button id="creator-begin">Begin</button>
+        <button id="creator-back">Back</button>
+      </div>
     </div>
   </body>
 </html>
