@@ -1,0 +1,39 @@
+PASS
+{
+  "rects": {
+    "vw": 390,
+    "readout": {
+      "top": 8,
+      "bottom": 32.796875,
+      "left": 167.328125,
+      "right": 380
+    },
+    "minimap": {
+      "top": 44.796875,
+      "bottom": 176.796875,
+      "left": 248,
+      "right": 380
+    },
+    "menu": {
+      "top": 188.796875,
+      "bottom": 232.796875,
+      "left": 336,
+      "right": 380
+    },
+    "zoomIn": {
+      "top": 244.796875,
+      "bottom": 288.796875,
+      "left": 336,
+      "right": 380
+    },
+    "hud": {
+      "top": 8,
+      "bottom": 78,
+      "left": 10,
+      "right": 160
+    }
+  },
+  "before": "HOLLOWVALE · tick 0 · tile (32, 32)",
+  "after": "HOLLOWVALE · tick 3 · tile (36, 32)",
+  "errors": []
+}
