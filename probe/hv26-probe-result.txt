@@ -11,10 +11,10 @@ PASS
   },
   "backWear": 1,
   "layout0": {
-    "count": 33,
+    "count": 18,
     "tiles": [
       false,
-      true,
+      false,
       false,
       false,
       false

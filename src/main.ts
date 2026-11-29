@@ -434,6 +434,11 @@ class Game {
       isTree: (x: number, y: number) => World.isTree(x, y),
       isPine: (x: number, y: number) => World.isPine(x, y),
       isForest: (x: number, y: number) => World.isForest(x, y),
+      isDry: (x: number, y: number) => World.isDry(x, y),
+      isMarsh: (x: number, y: number) => World.isMarsh(x, y),
+      regionNameAt: (x: number, y: number) => World.regionNameAt(x, y),
+      regionBiomeAt: (x: number, y: number) => World.regionBiomeAt(x, y),
+      regionFor: (x: number, y: number) => World.regionFor(x, y),
       isTributary: (x: number, y: number) => World.isTributary(x, y),
       riverOffset: () => World.riverOffset(),
       isBush: (x: number, y: number) => World.isBush(x, y),
@@ -828,8 +833,11 @@ class Game {
   private updateReadout(): void {
     // Area title + coords only. The tick counter is hidden by design;
     // the 600ms tick clock (and its 0-3 cycle) still drives all logic.
+    // The title is the name of the region you are standing in —
+    // Hollowvale at spawn, then Oakwood Forest, Duskmere Marsh ...
+    // as you cross into new regions.
     this.readout.textContent =
-      `HOLLOWVALE · tile (${this.tile.x}, ${this.tile.y})`;
+      `${World.regionNameAt(this.tile.x, this.tile.y).toUpperCase()} · tile (${this.tile.x}, ${this.tile.y})`;
   }
 
   private frame(now: number): void {

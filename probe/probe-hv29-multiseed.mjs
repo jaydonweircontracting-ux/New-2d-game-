@@ -56,11 +56,20 @@ async function loadSeed(seed) {
       }
     }
     // The forest / tree / resource layout in the patch around spawn.
+    // Forests are regions now (a whole 64x64 area is a forest), so
+    // the forest layout is the set of forest REGION coords in
+    // rx -2..2, ry -2..2 — the patch itself sits inside the spawn
+    // region, which is always a meadow, so sampling forest tiles
+    // there would be empty on every seed.
     for (let y = 20; y < 44; y++) {
       for (let x = 12; x < 52; x++) {
         if (window.__hv.isTree(x, y)) trees.push(x + ',' + y);
-        if (window.__hv.isForest(x, y)) forest.push(x + ',' + y);
         if (window.__hv.isBoulder(x, y) || window.__hv.isRock(x, y) || window.__hv.isFlower(x, y)) resources.push(x + ',' + y);
+      }
+    }
+    for (let ry = -2; ry <= 2; ry++) {
+      for (let rx = -2; rx <= 2; rx++) {
+        if (window.__hv.regionBiomeAt(rx * 64 + 32, ry * 64 + 32) === 'forest') forest.push(rx + ',' + ry);
       }
     }
     return {

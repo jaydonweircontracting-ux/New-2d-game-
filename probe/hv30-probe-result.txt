@@ -1,0 +1,24 @@
+PASS
+{
+  "nameDiff": 24,
+  "biomeDiff": 15,
+  "readouts": {
+    "spawn": "HOLLOWVALE · tile (32, 32)",
+    "other": "SILVERWICK MEADOW · tile (70, 32)"
+  },
+  "biomeLand": {
+    "forest": {
+      "rx": 4,
+      "ry": -4
+    },
+    "dry": {
+      "rx": 3,
+      "ry": -3
+    },
+    "forestTrees": 31,
+    "meadowTrees": 5,
+    "dryBoulders": 16,
+    "meadowBoulders": 5
+  },
+  "errors": []
+}

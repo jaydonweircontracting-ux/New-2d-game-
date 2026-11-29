@@ -10,29 +10,29 @@ PASS
     "0": {
       "water": 343,
       "trib": 29,
-      "trees": 33,
-      "forest": 369,
-      "resources": 55
+      "trees": 18,
+      "forest": 4,
+      "resources": 57
     },
     "1": {
       "water": 324,
       "trib": 13,
-      "trees": 23,
-      "forest": 77,
+      "trees": 16,
+      "forest": 5,
       "resources": 57
     },
     "999": {
       "water": 365,
       "trib": 55,
-      "trees": 18,
-      "forest": 11,
+      "trees": 16,
+      "forest": 7,
       "resources": 80
     },
     "12345": {
       "water": 371,
       "trib": 55,
       "trees": 22,
-      "forest": 0,
+      "forest": 4,
       "resources": 56
     }
   },

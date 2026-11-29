@@ -111,15 +111,21 @@ const samples = await page.evaluate(() => {
   }
   return pts;
 });
-const grass = samples.filter((p) => p[1] >= 120 && p[1] <= 175 && p[1] - p[0] > 40).length;
-const water = samples.filter((p) => p[2] > 150 && p[2] - p[1] > 40).length;
+const isGround = (p) =>
+  (p[1] >= 120 && p[1] <= 175 && p[1] - p[0] > 40) || // meadow grass
+  (p[1] >= 70 && p[1] <= 130 && p[1] - p[0] > 30) || // forest/marsh dark green
+  (p[0] > p[1] + 20 && p[0] > 100) || // dry wastes sandy tan
+  (p[2] > 150 && p[2] - p[1] > 40); // water
+const ground = samples.filter(isGround).length;
 // (Grass base is G 140-172; a dark speckle blade blended over it can
 // pull G down to ~125, so the band starts at 120. The G-R > 40 check
 // keeps the flat background fill (44,90,36) out. Water counts as
 // rendered terrain too — the far location (32,-2) looks south across
-// the river at y~4-6, so some sample points are legitimately blue.)
-console.log('ground samples at far location: grass', grass, '+ water', water, '/', samples.length);
-if (grass + water !== samples.length) fails.push(`not all terrain at far location: ${grass + water}/${samples.length} (${JSON.stringify(samples)})`);
+// the river at y~4-6, so some sample points are legitimately blue.
+// The dark-green and tan branches accept biome ground: a forest or
+// marsh is a darker green (G 70-130), dry wastes are sandy tan.)
+console.log('ground samples at far location:', ground, '/', samples.length);
+if (ground !== samples.length) fails.push(`not all terrain at far location: ${ground}/${samples.length} (${JSON.stringify(samples)})`);
 
 // (6) Minimap dot still centred on the player, far from spawn.
 await page.waitForTimeout(300);
@@ -136,5 +142,5 @@ await browser.close();
 if (errors.length > 0) fails.push('page/console errors: ' + errors.join(' | '));
 
 console.log(fails.length === 0 ? 'PROBE PASS' : 'PROBE FAIL: ' + fails.join(' ; '));
-writeFileSync(OUT + 'hv12-probe-result.txt', (fails.length === 0 ? 'PASS' : 'FAIL: ' + fails.join(' ; ')) + '\n' + JSON.stringify({ cSpawn, tWest, cWest0, cWest1, hasWest, tEast, cEast0, cEast1, hasEast, tNorth, cNorth0, cNorth1, hasNorth, grass, samples, dot, errors }, null, 2));
+writeFileSync(OUT + 'hv12-probe-result.txt', (fails.length === 0 ? 'PASS' : 'FAIL: ' + fails.join(' ; ')) + '\n' + JSON.stringify({ cSpawn, tWest, cWest0, cWest1, hasWest, tEast, cEast0, cEast1, hasEast, tNorth, cNorth0, cNorth1, hasNorth, ground, samples, dot, errors }, null, 2));
 process.exit(fails.length === 0 ? 0 : 1);

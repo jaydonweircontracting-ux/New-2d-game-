@@ -121,17 +121,21 @@ export class World {
 
   /** Land colour for a tile: grass green blended toward dirt brown
    * as foot traffic wears it (hue 108 -> 30, sat 46 -> 40), keeping
-   * the per-tile lightness whisper so a path is not flat. In a
-   * forest the ground is a darker green (hue 115, 8% darker) — it
-   * still reads as ground on the minimap and world map. */
+   * the per-tile lightness whisper so a path is not flat. The ground
+   * also takes its region's biome colour — a forest is a darker
+   * green, dry wastes are sandy tan, a marsh is a damp blue-green —
+   * so a biome reads on the main view, the minimap and the world map. */
   static landColor(tx: number, ty: number, wearF: number): string {
     const v = World.hash(tx, ty);
-    const forest = World.isForest(tx, ty);
-    const light = 42 + Math.floor(v * 8) - 4 + Math.round(2 * wearF) - (forest ? 8 : 0); // 38..46, +2 dirt, -8 forest
-    const baseHue = forest ? 115 : 108;
-    if (wearF <= 0) return `hsl(${baseHue}, 46%, ${light}%)`;
+    const biome = World.regionBiomeAt(tx, ty);
+    // Base hue / lightness shift per biome (meadow is the default).
+    const baseHue = biome === 'forest' ? 115 : biome === 'dry' ? 40 : biome === 'marsh' ? 140 : 108;
+    const baseSat = biome === 'dry' ? 42 : 46;
+    const lightShift = biome === 'forest' ? -8 : biome === 'dry' ? 6 : biome === 'marsh' ? -6 : 0;
+    const light = 42 + Math.floor(v * 8) - 4 + Math.round(2 * wearF) + lightShift; // 38..46, +2 dirt, biome shift
+    if (wearF <= 0) return `hsl(${baseHue}, ${baseSat}%, ${light}%)`;
     const hue = Math.round(baseHue - 78 * wearF);
-    const sat = Math.round(46 - 6 * wearF);
+    const sat = Math.round(baseSat - 6 * wearF);
     return `hsl(${hue}, ${sat}%, ${light}%)`;
   }
 
@@ -261,56 +265,113 @@ export class World {
   }
 
   /**
-   * The forest biome: a smooth value-noise over a coarse 16-tile
-   * hash grid (bilinear interpolation), so forests are large soft
-   * blobs, not scattered tiles. ~10% of the land is forest. The
-   * blobs move with the seed (the hash mixes it in), so every seed
-   * grows its forests somewhere different. */
+   * Named regions: the world is divided into 64x64-tile areas (4x4
+   * chunks), each with a random name and a biome. The name and biome
+   * come from hashing the region coords, so a new seed names and
+   * biomes every region differently — and the same seed always
+   * recreates the same regions. The region you start in (0,0) is
+   * always Hollowvale, a meadow.
+   */
+  static REGION_TILES = 64;
+
+  /** Region coords containing tile (tx, ty). Floor division, so negative tiles work. */
+  static regionFor(tx: number, ty: number): { rx: number; ry: number } {
+    return { rx: Math.floor(tx / World.REGION_TILES), ry: Math.floor(ty / World.REGION_TILES) };
+  }
+
+  /** A region's biome: meadow (half the land), forest, dry wastes,
+   * or marsh. The starting region is always a meadow. */
+  static regionBiome(rx: number, ry: number): 'meadow' | 'forest' | 'dry' | 'marsh' {
+    if (rx === 0 && ry === 0) return 'meadow';
+    const v = World.hash(rx + 2001, ry + 3001);
+    if (v < 0.5) return 'meadow';
+    if (v < 0.7) return 'forest';
+    if (v < 0.85) return 'dry';
+    return 'marsh';
+  }
+
+  /** A region's name: the starting region is Hollowvale; every other
+   * region is a random two-part name (Oakwood, Duskmere, Stonehollow
+   * ...) plus its biome word (Forest, Marsh, Wastes, Meadow). The
+   * parts are hash-picked, so a new seed renames every region. */
+  static regionName(rx: number, ry: number): string {
+    if (rx === 0 && ry === 0) return 'Hollowvale';
+    const FIRST = ['Oak', 'Dusk', 'Stone', 'Ember', 'Thorn', 'Silver', 'Moss', 'Raven', 'Gold', 'Iron', 'Ash', 'Birch', 'Willow', 'Hawk', 'Wolf', 'Star', 'Moon', 'Mist', 'Fog', 'Rowan'];
+    const SECOND = ['wood', 'mere', 'hollow', 'field', 'wick', 'pine', 'light', 'leaf', 'hold', 'ford', 'shire', 'vale', 'brook', 'fall', 'moor', 'heath', 'dale', 'gate', 'crest', 'run'];
+    const WORD: Record<string, string> = { meadow: 'Meadow', forest: 'Forest', dry: 'Wastes', marsh: 'Marsh' };
+    const biome = World.regionBiome(rx, ry);
+    const f = FIRST[Math.floor(World.hash(rx + 4001, ry + 5001) * FIRST.length)];
+    const s = SECOND[Math.floor(World.hash(rx + 6001, ry + 7001) * SECOND.length)];
+    return `${f}${s} ${WORD[biome]}`;
+  }
+
+  /** The name of the region tile (tx, ty) is in. */
+  static regionNameAt(tx: number, ty: number): string {
+    const { rx, ry } = World.regionFor(tx, ty);
+    return World.regionName(rx, ry);
+  }
+
+  /** The biome of the region tile (tx, ty) is in. */
+  static regionBiomeAt(tx: number, ty: number): 'meadow' | 'forest' | 'dry' | 'marsh' {
+    const { rx, ry } = World.regionFor(tx, ty);
+    return World.regionBiome(rx, ry);
+  }
+
+  /** A tile is in a forest region (dense trees, dark ground). */
   static isForest(tx: number, ty: number): boolean {
-    const gx = tx / 16;
-    const gy = ty / 16;
-    const x0 = Math.floor(gx);
-    const y0 = Math.floor(gy);
-    const fx = gx - x0;
-    const fy = gy - y0;
-    const h = (x: number, y: number) => World.hash(x + 6101, y + 5501);
-    const top = h(x0, y0) * (1 - fx) + h(x0 + 1, y0) * fx;
-    const bot = h(x0, y0 + 1) * (1 - fx) + h(x0 + 1, y0 + 1) * fx;
-    const v = top * (1 - fy) + bot * fy;
-    return v > 0.68;
+    return World.regionBiomeAt(tx, ty) === 'forest';
+  }
+
+  /** A tile is in a dry wastes region (sandy ground, more rocks). */
+  static isDry(tx: number, ty: number): boolean {
+    return World.regionBiomeAt(tx, ty) === 'dry';
+  }
+
+  /** A tile is in a marsh region (damp ground, more tufts and flowers). */
+  static isMarsh(tx: number, ty: number): boolean {
+    return World.regionBiomeAt(tx, ty) === 'marsh';
   }
 
   /**
    * Vegetation, placed deterministically by hashing offset coords so
-   * each kind rolls independently of the grass lightness hash.
-   * Trees (~2% of land, ~8% inside a forest) block movement; bushes
-   * (~4%) and grass tufts (~15%) are walkable scenery. Nothing grows
-   * on water, and no tree grows within 5 tiles of spawn.
+   * each kind rolls independently of the grass lightness hash. Trees
+   * block movement; bushes and grass tufts are walkable scenery.
+   * Nothing grows on water, and no tree grows within 5 tiles of
+   * spawn. Density follows the region's biome: a forest is thick
+   * with trees (~8%), a dry wastes is nearly treeless (~0.5%) with
+   * more rocks, a marsh is thick with tufts and flowers; a meadow
+   * is the middle ground (~2% trees, ~4% bushes, ~15% tufts).
    */
   static isTree(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty)) return false;
     if (Math.abs(tx - SPAWN.x) <= TREE_CLEAR_RADIUS && Math.abs(ty - SPAWN.y) <= TREE_CLEAR_RADIUS) return false;
-    return World.hash(tx + 733, ty + 911) < (World.isForest(tx, ty) ? 0.08 : 0.02);
+    const biome = World.regionBiomeAt(tx, ty);
+    const density = biome === 'forest' ? 0.08 : biome === 'dry' ? 0.005 : biome === 'marsh' ? 0.01 : 0.02;
+    return World.hash(tx + 733, ty + 911) < density;
   }
 
   static isBush(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty) || World.isTree(tx, ty)) return false;
-    return World.hash(tx + 1499, ty + 733) < 0.04;
+    const biome = World.regionBiomeAt(tx, ty);
+    return World.hash(tx + 1499, ty + 733) < (biome === 'forest' ? 0.02 : 0.04);
   }
 
   static isTuft(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBush(tx, ty)) return false;
-    return World.hash(tx + 2111, ty + 1709) < 0.15;
+    const biome = World.regionBiomeAt(tx, ty);
+    return World.hash(tx + 2111, ty + 1709) < (biome === 'marsh' ? 0.25 : biome === 'dry' ? 0.05 : 0.15);
   }
 
-  /** Boulders (~1% of land) block movement, like trees. Small rocks
-   * (~2%) are walkable scenery. Wild flowers (~5%) are walkable too.
+  /** Boulders (~1% of land, ~4% in dry wastes) block movement, like
+   * trees. Small rocks (~2%) are walkable scenery. Wild flowers
+   * (~5%, ~8% in a marsh, ~2% in dry wastes) are walkable too.
    * Nothing sits on water or on a tree, and no boulder grows within
    * 5 tiles of spawn (so you never start stuck). */
   static isBoulder(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty) || World.isTree(tx, ty)) return false;
     if (Math.abs(tx - SPAWN.x) <= TREE_CLEAR_RADIUS && Math.abs(ty - SPAWN.y) <= TREE_CLEAR_RADIUS) return false;
-    return World.hash(tx + 2909, ty + 1709) < 0.01;
+    const biome = World.regionBiomeAt(tx, ty);
+    return World.hash(tx + 2909, ty + 1709) < (biome === 'dry' ? 0.04 : 0.01);
   }
 
   static isRock(tx: number, ty: number): boolean {
@@ -320,7 +381,8 @@ export class World {
 
   static isFlower(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBush(tx, ty) || World.isTuft(tx, ty) || World.isBoulder(tx, ty) || World.isRock(tx, ty)) return false;
-    return World.hash(tx + 4201, ty + 3901) < 0.05;
+    const biome = World.regionBiomeAt(tx, ty);
+    return World.hash(tx + 4201, ty + 3901) < (biome === 'marsh' ? 0.08 : biome === 'dry' ? 0.02 : 0.05);
   }
 
   /** A flower's colour, picked by hash: red, yellow, white or purple. */
