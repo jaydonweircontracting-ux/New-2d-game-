@@ -64,7 +64,9 @@ if (hMove.state.xp !== 0 || hMove.state.level !== 1) fails.push(`movement grante
 if (hMove.state.hp !== 100) fails.push(`movement cost HP: ${hMove.state.hp}`);
 
 // --- (3) Rename in Options updates the HUD ---
-await page.click('#menubtns button[data-panel="options"]');
+// (Gear button removed in v8; Options is reached via the HUD tap -> menu.)
+await page.click('#hud');
+await page.click('#menu-options');
 await page.fill('#opt-name', 'Jaydon');
 await page.waitForTimeout(200);
 const hName = await hud();

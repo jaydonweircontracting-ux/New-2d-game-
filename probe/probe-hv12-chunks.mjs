@@ -113,7 +113,10 @@ const samples = await page.evaluate(() => {
   }
   return pts;
 });
-const grass = samples.filter((p) => p[1] >= 140 && p[1] <= 172).length;
+const grass = samples.filter((p) => p[1] >= 120 && p[1] <= 175 && p[1] - p[0] > 40).length;
+// (Grass base is G 140-172; a dark speckle blade blended over it can
+// pull G down to ~125, so the band starts at 120. The G-R > 40 check
+// keeps the flat background fill (44,90,36) out.)
 console.log('grass samples at far location:', grass, '/', samples.length);
 if (grass !== samples.length) fails.push(`not all grass at far location: ${grass}/${samples.length} (${JSON.stringify(samples)})`);
 

@@ -80,7 +80,7 @@ if (!isGrass(cornerNew)) fails.push(`minimap corner is not grass after teleport:
 await page.screenshot({ path: OUT + 'hv5-minimap.png' });
 
 // --- (2) Menu button opens menu, Resume closes it ---
-await page.click('#menubtns button[data-panel="menu"]');
+await page.click('#hud'); // HUD tap opens the menu (menu button removed v13)
 const menuOpen = await page.evaluate(() => ({
   overlay: !document.querySelector('#overlay').hidden,
   menu: !document.querySelector('#menu-panel').hidden,
@@ -94,7 +94,7 @@ if (!menuClosed) fails.push('menu did not close on Resume');
 
 // --- (3) Menu -> Options opens options; speed toggle run -> walk -> run ---
 // (The standalone gear button was removed in v8; Options lives in the menu.)
-await page.click('#menubtns button[data-panel="menu"]');
+await page.click('#hud'); // HUD tap opens the menu (menu button removed v13)
 await page.click('#menu-options');
 const optOpen = await page.evaluate(() => ({
   overlay: !document.querySelector('#overlay').hidden,
@@ -125,7 +125,7 @@ console.log('walk 1300ms:', JSON.stringify(beforeWalk.tile), '->', JSON.stringif
 if (walkDx < 2 || walkDx > 3) fails.push(`walk moved ${walkDx} tiles in 1300ms (expect 2-3 at 1/tick)`);
 
 // --- Minimap + readout toggles ---
-await page.click('#menubtns button[data-panel="menu"]');
+await page.click('#hud'); // HUD tap opens the menu (menu button removed v13)
 await page.click('#menu-options');
 await page.click('#opt-minimap');
 const mmHidden = await page.evaluate(() => document.querySelector('#minimap').style.display === 'none');

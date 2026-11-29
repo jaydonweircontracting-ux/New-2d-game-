@@ -199,10 +199,10 @@ class Game {
     const hideOverlay = () => {
       overlay.hidden = true;
     };
-    document.querySelectorAll<HTMLButtonElement>('#menubtns button[data-panel]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        showOverlay(btn.dataset.panel === 'options' ? 'options' : 'menu');
-      });
+    // Tapping the health UI (HUD) opens the menu — the HUD is the menu
+    // button now; there is no separate menu button on screen.
+    document.getElementById('hud')?.addEventListener('click', () => {
+      showOverlay('menu');
     });
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) hideOverlay();

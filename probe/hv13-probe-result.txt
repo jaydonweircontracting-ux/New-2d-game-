@@ -1,0 +1,39 @@
+PASS
+{
+  "menuBtn": {
+    "menubtns": false,
+    "menuAria": false,
+    "buttonsInControls": [
+      "+",
+      "−"
+    ]
+  },
+  "rects": {
+    "vw": 390,
+    "readout": {
+      "top": 8,
+      "bottom": 32.796875,
+      "right": 380
+    },
+    "minimap": {
+      "top": 44.796875,
+      "bottom": 176.796875,
+      "right": 380
+    },
+    "zoomIn": {
+      "top": 188.796875,
+      "bottom": 232.796875,
+      "right": 380
+    }
+  },
+  "menuOpen": {
+    "overlay": true,
+    "menu": true,
+    "options": false
+  },
+  "optOpen": true,
+  "closed": true,
+  "z0": 1,
+  "z1": 1.25,
+  "errors": []
+}
