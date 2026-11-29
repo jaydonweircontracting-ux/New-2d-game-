@@ -1,0 +1,19 @@
+PASS
+{
+  "buttons": {
+    "gear": null,
+    "menu": "ref: <Node>",
+    "count": 1
+  },
+  "menuOpen": {
+    "overlay": true,
+    "menu": true
+  },
+  "optOpen": {
+    "overlay": true,
+    "options": true
+  },
+  "speedBefore": 2,
+  "speedAfter": 1,
+  "errors": []
+}
