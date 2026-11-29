@@ -181,7 +181,7 @@
        * and count. Tap a filled slot to put it back in the bag. */
       #hands {
         position: fixed; left: 204px; bottom: max(16px, env(safe-area-inset-bottom));
-        display: flex; gap: 8px; z-index: 10;
+        display: flex; gap: 8px; z-index: 25;
       }
       .hand-slot {
         position: relative; width: 58px; height: 58px;
@@ -191,6 +191,7 @@
         -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
       }
       .hand-slot.filled { background: rgba(255, 255, 255, 0.22); }
+      .hand-slot.drag-over { border-color: #ffd75e; background: rgba(255, 215, 94, 0.35); }
       .hand-slot .hand-label {
         position: absolute; top: 2px; left: 5px; font-size: 11px; font-weight: 700;
         color: rgba(255, 255, 255, 0.75);
@@ -209,6 +210,28 @@
         background: rgba(255, 255, 255, 0.18); border: 1px solid rgba(255, 255, 255, 0.45);
         border-radius: 6px; color: #fff; font-size: 13px; padding: 3px 8px; cursor: pointer;
       }
+      /* The drag ghost: the item name follows your finger while you
+       * drag a bag row to a hand slot. */
+      .drag-ghost {
+        position: fixed; z-index: 40; pointer-events: none;
+        background: rgba(0, 0, 0, 0.8); color: #ffd75e;
+        font-size: 13px; font-weight: 600; padding: 6px 10px; border-radius: 6px;
+        border: 1px solid rgba(255, 215, 94, 0.6); white-space: nowrap;
+      }
+      /* Bag rows are draggable (press the name, drag to a hand). */
+      .tab-row[data-drag-item] { cursor: grab; touch-action: none; }
+      .tab-row[data-drag-item]:active { cursor: grabbing; }
+      /* The drag ghost: the item name follows your finger while you
+       * drag a bag row to a hand slot. Bag rows are draggable
+       * (press the name, drag to a hand). */
+      .drag-ghost {
+        position: fixed; z-index: 40; pointer-events: none;
+        background: rgba(0, 0, 0, 0.8); color: #ffd75e;
+        font-size: 13px; font-weight: 600; padding: 6px 10px; border-radius: 6px;
+        border: 1px solid rgba(255, 215, 94, 0.6); white-space: nowrap;
+      }
+      .tab-row[data-drag-item] { cursor: grab; touch-action: none; }
+      .tab-row[data-drag-item]:active { cursor: grabbing; }
       /* Eve's dialogue: her name on the left, your favor with her
        * in the top-right corner (a heart badge), then what she says.
        * The favor bar below the greeting shows the same number. */
@@ -255,7 +278,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-kw-RKrqB.js"></script>
+    <script type="module" crossorigin src="./assets/index-ClJn5iYi.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -323,6 +346,7 @@
         <div class="eve-head"><h1 id="eve-name">Eve · Companion</h1><span class="eve-favor-badge" id="eve-favor-badge">♥ 5/10</span></div>
         <div class="eve-text" id="eve-greeting"></div>
         <div class="eve-favor"><span id="eve-favor-text">Favor 5/10</span><span class="mini-bar"><span class="fill" id="eve-favor-fill" style="width: 50%"></span></span></div>
+        <button id="eve-give" hidden>Give the golden apple 🍎</button>
         <button id="eve-close">Close</button>
       </div>
     </div>
