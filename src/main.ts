@@ -6,7 +6,7 @@
 import { TickClock } from './tick';
 import { World, TILE, CHUNK_TILES, SPAWN } from './world';
 import { Input, type Dir } from './input';
-import { loadTiles, loadPlayerSprites, playerSprites, tileImages, ITEM_ICON_SRC } from './assets';
+import { loadTiles, loadPlayerSprites, playerSprites, loadEveSprites, eveSprites, tileImages, ITEM_ICON_SRC } from './assets';
 
 interface Vec {
   x: number;
@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 56;
-const RECENT_UPDATE = 'Your character walks now — a real walk cycle from the sprite sheet.';
+const HOLLOWVALE_VERSION = 58;
+const RECENT_UPDATE = 'New character sprite + the walk animation runs at double speed — the feet actually move now.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -273,10 +273,10 @@ class Game {
   private hands: { left: ItemStack | null; right: ItemStack | null } = { left: null, right: null };
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
-    hunger: 100, thirst: 100, energy: 100, seekKind: null,
+    hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0,
   };
   /** Eve's lines when you talk to her — she cycles through them. */
   private eveLine = 0;
@@ -659,7 +659,7 @@ class Game {
    * until their energy recovers. Thirst comes first, then hunger,
    * then rest — and an exhausted NPC (energy 0) rests no matter
    * what. */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null }, self: 'eve' | 'kid'): void {
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
     if (this.clock.tick % 12 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
@@ -750,6 +750,9 @@ class Game {
       npc.prevTile = { ...npc.lastRenderTile };
       npc.tile = { x: nx, y: ny };
       npc.facing = { ...s };
+      // Advance the walk cycle one frame per step (Eve has sprite
+      // frames; the kid's walkFrame is undefined and skips this).
+      if (npc.walkFrame !== undefined) npc.walkFrame = (npc.walkFrame + 1) % 6;
       // Walking costs energy.
       npc.energy = Math.max(0, npc.energy - 1);
       return;
@@ -1601,6 +1604,7 @@ class Game {
     // arrives.
     loadTiles().catch(() => undefined);
     loadPlayerSprites().catch(() => undefined);
+    loadEveSprites().catch(() => undefined);
     this.canvas = canvas;
     this.ctx = ctx;
     this.readout = readout;
@@ -1644,6 +1648,8 @@ class Game {
       runMode: () => this.runMode,
       tilesLoaded: () => tileImages() !== null,
       playerLoaded: () => playerSprites() !== null,
+      eveLoaded: () => eveSprites() !== null,
+      eveWalkFrame: () => this.eve.walkFrame,
       tickIntervalMs: () => this.clock.intervalMs,
       walkFrame: () => this.walkFrame,
       chunkCount: () => this.world.chunkCount,
@@ -2585,8 +2591,42 @@ class Game {
     const moving = this.eve.prevTile.x !== this.eve.tile.x || this.eve.prevTile.y !== this.eve.tile.y;
     const idleBob = moving ? 0 : Math.sin(performance.now() / 400) * 1.5;
     const walkBob = moving ? -Math.sin(a * Math.PI) * 2 : 0;
-    const top = cy - 14 + idleBob + walkBob; // head top
     const dir = this.eve.facing;
+    // Eve's own sprite (front / side / back, 6 walk frames each).
+    // The side pose faces right, so it is flipped for facing left.
+    // Drawn 44px tall with the feet at the shadow (cy + 12) — the
+    // same height as your sprite. The walk frame advances one per
+    // step AND once more at the midpoint of the glide (alpha > 0.5),
+    // so the animation runs at double the tick rate and her feet
+    // visibly move. Standing still shows frame 0 (idle).
+    // Falls back to the procedural drawing until the sprite loads.
+    const sprites = eveSprites();
+    if (sprites) {
+      const frames = dir.y === -1 ? sprites.back : dir.x !== 0 ? sprites.side : sprites.front;
+      const frame = moving ? (this.eve.walkFrame + (a > 0.5 ? 1 : 0)) % 6 : 0;
+      const img = frames[frame];
+      const drawH = 44;
+      const drawW = (img.width / img.height) * drawH;
+      const top = cy + 12 - drawH + idleBob + walkBob;
+      if (dir.x !== 0 && dir.x === -1) {
+        ctx.save();
+        ctx.translate(cx, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(img, -drawW / 2, top, drawW, drawH);
+        ctx.restore();
+      } else {
+        ctx.drawImage(img, cx - drawW / 2, top, drawW, drawH);
+      }
+      // Name label above her head.
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillText('Eve', cx + 1, top - 5);
+      ctx.fillStyle = '#fff';
+      ctx.fillText('Eve', cx, top - 6);
+      return;
+    }
+    const top = cy - 14 + idleBob + walkBob; // head top
     const hair = '#e8c85a'; // long golden hair
     const dress = '#c85a6a'; // rose dress
     const skin = '#f2c89b';
@@ -2730,14 +2770,17 @@ class Game {
     // each). The side pose faces right, so it is flipped for facing
     // left. Drawn 44px tall with the feet at the shadow (cy + 12) —
     // taller than the old procedural chibi, as the art is. The walk
-    // frame advances one per step while moving; standing still shows
+    // frame advances one per step AND once more at the midpoint of
+    // the glide (alpha > 0.5), so the animation runs at double the
+    // tick rate and the feet visibly move. Standing still shows
     // frame 0 (idle). Falls back to the procedural drawing until
     // the sprite loads.
     const sprites = playerSprites();
     if (sprites) {
       const frames = back ? sprites.back : side ? sprites.side : sprites.front;
       const moving = this.tile.x !== this.prevTile.x || this.tile.y !== this.prevTile.y;
-      const img = frames[moving ? this.walkFrame : 0];
+      const frame = moving ? (this.walkFrame + (this.clock.alpha > 0.5 ? 1 : 0)) % 6 : 0;
+      const img = frames[frame];
       const drawH = 44;
       const drawW = (img.width / img.height) * drawH;
       const top = cy + 12 - drawH;

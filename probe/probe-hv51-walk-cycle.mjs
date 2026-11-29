@@ -61,12 +61,6 @@ const distinct = new Set(frames).size;
 if (distinct < 4) fails.push(`the walk cycle should visit at least 4 distinct frames while holding right, saw ${distinct}: ${JSON.stringify(frames)}`);
 if (!frames.includes(0)) fails.push(`the walk cycle should wrap back to frame 0, saw ${JSON.stringify(frames)}`);
 
-// (3) The legs change position between frames. Read the sprite
-// MID-GLIDE (while the player is moving, so the walk frame is the
-// one being drawn — standing still always shows the idle frame).
-// Poll until the walk frame is the target, then read a small grid
-// in the leg/shoe area at once; the frames differ in leg pose, so
-// at least one pixel in the grid should differ.
 const legGrid = () => page.evaluate(() => {
   const c = document.getElementById('game');
   const rect = c.getBoundingClientRect();
@@ -112,7 +106,37 @@ else {
   if (same) fails.push('the legs should be in a different pose at walk frame 2 than frame 0, but the leg grid is identical');
 }
 
-await page.screenshot({ path: OUT + 'hv56-walk-cycle.png' });
+// (3b) The walk animation runs at DOUBLE the tick rate: the
+// displayed frame changes once more at the midpoint of the glide,
+// so the feet move twice per step. Sample the leg grid early in a
+// glide (alpha < 0.4) and late in the same glide (alpha > 0.6) —
+// the two grids should differ, proving the frame changed mid-step.
+const alpha = () => page.evaluate(() => window.__hv.alpha());
+const waitForAlpha = async (lo, hi, timeoutMs = 3000) => {
+  const start = performance.now();
+  while (performance.now() - start < timeoutMs) {
+    const a = await alpha();
+    if (a >= lo && a <= hi) return true;
+    await sleep(16);
+  }
+  return false;
+};
+await page.evaluate(() => window.__hv.teleport(32, 32));
+await sleep(700);
+await page.keyboard.down('ArrowRight');
+let early = null, late = null;
+if (await waitForAlpha(0.1, 0.4)) early = await legGrid();
+if (await waitForAlpha(0.6, 0.95)) late = await legGrid();
+await page.keyboard.up('ArrowRight');
+console.log('leg grid early in glide:', JSON.stringify(early));
+console.log('leg grid late in glide:', JSON.stringify(late));
+if (!early || !late) fails.push('could not sample the leg grid at both halves of a glide');
+else {
+  const same = early.every((p, i) => JSON.stringify(p) === JSON.stringify(late[i]));
+  if (same) fails.push('the walk frame should change at the midpoint of the glide (double speed), but the leg grid is identical early and late in the step');
+}
+
+await page.screenshot({ path: OUT + 'hv58-walk-cycle.png' });
 await browser.close();
 if (errors.length > 0) fails.push('page/console errors: ' + errors.join(' | '));
 

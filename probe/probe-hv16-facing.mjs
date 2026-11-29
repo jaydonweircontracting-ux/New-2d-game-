@@ -68,8 +68,10 @@ const headLeft = () => grid(-20, -2, -64, -36, 2);
 const headRight = () => grid(2, 20, -64, -36, 2);
 // The centre of the head (where the face would be) — the ears at
 // the sides can show a little skin even from behind, so the back
-// check uses the centre only.
-const headCenter = () => grid(-8, 8, -64, -36, 2);
+// check uses the centre only. The y-range starts at -56, not -64:
+// the very top of the head is the dark hair outline, which the
+// eye check would mistake for eyes.
+const headCenter = () => grid(-8, 8, -56, -36, 2);
 const chest = () => grid(-12, 12, -24, -8, 4);
 const walk = async (key) => {
   await page.keyboard.down(key);

@@ -103,6 +103,44 @@ export function playerSprites(): PlayerSprites | null {
   return player;
 }
 
+/** Eve's sprite — her own character art (front, side, back), once
+ * loaded (null until then). The side pose faces right; the game
+ * flips it for facing left. Each direction has 6 walk frames (row 0
+ * of her sprite sheet); frame 0 is the idle pose. */
+export type EveSprites = PlayerSprites;
+
+let eve: EveSprites | null = null;
+let evePromise: Promise<EveSprites> | null = null;
+
+/** Start loading Eve's sprite (idempotent). Resolves with the walk
+ * frames per direction; a failure rejects and the game keeps its
+ * procedural Eve drawing. */
+export function loadEveSprites(): Promise<EveSprites> {
+  if (evePromise) return evePromise;
+  evePromise = (async () => {
+    // Eve's own sprite lives in assets/eve/ (not in the Pixel
+    // Village Pack folder). Row 0 of the sheet is the walk cycle:
+    // 6 frames per direction, frame 0 idle.
+    const load = (dir: string) =>
+      Promise.all(
+        Array.from({ length: WALK_FRAMES }, (_, i) => loadImage(`assets/eve/walk/${dir}_${i}.png`)),
+      );
+    const [front, side, back] = await Promise.all([load('front'), load('side'), load('back')]);
+    eve = { front, side, back };
+    return eve;
+  })();
+  evePromise.catch(() => {
+    evePromise = null;
+  });
+  return evePromise;
+}
+
+/** The loaded Eve sprite, or null while it is still loading (or if
+ * loading failed). The game draws its procedural Eve then. */
+export function eveSprites(): EveSprites | null {
+  return eve;
+}
+
 /** Item icon for a game item id, as a pack image path (relative).
  * Matches the pack's own art: the log pile is the wood, the blue
  * sapphire reads as a blueberry at icon size, the apple is the
