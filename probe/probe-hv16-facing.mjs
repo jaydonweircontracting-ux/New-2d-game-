@@ -60,10 +60,16 @@ const isSkin = (p) => p[0] > 200 && p[1] >= 150 && p[1] <= 215 && p[2] >= 100 &&
 const isHair = (p) => p[0] >= 70 && p[0] <= 175 && p[1] >= 40 && p[1] <= 115 && p[2] <= 85 && p[0] > p[1] + 15;
 const isGrey = (p) => Math.abs(p[0] - p[1]) < 25 && Math.abs(p[1] - p[2]) < 25 && p[0] > 100 && p[0] < 200;
 // Head region: 64..36 backing px above the centre (32..18 world px).
-// Chest region: 24..8 backing px above the centre.
-const head = () => grid(-20, 20, -64, -36, 4);
-const headLeft = () => grid(-20, -2, -64, -36, 4);
-const headRight = () => grid(2, 20, -64, -36, 4);
+// Chest region: 24..8 backing px above the centre. The sprite's
+// eyes are only a couple of backing pixels wide, so the head grid
+// steps by 2 — a 4px step skips right over them.
+const head = () => grid(-20, 20, -64, -36, 2);
+const headLeft = () => grid(-20, -2, -64, -36, 2);
+const headRight = () => grid(2, 20, -64, -36, 2);
+// The centre of the head (where the face would be) — the ears at
+// the sides can show a little skin even from behind, so the back
+// check uses the centre only.
+const headCenter = () => grid(-8, 8, -64, -36, 2);
 const chest = () => grid(-12, 12, -24, -8, 4);
 const walk = async (key) => {
   await page.keyboard.down(key);
@@ -83,9 +89,11 @@ const cases = [
     } },
   { key: 'ArrowUp', name: 'up', facing: { x: 0, y: -1 },
     check: async () => {
-      const h = await head();
-      if (!h.some(isHair)) return 'head has no hair';
-      if (h.some(isSkin)) return 'back of head shows skin (should be all hair)';
+      const h = await headCenter();
+      if (!h.some(isHair)) return 'head centre has no hair';
+      // The face's eyes are the reliable marker — from behind the
+      // head is all hair, so no dark eye pixels in the centre.
+      if (h.some(isDark)) return 'back of head shows dark eyes (should be all hair)';
       return null;
     } },
   { key: 'ArrowRight', name: 'right', facing: { x: 1, y: 0 },

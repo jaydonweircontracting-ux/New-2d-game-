@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 55;
-const RECENT_UPDATE = 'Walking speed is constant now — full speed from the very first step.';
+const HOLLOWVALE_VERSION = 56;
+const RECENT_UPDATE = 'Your character walks now — a real walk cycle from the sprite sheet.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -221,6 +221,9 @@ class Game {
   private facing: Dir = { x: 0, y: 1 };
   /** True while the player stepped on the most recent tick. */
   private steppedThisTick = false;
+  /** Walk-cycle frame (0-5) for the player's sprite. Advances one
+   * frame per step; frame 0 is the idle pose, shown standing still. */
+  private walkFrame = 0;
   /** Camera zoom (1 = one world pixel per CSS pixel). Buttons step x1.25. */
   private zoom = 1;
   /** Character: name, health and experience. Nothing in the blank
@@ -1642,6 +1645,7 @@ class Game {
       tilesLoaded: () => tileImages() !== null,
       playerLoaded: () => playerSprites() !== null,
       tickIntervalMs: () => this.clock.intervalMs,
+      walkFrame: () => this.walkFrame,
       chunkCount: () => this.world.chunkCount,
       hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
       isWater: (x: number, y: number) => World.isWater(x, y),
@@ -2371,6 +2375,8 @@ class Game {
         // overwrites this with the interpolated position anyway.
         this.lastRenderTile = { ...this.tile };
         this.steppedThisTick = true;
+        // Advance the walk cycle one frame per step.
+        this.walkFrame = (this.walkFrame + 1) % 6;
       }
     }
     // Constant walking speed: the next tick lands exactly when this
@@ -2720,14 +2726,18 @@ class Game {
     ctx.ellipse(cx, cy + 12, 10, 4, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // The player's own sprite (front / side / back). The side pose
-    // faces right, so it is flipped for facing left. Drawn 44px
-    // tall with the feet at the shadow (cy + 12) — taller than the
-    // old procedural chibi, as the art is. Falls back to the
-    // procedural drawing until the sprite loads.
+    // The player's own sprite (front / side / back, 6 walk frames
+    // each). The side pose faces right, so it is flipped for facing
+    // left. Drawn 44px tall with the feet at the shadow (cy + 12) —
+    // taller than the old procedural chibi, as the art is. The walk
+    // frame advances one per step while moving; standing still shows
+    // frame 0 (idle). Falls back to the procedural drawing until
+    // the sprite loads.
     const sprites = playerSprites();
     if (sprites) {
-      const img = back ? sprites.back : side ? sprites.side : sprites.front;
+      const frames = back ? sprites.back : side ? sprites.side : sprites.front;
+      const moving = this.tile.x !== this.prevTile.x || this.tile.y !== this.prevTile.y;
+      const img = frames[moving ? this.walkFrame : 0];
       const drawH = 44;
       const drawW = (img.width / img.height) * drawH;
       const top = cy + 12 - drawH;

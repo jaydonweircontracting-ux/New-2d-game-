@@ -61,29 +61,33 @@ export function tileImages(): TileSet | null {
 
 /** The player's sprite — the user's own character art (front, side,
  * back), once loaded (null until then). The side pose faces right;
- * the game flips it for facing left. */
+ * the game flips it for facing left. Each direction has 6 walk
+ * frames (row 0 of the sprite sheet); frame 0 is the idle pose. */
 export interface PlayerSprites {
-  front: HTMLImageElement;
-  side: HTMLImageElement;
-  back: HTMLImageElement;
+  front: HTMLImageElement[];
+  side: HTMLImageElement[];
+  back: HTMLImageElement[];
 }
+
+const WALK_FRAMES = 6;
 
 let player: PlayerSprites | null = null;
 let playerPromise: Promise<PlayerSprites> | null = null;
 
 /** Start loading the player sprite (idempotent). Resolves with the
- * three poses; a failure rejects and the game keeps its procedural
- * player drawing. */
+ * walk frames per direction; a failure rejects and the game keeps
+ * its procedural player drawing. */
 export function loadPlayerSprites(): Promise<PlayerSprites> {
   if (playerPromise) return playerPromise;
   playerPromise = (async () => {
     // The player's own sprite lives in assets/player/ (not in the
-    // Pixel Village Pack folder).
-    const [front, side, back] = await Promise.all([
-      loadImage('assets/player/front.png'),
-      loadImage('assets/player/side.png'),
-      loadImage('assets/player/back.png'),
-    ]);
+    // Pixel Village Pack folder). Row 0 of the sheet is the walk
+    // cycle: 6 frames per direction, frame 0 idle.
+    const load = (dir: string) =>
+      Promise.all(
+        Array.from({ length: WALK_FRAMES }, (_, i) => loadImage(`assets/player/walk/${dir}_${i}.png`)),
+      );
+    const [front, side, back] = await Promise.all([load('front'), load('side'), load('back')]);
     player = { front, side, back };
     return player;
   })();
