@@ -1,0 +1,17 @@
+PASS
+{
+  "intervalAfterPress": {
+    "before": {
+      "x": 32,
+      "y": 32
+    },
+    "after": {
+      "x": 33,
+      "y": 32
+    },
+    "interval": 300
+  },
+  "early": 0.09971709413707945,
+  "late": 0.1056949922132879,
+  "errors": []
+}

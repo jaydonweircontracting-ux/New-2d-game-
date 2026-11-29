@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 54;
-const RECENT_UPDATE = 'New player sprite — your character, front, side and back.';
+const HOLLOWVALE_VERSION = 55;
+const RECENT_UPDATE = 'Walking speed is constant now — full speed from the very first step.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1641,6 +1641,7 @@ class Game {
       runMode: () => this.runMode,
       tilesLoaded: () => tileImages() !== null,
       playerLoaded: () => playerSprites() !== null,
+      tickIntervalMs: () => this.clock.intervalMs,
       chunkCount: () => this.world.chunkCount,
       hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
       isWater: (x: number, y: number) => World.isWater(x, y),
@@ -2315,6 +2316,7 @@ class Game {
   private onTick(): void {
     const dir = this.input.dir;
     this.steppedThisTick = false;
+    let movedTiles = 0;
     if (dir) {
       // Face the direction you're trying to walk, even if the step is blocked.
       this.facing = dir;
@@ -2353,6 +2355,7 @@ class Game {
         // 2-tile step, not just the landing tile.)
         this.world.addWear(nx, ny);
         moved = true;
+        movedTiles += 1;
       }
       if (moved) {
         // Anchor the new glide at the position the player was last
@@ -2370,6 +2373,15 @@ class Game {
         this.steppedThisTick = true;
       }
     }
+    // Constant walking speed: the next tick lands exactly when this
+    // step's glide finishes, so the player moves at one speed from
+    // the very first step. A tile takes 300ms at Run speed (2 tiles
+    // per 600ms tick) and 600ms at Walk speed — so a one-tile press
+    // step is followed by its next tick after 300ms, not a full
+    // 600ms of crawling. No movement this tick means the default
+    // 600ms cadence.
+    const msPerTile = TickClock.TICK_MS / (this.runMode && !this.isOverencumbered() ? RUN_TILES_PER_TICK : 1);
+    this.clock.setNextInterval(movedTiles > 0 ? movedTiles * msPerTile : TickClock.TICK_MS);
     // No step this tick: pin the render anchor to the logical tile.
     // Without this, playerPixel() keeps interpolating prevTile -> tile
     // while alpha cycles 0..1 each tick, so the sprite snaps back to
