@@ -55,6 +55,7 @@ interface ItemStack {
 const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number }> = {
   wood: { name: 'Wood', weight: 2 },
   berry: { name: 'Berry', weight: 0.1, hunger: 15 },
+  goldenApple: { name: 'Golden Apple', weight: 0.5 },
 };
 
 interface SaveData {
@@ -75,6 +76,7 @@ interface SaveData {
     items: ItemStack[];
     hands: { left: ItemStack | null; right: ItemStack | null };
     eve: { tile: Vec; facing: Dir; favor: number };
+    goldenAppleTaken: boolean;
     hunger: number;
     thirst: number;
     equipment: Record<string, string | null>;
@@ -171,6 +173,11 @@ class Game {
    * slowly as the ticks pass; at 0 the body starts taking damage. */
   private hunger = 100;
   private thirst = 100;
+  /** The one golden apple: it lies on the ground by the spawn
+   * (tile (34, 32), just past Eve) until you pick it up. Once
+   * taken it is gone for good — there is only one. */
+  private static readonly GOLDEN_APPLE_TILE: Vec = { x: 34, y: 32 };
+  private goldenAppleTaken = false;
   /** Bag contents — stacks of real items (wood from chopping trees). */
   private items: ItemStack[] = [];
   /** What each hand holds — two slots, like a hotbar with two slots.
@@ -376,15 +383,64 @@ class Game {
   }
 
   /** Chop the tree at (tx, ty): the player must be within 2 tiles.
-   * Each chop takes 1 HP off the tree, gives 1 wood and 10
-   * Woodcutting XP; at 0 HP the tree falls and is gone. Returns
-   * false if there is no tree there or it is out of reach. */
+   * Each hit takes 1 HP off the tree and 10 Woodcutting XP; the
+   * tree falls on the 3rd hit and only then gives you 1 log
+   * (1 wood). Returns false if there is no tree there or it is
+   * out of reach. */
   chopAt(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (!World.chopTree(tx, ty)) return false;
-    this.addItem('wood', 'Wood', 1);
     this.gainSkillXp('Woodcutting', 10);
+    if (World.treeHpAt(tx, ty) <= 0) this.addItem('wood', 'Wood', 1);
     return true;
+  }
+
+  /** Attack the tree in front of you (the tile your facing points
+   * at) with a hand. Returns false if no tree is in front of you. */
+  attackTreeInFront(): boolean {
+    const tx = this.tile.x + this.facing.x;
+    const ty = this.tile.y + this.facing.y;
+    return this.chopAt(tx, ty);
+  }
+
+  /** Pick up the golden apple (from the ground tile it lies on, or
+   * by tapping it within 2 tiles). It goes into your bag. Returns
+   * false if it is already taken or out of reach. */
+  pickUpGoldenApple(): boolean {
+    if (this.goldenAppleTaken) return false;
+    const a = Game.GOLDEN_APPLE_TILE;
+    if (Math.max(Math.abs(a.x - this.tile.x), Math.abs(a.y - this.tile.y)) > 2) return false;
+    this.goldenAppleTaken = true;
+    this.addItem('goldenApple', 'Golden Apple', 1);
+    return true;
+  }
+
+  /** Give Eve the golden apple (from your bag or a hand). Her favor
+   * maxes to 10. Returns false if you do not have one. */
+  giveEveGoldenApple(): boolean {
+    const inBag = this.items.find((s) => s.id === 'goldenApple');
+    if (inBag) {
+      inBag.count -= 1;
+      if (inBag.count <= 0) this.items.splice(this.items.indexOf(inBag), 1);
+    } else if (this.hands.left?.id === 'goldenApple') {
+      this.hands.left = null;
+    } else if (this.hands.right?.id === 'goldenApple') {
+      this.hands.right = null;
+    } else {
+      return false;
+    }
+    this.eve.favor = NPC_FAVOR_MAX;
+    this.npcs = this.npcs.map((n) => (n.id === 'eve' ? { ...n, favor: this.eve.favor } : n));
+    this.renderHands();
+    this.renderMenuTab();
+    return true;
+  }
+
+  /** True when you carry a golden apple (in the bag or a hand). */
+  private hasGoldenApple(): boolean {
+    return this.itemCount('goldenApple') > 0
+      || this.hands.left?.id === 'goldenApple'
+      || this.hands.right?.id === 'goldenApple';
   }
 
   /** Place Eve beside the player: the nearest walkable tile next to
@@ -406,63 +462,6 @@ class Game {
     this.eve.tile = { ...SPAWN };
     this.eve.prevTile = { ...SPAWN };
     this.eve.lastRenderTile = { ...SPAWN };
-  }
-
-  /** Eve follows you: each tick, if she is more than 2 tiles away
-   * she takes up to 2 steps toward you (so she keeps up when you
-   * run), stepping around water, trees and boulders. She never
-   * blocks you — you can walk through her tile. Her glide anchors
-   * at the position she was last rendered at (lastRenderTile,
-   * updated every frame in drawEve), exactly like yours — so a
-   * tick firing mid-glide does not snap her back to a whole tile. */
-  private eveFollow(): void {
-    const dx = this.tile.x - this.eve.tile.x;
-    const dy = this.tile.y - this.eve.tile.y;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) <= 2) {
-      // Standing still: pin the render anchor to the logical tile,
-      // so she does not drift while she waits.
-      this.eve.prevTile = { ...this.eve.tile };
-      this.eve.lastRenderTile = { ...this.eve.tile };
-      return;
-    }
-    this.eve.prevTile = { ...this.eve.lastRenderTile };
-    let steps = 0;
-    while (steps < 2 && Math.max(Math.abs(this.tile.x - this.eve.tile.x), Math.abs(this.tile.y - this.eve.tile.y)) > 2) {
-      const cx = this.tile.x - this.eve.tile.x;
-      const cy = this.tile.y - this.eve.tile.y;
-      const tryStep = (sx: number, sy: number): boolean => {
-        const nx = this.eve.tile.x + sx;
-        const ny = this.eve.tile.y + sy;
-        if (World.isWater(nx, ny) || World.isTree(nx, ny) || World.isBoulder(nx, ny)) return false;
-        this.eve.tile = { x: nx, y: ny };
-        this.eve.facing = { x: sx, y: sy };
-        return true;
-      };
-      // Try the axis with the larger gap first, then the other axis,
-      // then a perpendicular sidestep (so a tree or boulder in the
-      // direct path does not strand her — she walks around it).
-      const dirs: [number, number][] = [];
-      if (Math.abs(cx) >= Math.abs(cy)) {
-        if (cx !== 0) dirs.push([Math.sign(cx), 0]);
-        if (cy !== 0) dirs.push([0, Math.sign(cy)]);
-        dirs.push([0, 1], [0, -1]);
-      } else {
-        if (cy !== 0) dirs.push([0, Math.sign(cy)]);
-        if (cx !== 0) dirs.push([Math.sign(cx), 0]);
-        dirs.push([1, 0], [-1, 0]);
-      }
-      let moved = false;
-      for (const [sx, sy] of dirs) {
-        if (tryStep(sx, sy)) { moved = true; break; }
-      }
-      if (!moved) break;
-      steps++;
-    }
-    // Do NOT set lastRenderTile here: drawEve is its only writer, so
-    // it always holds the position she was last rendered at (a
-    // fractional tile). If eveFollow wrote the whole destination
-    // tile, the next tick's prevTile would snap her there before
-    // drawEve could correct it — the flash.
   }
 
   /** Talk to Eve (she must be within 2 tiles): she waves, her favor
@@ -489,8 +488,26 @@ class Game {
     setText('eve-favor-badge', `♥ ${this.eve.favor}/${NPC_FAVOR_MAX}`);
     const fill = document.getElementById('eve-favor-fill') as HTMLElement | null;
     if (fill) fill.style.width = `${(this.eve.favor / NPC_FAVOR_MAX) * 100}%`;
+    // The gift option: only when you carry the golden apple. Giving
+    // it maxes her favor to 10.
+    const giveBtn = document.getElementById('eve-give') as HTMLButtonElement | null;
+    if (giveBtn) giveBtn.hidden = !this.hasGoldenApple();
     this.showOverlayPanel('eve');
     this.renderMenuTab();
+    return true;
+  }
+
+  /** Give Eve the golden apple from her dialogue. Her favor maxes
+   * to 10 and she says so. Returns false if you do not have one. */
+  giveEveAppleFromDialogue(): boolean {
+    if (!this.giveEveGoldenApple()) return false;
+    setText('eve-greeting', 'A golden apple! For me? Oh — thank you. I\u2019ll keep it safe, always.');
+    setText('eve-favor-text', `Favor ${this.eve.favor}/${NPC_FAVOR_MAX}`);
+    setText('eve-favor-badge', `♥ ${this.eve.favor}/${NPC_FAVOR_MAX}`);
+    const fill = document.getElementById('eve-favor-fill') as HTMLElement | null;
+    if (fill) fill.style.width = `${(this.eve.favor / NPC_FAVOR_MAX) * 100}%`;
+    const giveBtn = document.getElementById('eve-give') as HTMLButtonElement | null;
+    if (giveBtn) giveBtn.hidden = true;
     return true;
   }
 
@@ -512,6 +529,8 @@ class Game {
   /** A tiny drawn icon for an item id (text glyph in the hand slot). */
   private static itemIcon(id: string): string {
     if (id === 'wood') return '🪵';
+    if (id === 'goldenApple') return '🍎';
+    if (id === 'berry') return '🫐';
     return '▣';
   }
 
@@ -577,6 +596,7 @@ class Game {
           right: this.hands.right ? { ...this.hands.right } : null,
         },
         eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor },
+        goldenAppleTaken: this.goldenAppleTaken,
         hunger: this.hunger,
         thirst: this.thirst,
         equipment: { ...this.equipment },
@@ -634,15 +654,18 @@ class Game {
     // Bag: real items with counts and weights. Tapping Left / Right
     // puts the whole stack into that hand (swapping what was there
     // back). Food has an Eat button (one unit, restores hunger).
+    // Rows are draggable: press and drag a row onto a hand slot
+    // (the L / R squares stay visible above the menu) to put the
+    // stack in that hand.
     const fmtW = (w: number) => (Math.round(w * 10) / 10).toFixed(1);
     set('bag', this.items.length === 0
       ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
       : this.items.map((it) => {
           const eat = Game.itemHunger(it.id) > 0
             ? `<button data-eat="${it.id}">Eat +${Game.itemHunger(it.id)}</button>` : '';
-          return `<div class="tab-row"><span>${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><span class="bag-equip">${eat}<button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button></span></div>`;
+          return `<div class="tab-row" data-drag-item="${it.id}"><span>${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><span class="bag-equip">${eat}<button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button></span></div>`;
         }).join('')
-        + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap Left or Right to put a stack in that hand</div>`);
+        + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap Left or Right, or drag a row onto a hand slot, to put a stack in that hand</div>`);
     // Equipment: the 8 slots (all empty for now) + the two hands,
     // each with its weight, and the equipped total.
     const slotLabel: Record<string, string> = {
@@ -763,6 +786,7 @@ class Game {
       }
       this.hunger = typeof p.hunger === 'number' ? p.hunger : 100;
       this.thirst = typeof p.thirst === 'number' ? p.thirst : 100;
+      this.goldenAppleTaken = p.goldenAppleTaken === true;
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -783,7 +807,7 @@ class Game {
     // logbook (met, favor 5) — she is the first person in it.
     this.npcs = [{
       id: 'eve', name: 'Eve', title: 'Companion',
-      detail: 'Your companion. She walks beside you and follows wherever you go.',
+      detail: 'Your companion. She waits by the spawn — she likes the golden apple.',
       favor: this.eve.favor, met: true,
     }];
     const canvas = document.getElementById('game') as HTMLCanvasElement | null;
@@ -867,6 +891,12 @@ class Game {
       equipHand: (hand: 'left' | 'right', itemId: string) => this.equipHand(hand, itemId),
       unequipHand: (hand: 'left' | 'right') => this.unequipHand(hand),
       wood: () => this.itemCount('wood'),
+      goldenAppleTaken: () => this.goldenAppleTaken,
+      goldenAppleTile: () => ({ ...Game.GOLDEN_APPLE_TILE }),
+      pickUpGoldenApple: () => this.pickUpGoldenApple(),
+      attackTreeInFront: () => this.attackTreeInFront(),
+      giveEveGoldenApple: () => this.giveEveAppleFromDialogue(),
+      hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
       setHunger: (n: number) => { this.hunger = Math.max(0, Math.min(100, n)); this.updateHud(); },
@@ -987,10 +1017,14 @@ class Game {
     document.getElementById('menu-options')?.addEventListener('click', () => showOverlay('options'));
     document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
     document.getElementById('eve-close')?.addEventListener('click', hideOverlay);
-    // Hand slots beside the D-pad: tap a filled hand to put its stack
-    // back in the bag.
+    document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
+    // Hand slots beside the D-pad: tapping one attacks the tree in
+    // front of you (if you face one), otherwise it puts that hand's
+    // stack back in the bag. The attack is how you chop: 3 hits on
+    // a tree fells it for 1 log.
     for (const hand of ['left', 'right'] as const) {
       document.getElementById(`hand-${hand}`)?.addEventListener('click', () => {
+        if (this.attackTreeInFront()) return;
         this.unequipHand(hand);
         this.renderMenuTab();
       });
@@ -1028,6 +1062,10 @@ class Game {
       const ty = Math.floor(wy / TILE);
       if (tx === this.eve.tile.x && ty === this.eve.tile.y) {
         this.talkToEve();
+        return;
+      }
+      if (!this.goldenAppleTaken && tx === Game.GOLDEN_APPLE_TILE.x && ty === Game.GOLDEN_APPLE_TILE.y) {
+        this.pickUpGoldenApple();
         return;
       }
       if (World.isTree(tx, ty)) { this.chopAt(tx, ty); return; }
@@ -1078,6 +1116,68 @@ class Game {
         }, 2000);
       }
     });
+
+    // Drag a bag row onto a hand slot (pointer events, so it works
+    // with a finger): the L / R squares stay visible above the menu.
+    this.wireBagDrag();
+  }
+
+  /** Pointer-based drag from the bag to a hand slot. A bag row's
+   * name area starts a drag (its buttons keep their own tap
+   * actions); a ghost follows your finger, and releasing over a
+   * hand slot puts that stack in that hand. */
+  private wireBagDrag(): void {
+    const content = document.getElementById('menu-tab-content');
+    if (!content) return;
+    let dragItem: string | null = null;
+    let ghost: HTMLElement | null = null;
+    let dragging = false;
+    const start = { x: 0, y: 0 };
+    const clearDrag = () => {
+      dragItem = null;
+      dragging = false;
+      ghost?.remove();
+      ghost = null;
+      document.querySelectorAll('.hand-slot.drag-over').forEach((el) => el.classList.remove('drag-over'));
+    };
+    content.addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      const row = (e.target as HTMLElement).closest('[data-drag-item]') as HTMLElement | null;
+      if (!row || !row.dataset.dragItem) return;
+      dragItem = row.dataset.dragItem;
+      start.x = e.clientX;
+      start.y = e.clientY;
+      dragging = false;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!dragItem) return;
+      if (!dragging) {
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8) return;
+        dragging = true;
+        ghost = document.createElement('div');
+        ghost.className = 'drag-ghost';
+        ghost.textContent = ITEM_DEFS[dragItem]?.name ?? dragItem;
+        document.body.appendChild(ghost);
+      }
+      if (ghost) {
+        ghost.style.left = `${e.clientX + 12}px`;
+        ghost.style.top = `${e.clientY - 14}px`;
+      }
+      const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.hand-slot') as HTMLElement | null;
+      document.querySelectorAll('.hand-slot').forEach((el) => el.classList.toggle('drag-over', el === under));
+    });
+    window.addEventListener('pointerup', (e) => {
+      if (!dragItem) return;
+      if (dragging) {
+        const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.hand-slot') as HTMLElement | null;
+        if (under) {
+          const hand = under.id === 'hand-left' ? 'left' : 'right';
+          if (this.equipHand(hand, dragItem)) this.renderMenuTab();
+        }
+      }
+      clearDrag();
+    });
+    window.addEventListener('pointercancel', clearDrag);
   }
 
   /** Blank offscreen canvas for the minimap grass; drawMinimap paints
@@ -1308,8 +1408,13 @@ class Game {
       this.updateHud();
     }
     if (this.clock.tick % 10 === 0) this.updateHud();
-    // Eve follows you (she never blocks you).
-    this.eveFollow();
+    // The golden apple: walking onto its tile picks it up (it goes
+    // into your bag). Eve stays where she is now — she no longer
+    // follows you.
+    if (!this.goldenAppleTaken
+      && this.tile.x === Game.GOLDEN_APPLE_TILE.x && this.tile.y === Game.GOLDEN_APPLE_TILE.y) {
+      this.pickUpGoldenApple();
+    }
     // Readout updates every tick so the tick number never goes stale
     // while the player stands still or is blocked at an edge.
     this.updateReadout();
@@ -1360,6 +1465,36 @@ class Game {
     ctx.fillStyle = '#2c5a24';
     ctx.fillRect(camX, camY, visW, visH);
     this.world.draw(ctx, camX, camY, visW, visH);
+
+    // The golden apple, lying on the ground by the spawn until you
+    // pick it up: a gold apple with a leaf, and the words "golden
+    // apple" under it. There is only one.
+    if (!this.goldenAppleTaken) {
+      const ax = (Game.GOLDEN_APPLE_TILE.x + 0.5) * TILE;
+      const ay = (Game.GOLDEN_APPLE_TILE.y + 0.5) * TILE;
+      if (ax >= camX - TILE && ax <= camX + visW + TILE && ay >= camY - TILE && ay <= camY + visH + TILE) {
+        ctx.fillStyle = '#f2c230';
+        ctx.beginPath();
+        ctx.arc(ax, ay, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#c8931a';
+        ctx.beginPath();
+        ctx.arc(ax - 2, ay + 2, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#5a3a1a';
+        ctx.fillRect(ax - 1, ay - 10, 2, 4);
+        ctx.fillStyle = '#3a8a2a';
+        ctx.beginPath();
+        ctx.ellipse(ax + 4, ay - 8, 4, 2, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillText('golden apple', ax + 1, ay + 15);
+        ctx.fillStyle = '#ffd75e';
+        ctx.fillText('golden apple', ax, ay + 14);
+      }
+    }
 
     // Eve (your companion), drawn before you so you stay on top if
     // you share a tile. She glides like you do, and bobs gently

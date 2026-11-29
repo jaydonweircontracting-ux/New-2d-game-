@@ -3,16 +3,16 @@
 // Proves: (1) two hand slots sit beside the D-pad (left + right),
 // both empty at the start; (2) Eve spawns beside the player
 // (adjacent tile) with her own look (long golden hair, rose dress)
-// and she follows — teleporting the player away pulls her along
-// until she is within 2 tiles again; (3) tapping a tree chops it —
-// each hit gives 1 wood and 10 Woodcutting XP and the tree's HP
-// drops 3 -> 2 -> 1, and the third hit fells it (isTree false,
-// 3 wood in the bag); (4) the bag lists Wood x3 and its Left /
-// Right buttons put the stack in that hand (the bag empties, the
-// slot shows Wood x3), and tapping the hand slot puts it back;
-// (5) tapping Eve opens her dialogue, her favor rises 5 -> 6, and
-// the logbook lists Eve at Favor 6/10; (6) saving and continuing
-// keeps the wood, Eve's position and the felled tree; (7) 0 errors.
+// and she stays where she is (she no longer follows);
+// (3) tapping a tree chops it — each hit gives 10 Woodcutting XP
+// and the tree's HP drops 3 -> 2 -> 1, and the third hit fells it
+// for exactly 1 log (isTree false, 1 wood in the bag); (4) the bag
+// lists Wood x1 and its Left / Right buttons put the stack in
+// that hand (the bag empties, the slot shows Wood x1), and tapping
+// the hand slot puts it back; (5) tapping Eve opens her dialogue,
+// her favor rises 5 -> 6, and the logbook lists Eve at Favor 6/10;
+// (6) saving and continuing keeps the wood, Eve's position and the
+// felled tree; (7) 0 errors.
 import { createRequire } from 'module';
 const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
 const { chromium } = require('playwright-core');
@@ -85,16 +85,16 @@ if (!(evePixel[0] > 150 && evePixel[0] - evePixel[2] > 50)) {
   fails.push(`Eve's dress is not rose at her tile: ${JSON.stringify(evePixel)}`);
 }
 
-// Eve follows: teleport the player away and wait for her to catch up.
+// Eve stays put: teleport the player away and wait — she should
+// still be at her spawn tile (she no longer follows).
+const eveStart = await page.evaluate(() => window.__hv.eve().tile);
 await page.evaluate(() => window.__hv.teleport(50, 32));
-await page.waitForTimeout(8000);
-const eveAfter = await page.evaluate(() => {
-  const e = window.__hv.eve();
-  const p = window.__hv.tile();
-  return { eve: e, dist: Math.max(Math.abs(e.tile.x - p.x), Math.abs(e.tile.y - p.y)) };
-});
-console.log('eve after teleport:', JSON.stringify(eveAfter));
-if (eveAfter.dist > 2) fails.push(`Eve did not follow the player (distance ${eveAfter.dist} after 8s)`);
+await page.waitForTimeout(5000);
+const eveAfter = await page.evaluate(() => window.__hv.eve().tile);
+console.log('eve start:', JSON.stringify(eveStart), 'after 5s:', JSON.stringify(eveAfter));
+if (eveAfter.x !== eveStart.x || eveAfter.y !== eveStart.y) {
+  fails.push(`Eve should stay where she is, but she moved from ${JSON.stringify(eveStart)} to ${JSON.stringify(eveAfter)}`);
+}
 // Walk the player back near spawn for the chopping test.
 await page.evaluate(() => window.__hv.teleport(32, 32));
 await page.waitForTimeout(1500);
@@ -143,7 +143,7 @@ else {
     const hp1 = await page.evaluate(([tx, ty]) => window.__hv.treeHpAt(tx, ty), [tree.x, tree.y]);
     console.log('after chop 1: wood', after1.wood, 'wc xp', after1.wc, 'hp', hp0, '->', hp1);
     if (hp0 !== 3 || hp1 !== 2) fails.push(`tree HP should go 3 -> 2, got ${hp0} -> ${hp1}`);
-    if (after1.wood !== 1) fails.push(`first chop should give 1 wood, got ${after1.wood}`);
+    if (after1.wood !== 0) fails.push(`the first chop should give no wood yet (the log comes when the tree falls), got ${after1.wood}`);
     if (after1.wc !== 10) fails.push(`first chop should give 10 Woodcutting XP, got ${after1.wc}`);
     await tapTree();
     await tapTree();
@@ -153,29 +153,29 @@ else {
       hp: window.__hv.treeHpAt(tx, ty),
     }), [tree.x, tree.y]);
     console.log('after chop 3:', JSON.stringify(after3));
-    if (after3.wood !== 3) fails.push(`three chops should give 3 wood, got ${after3.wood}`);
+    if (after3.wood !== 1) fails.push(`three chops should give exactly 1 log, got ${after3.wood}`);
     if (after3.isTree) fails.push('the tree should have fallen after 3 chops');
     if (after3.hp !== 0) fails.push(`the felled tree's HP should be 0, got ${after3.hp}`);
   }
 }
 
-// (4) Bag -> hands: the bag lists Wood x3; Left puts it in the left hand.
+// (4) Bag -> hands: the bag lists Wood x1; Left puts it in the left hand.
 await page.evaluate(() => document.querySelector('#hud').click());
 await page.waitForTimeout(300);
 const bagText = await page.evaluate(() => document.querySelector('#menu-tab-content > div[data-content="bag"]')?.textContent ?? '');
 console.log('bag:', JSON.stringify(bagText));
-if (!bagText.includes('Wood ×3')) fails.push(`the bag should list Wood ×3: ${JSON.stringify(bagText)}`);
+if (!bagText.includes('Wood ×1')) fails.push(`the bag should list Wood ×1: ${JSON.stringify(bagText)}`);
 await page.click('#menu-tab-content button[data-equip="wood"][data-hand="left"]');
 await page.waitForTimeout(300);
 const handsAfter = await page.evaluate(() => window.__hv.hands());
 const bagAfter = await page.evaluate(() => window.__hv.bag());
 console.log('hands after equip:', JSON.stringify(handsAfter), 'bag:', JSON.stringify(bagAfter));
-if (!handsAfter.left || handsAfter.left.id !== 'wood' || handsAfter.left.count !== 3) {
-  fails.push(`the left hand should hold Wood ×3: ${JSON.stringify(handsAfter.left)}`);
+if (!handsAfter.left || handsAfter.left.id !== 'wood' || handsAfter.left.count !== 1) {
+  fails.push(`the left hand should hold Wood ×1: ${JSON.stringify(handsAfter.left)}`);
 }
 if (bagAfter.length !== 0) fails.push(`the bag should be empty after equipping: ${JSON.stringify(bagAfter)}`);
 const leftLabel = await page.evaluate(() => document.querySelector('#hand-left').getAttribute('aria-label'));
-if (leftLabel !== 'left hand: Wood ×3') fails.push(`the left hand slot label is wrong: ${leftLabel}`);
+if (leftLabel !== 'left hand: Wood ×1') fails.push(`the left hand slot label is wrong: ${leftLabel}`);
 // Tap the hand slot to put it back in the bag, then equip to the right hand.
 await page.evaluate(() => document.querySelector('#menu-resume').click());
 await page.waitForTimeout(200);
@@ -183,15 +183,15 @@ await page.evaluate(() => document.querySelector('#hand-left').click());
 await page.waitForTimeout(200);
 const bagBack = await page.evaluate(() => window.__hv.bag());
 const handsBack = await page.evaluate(() => window.__hv.hands());
-if (bagBack.length !== 1 || bagBack[0].count !== 3) fails.push(`tapping the hand should return Wood ×3 to the bag: ${JSON.stringify(bagBack)}`);
+if (bagBack.length !== 1 || bagBack[0].count !== 1) fails.push(`tapping the hand should return Wood ×1 to the bag: ${JSON.stringify(bagBack)}`);
 if (handsBack.left !== null) fails.push('the left hand should be empty after unequipping');
 await page.evaluate(() => document.querySelector('#hud').click());
 await page.waitForTimeout(300);
 await page.click('#menu-tab-content button[data-equip="wood"][data-hand="right"]');
 await page.waitForTimeout(300);
 const handsRight = await page.evaluate(() => window.__hv.hands());
-if (!handsRight.right || handsRight.right.id !== 'wood' || handsRight.right.count !== 3) {
-  fails.push(`the right hand should hold Wood ×3: ${JSON.stringify(handsRight.right)}`);
+if (!handsRight.right || handsRight.right.id !== 'wood' || handsRight.right.count !== 1) {
+  fails.push(`the right hand should hold Wood ×1: ${JSON.stringify(handsRight.right)}`);
 }
 await page.evaluate(() => document.querySelector('#menu-resume').click());
 await page.waitForTimeout(200);
@@ -244,7 +244,7 @@ const saved = await page.evaluate(() => {
   return s ? { woodInHand: s.player.hands.right?.count ?? 0, eveTile: s.player.eve.tile, trees: s.trees.length } : null;
 });
 console.log('saved:', JSON.stringify(saved));
-if (!saved || saved.woodInHand !== 3) fails.push(`the save should hold Wood ×3 in the right hand: ${JSON.stringify(saved)}`);
+if (!saved || saved.woodInHand !== 1) fails.push(`the save should hold Wood ×1 in the right hand: ${JSON.stringify(saved)}`);
 if (!saved || saved.trees.length === 0) fails.push('the save should record the chopped tree');
 await page.goto(BASE.replace('?testmode=1', ''), { waitUntil: 'load' });
 await page.waitForTimeout(500);
@@ -258,8 +258,8 @@ const restored = await page.evaluate(([tx, ty]) => ({
   wood: window.__hv.wood(),
 }), [tree.x, tree.y]);
 console.log('restored:', JSON.stringify(restored));
-if (!restored.hands.right || restored.hands.right.count !== 3) {
-  fails.push(`Continue should restore Wood ×3 in the right hand: ${JSON.stringify(restored.hands.right)}`);
+if (!restored.hands.right || restored.hands.right.count !== 1) {
+  fails.push(`Continue should restore Wood ×1 in the right hand: ${JSON.stringify(restored.hands.right)}`);
 }
 if (restored.isTree) fails.push('Continue should restore the felled tree (still down)');
 if (restored.eve.favor !== 6) fails.push(`Continue should restore Eve's favor 6, got ${restored.eve.favor}`);

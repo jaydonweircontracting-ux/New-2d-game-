@@ -2,8 +2,8 @@
 // Weight, the Body tab, hunger and thirst.
 // Proves: (1) the HUD shows hunger and thirst bars, both 100 at
 // the start; (2) the menu has six tabs (Bag, Equipment, Skills,
-// Stats, Body, Logbook); (3) wood has weight — 3 wood in the bag
-// reads 6.0 and the bag shows "6.0 / 20" (max carry 20 at Str 0);
+// Stats, Body, Logbook); (3) wood has weight — 1 log in the bag
+// reads 2.0 and the bag shows "2.0 / 20" (max carry 20 at Str 0);
 // (4) carrying more than the max overencumbers you — the Body tab
 // lists it on the Legs, the bag says Overencumbered, and running
 // drops to walk speed (1 tile/tick); (5) hunger and thirst drain
@@ -101,12 +101,12 @@ else {
   for (let i = 0; i < 3; i++) await tapTile(tree.x, tree.y);
   const w = await page.evaluate(() => ({ wood: window.__hv.wood(), bagW: window.__hv.bagWeight(), carried: window.__hv.carriedWeight(), max: window.__hv.maxCarry() }));
   console.log('after 3 chops:', JSON.stringify(w));
-  if (w.wood !== 3) fails.push(`expected 3 wood, got ${w.wood}`);
-  if (w.bagW !== 6) fails.push(`3 wood should weigh 6.0, got ${w.bagW}`);
+  if (w.wood !== 1) fails.push(`expected 1 log, got ${w.wood}`);
+  if (w.bagW !== 2) fails.push(`1 log should weigh 2.0, got ${w.bagW}`);
   if (w.max !== 20) fails.push(`max carry at Str 0 should be 20, got ${w.max}`);
   const bagText = await openTab('bag');
   console.log('bag:', JSON.stringify(bagText));
-  if (!bagText.includes('6.0 / 20')) fails.push(`the bag should show "6.0 / 20": ${JSON.stringify(bagText)}`);
+  if (!bagText.includes('2.0 / 20')) fails.push(`the bag should show "2.0 / 20": ${JSON.stringify(bagText)}`);
   await closeMenu();
 }
 
@@ -114,10 +114,10 @@ else {
 // the Body tab, the bag label, and that running drops to walk speed.
 let wood = await page.evaluate(() => window.__hv.wood());
 let guard = 0;
-while (wood < 11 && guard < 6) {
+while (wood < 11 && guard < 14) {
   const t = await page.evaluate(() => {
     const p = window.__hv.tile();
-    for (let y = p.y - 8; y <= p.y + 8; y++) for (let x = p.x - 8; x <= p.x + 8; x++) if (window.__hv.isTree(x, y)) return { x, y };
+    for (let y = p.y - 20; y <= p.y + 20; y++) for (let x = p.x - 20; x <= p.x + 20; x++) if (window.__hv.isTree(x, y)) return { x, y };
     return null;
   });
   if (!t) break;
