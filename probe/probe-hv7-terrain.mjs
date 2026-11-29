@@ -1,10 +1,10 @@
 // Hollowvale v7 terrain probe — 390x844.
 // Reproduces the user's photo exactly: player at (28,32), zoomed out.
-// The main view must be grass everywhere — not a strip of tiles on the
+// The main view must be terrain everywhere — not a strip of tiles on the
 // left and flat dark green elsewhere.
 // Proves: (1) at zoom 0.5, 1 and 2, every sampled ground point is grass
-// (green channel > 110), never the flat #2c5a24 background fill; (2) the
-// ground right under the player is grass; (3) 0 page errors.
+// or water (never the flat #2c5a24 background fill); (2) the ground
+// right under the player is grass; (3) 0 page errors.
 import { createRequire } from 'module';
 const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
 const { chromium } = require('playwright-core');
@@ -35,15 +35,19 @@ await page.waitForFunction(() => window.__hv && document.querySelector('#game'),
 await page.waitForTimeout(500);
 
 // Sample the main canvas at CSS points. Grass is hsl(108,46%,38-46%)
-// -> green channel ~140-172. The flat background fill is #2c5a24
-// (44,90,36) -> green channel 90. Speckle dots stay above 100.
+// -> green channel ~140-172. Water is hsl(212,62%,43-49%) -> blue
+// ~180-200, well above green. The flat background fill is #2c5a24
+// (44,90,36) -> green channel 90, blue 36: neither grass nor water.
+// Speckle dots stay above 100.
 const sampleGround = (points) => page.evaluate((pts) => {
   const c = document.querySelector('#game');
   const g = c.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
   return pts.map(([x, y]) => {
     const d = g.getImageData(Math.floor(x * dpr), Math.floor(y * dpr), 1, 1).data;
-    return { x, y, rgb: [d[0], d[1], d[2]], grass: d[1] > 110 };
+    const grass = d[1] > 110;
+    const water = d[2] > 150 && d[2] - d[1] > 40;
+    return { x, y, rgb: [d[0], d[1], d[2]], grass, water, ground: grass || water };
   });
 }, points);
 
@@ -59,10 +63,10 @@ for (const zoom of [0.5, 1, 2]) {
   await page.waitForTimeout(400); // let frames redraw at the new zoom
   const grid = await sampleGround(GRID);
   const under = await sampleGround(UNDER_PLAYER);
-  const bad = grid.filter((p) => !p.grass);
-  console.log(`zoom ${zoom}: grass ${grid.length - bad.length}/${grid.length} grid points, under-player ${under[0].grass ? 'grass' : 'NOT grass ' + JSON.stringify(under[0].rgb)}`);
+  const bad = grid.filter((p) => !p.ground);
+  console.log(`zoom ${zoom}: ground ${grid.length - bad.length}/${grid.length} grid points, under-player ${under[0].grass ? 'grass' : 'NOT grass ' + JSON.stringify(under[0].rgb)}`);
   if (bad.length > 0) {
-    fails.push(`zoom ${zoom}: ${bad.length}/${grid.length} ground points are flat background, not grass (e.g. ${JSON.stringify(bad[0])})`);
+    fails.push(`zoom ${zoom}: ${bad.length}/${grid.length} ground points are flat background, not terrain (e.g. ${JSON.stringify(bad[0])})`);
   }
   if (!under[0].grass) fails.push(`zoom ${zoom}: ground under player is not grass: ${JSON.stringify(under[0].rgb)}`);
   await page.screenshot({ path: OUT + `hv7-terrain-z${zoom}.png` });

@@ -73,6 +73,38 @@ export class World {
     return (((h ^ (h >>> 16)) >>> 0) % 1000) / 1000;
   }
 
+  /**
+   * The ocean's western coastline: tiles west of this x (at latitude
+   * ty) are ocean. A wavy coast around x = -12, so from spawn (32,32)
+   * the sea is ~38 tiles west.
+   */
+  static coastX(ty: number): number {
+    return -12 + 8 * Math.sin(ty * 0.05) + 4 * Math.sin(ty * 0.13 + 1.7);
+  }
+
+  /** Deep water: the ocean west of the coast. Blocks movement (no swimming yet). */
+  static isOcean(tx: number, ty: number): boolean {
+    return tx < World.coastX(ty);
+  }
+
+  /**
+   * Rivers run east-west, one every 36 tiles of latitude, winding
+   * toward the ocean. Shallow: you walk straight through them.
+   */
+  static isRiver(tx: number, ty: number): boolean {
+    const k0 = Math.round((ty - 12) / 36);
+    for (let k = k0 - 1; k <= k0 + 1; k++) {
+      const center = 12 + 36 * k + 6 * Math.sin(tx * 0.045 + k * 2.1) + 3 * Math.sin(tx * 0.11 + k * 1.3);
+      if (Math.abs(ty - center) < 1.2) return true;
+    }
+    return false;
+  }
+
+  /** Any water: ocean or river. */
+  static isWater(tx: number, ty: number): boolean {
+    return World.isOcean(tx, ty) || World.isRiver(tx, ty);
+  }
+
   /** Draw every visible grass tile. Speckles are individual fillRect dots. */
   draw(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number): void {
     const x0 = Math.floor(camX / TILE);
@@ -92,6 +124,13 @@ export class World {
         const px = tx * TILE;
         const py = ty * TILE;
         const v = World.hash(tx, ty);
+        if (World.isWater(tx, ty)) {
+          // Water: blue with a ±3% lightness whisper, no grass speckles.
+          const light = 46 + Math.floor(v * 6) - 3; // 43..49
+          ctx.fillStyle = `hsl(212, 62%, ${light}%)`;
+          ctx.fillRect(px, py, TILE, TILE);
+          continue;
+        }
         // Base grass with a ±4% lightness whisper.
         const light = 42 + Math.floor(v * 8) - 4; // 38..46
         ctx.fillStyle = `hsl(108, 46%, ${light}%)`;

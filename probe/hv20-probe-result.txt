@@ -1,0 +1,8 @@
+PASS
+{
+  "riverY": 18,
+  "coastLandX": -5,
+  "minimapBlue": 8175,
+  "mapBlue": 16473,
+  "errors": []
+}

@@ -230,6 +230,8 @@ class Game {
       runMode: () => this.runMode,
       chunkCount: () => this.world.chunkCount,
       hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
+      isWater: (x: number, y: number) => World.isWater(x, y),
+      isOcean: (x: number, y: number) => World.isOcean(x, y),
       name: () => this.name,
       hp: () => this.hp,
       maxHp: () => this.maxHp,
@@ -358,9 +360,13 @@ class Game {
       if (g) {
         for (let ty = y0; ty < y0 + MINIMAP_TILES; ty++) {
           for (let tx = x0; tx < x0 + MINIMAP_TILES; tx++) {
-            const v = World.hash(tx, ty);
-            const light = 42 + Math.floor(v * 8) - 4;
-            g.fillStyle = `hsl(108, 46%, ${light}%)`;
+            if (World.isWater(tx, ty)) {
+              g.fillStyle = '#2a5aaa';
+            } else {
+              const v = World.hash(tx, ty);
+              const light = 42 + Math.floor(v * 8) - 4;
+              g.fillStyle = `hsl(108, 46%, ${light}%)`;
+            }
             g.fillRect((tx - x0) * MINIMAP_SCALE, (ty - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
           }
         }
@@ -415,9 +421,13 @@ class Game {
       for (let tx = x0; tx < x0 + tilesW; tx++) {
         const { cx, cy } = World.chunkFor(tx, ty);
         if (!this.world.hasChunk(cx, cy)) continue;
-        const v = World.hash(tx, ty);
-        const light = 42 + Math.floor(v * 8) - 4;
-        g.fillStyle = `hsl(108, 46%, ${light}%)`;
+        if (World.isWater(tx, ty)) {
+          g.fillStyle = '#2a5aaa';
+        } else {
+          const v = World.hash(tx, ty);
+          const light = 42 + Math.floor(v * 8) - 4;
+          g.fillStyle = `hsl(108, 46%, ${light}%)`;
+        }
         // +0.5 overlap so fractional tile sizes leave no dark seams.
         g.fillRect(ox + (tx - x0) * scale, oy + (ty - y0) * scale, scale + 0.5, scale + 0.5);
       }
@@ -471,6 +481,8 @@ class Game {
     const dir = this.input.dir;
     this.steppedThisTick = false;
     if (dir) {
+      // Face the direction you're trying to walk, even if the step is blocked.
+      this.facing = dir;
       // Run speed: 2 tiles per 600ms tick (walk: 1). The render anchor
       // is the tile before this tick's movement, so the glide spans
       // the stepped tiles smoothly. There is no border any more:
@@ -483,13 +495,15 @@ class Game {
         const nx = this.tile.x + dir.x;
         const ny = this.tile.y + dir.y;
         if (Math.abs(nx) > 1000000 || Math.abs(ny) > 1000000) break;
+        // Deep water (the ocean) blocks movement — no swimming yet.
+        // Rivers are shallow: you walk straight through them.
+        if (World.isOcean(nx, ny)) break;
         this.world.ensureTile(nx, ny);
         this.tile = { x: nx, y: ny };
         moved = true;
       }
       if (moved) {
         this.prevTile = start;
-        this.facing = dir;
         this.steppedThisTick = true;
       }
     }
