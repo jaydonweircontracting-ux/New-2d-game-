@@ -1,0 +1,33 @@
+PASS
+{
+  "rects": {
+    "readout": {
+      "top": 8,
+      "bottom": 32.796875,
+      "left": 208.53125,
+      "right": 380
+    },
+    "minimap": {
+      "top": 44.796875,
+      "bottom": 176.796875,
+      "left": 248,
+      "right": 380
+    },
+    "zoomIn": {
+      "top": 188.796875,
+      "bottom": 232.796875,
+      "left": 284,
+      "right": 328
+    },
+    "zoomOut": {
+      "top": 188.796875,
+      "bottom": 232.796875,
+      "left": 336,
+      "right": 380
+    }
+  },
+  "z0": 1,
+  "z1": 1.25,
+  "z2": 1,
+  "errors": []
+}
