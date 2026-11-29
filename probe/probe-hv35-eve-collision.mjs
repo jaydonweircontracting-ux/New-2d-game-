@@ -91,6 +91,50 @@ if (talk.name !== 'Eve · Companion') fails.push(`the dialogue name is wrong: ${
 if (talk.favor !== 6) fails.push(`talking to Eve should raise her favor 5 -> 6, got ${talk.favor}`);
 if (talk.badge !== '♥ 6/10') fails.push(`the corner badge should read "♥ 6/10", got ${JSON.stringify(talk.badge)}`);
 await page.screenshot({ path: OUT + 'hv35-eve-dialogue.png' });
+await page.click('#eve-close');
+await page.waitForTimeout(300);
+
+// (3) A finger tap rarely lands on the exact tile centre, so tapping
+// Eve's head (above her tile centre) and tapping her at low zoom
+// (where a tile is only a few pixels wide) must still open it.
+const eveHead = await page.evaluate(() => {
+  const p = window.__hv.pixel();
+  const e = window.__hv.eve();
+  return {
+    x: 195 + ((e.tile.x + 0.5) * 32 - p.x) * window.__hv.zoom(),
+    y: 422 + ((e.tile.y + 0.5) * 32 - 14 - p.y) * window.__hv.zoom(),
+  };
+});
+await page.touchscreen.tap(eveHead.x, eveHead.y);
+await page.waitForTimeout(400);
+const headTalk = await page.evaluate(() => ({
+  open: !document.querySelector('#eve-panel').hidden,
+  favor: window.__hv.eve().favor,
+}));
+console.log('tap on her head:', JSON.stringify(headTalk));
+if (!headTalk.open) fails.push('tapping Eve on the head (above her tile centre) should open her dialogue');
+if (headTalk.favor !== 7) fails.push(`tapping her head should raise her favor 6 -> 7, got ${headTalk.favor}`);
+await page.click('#eve-close');
+await page.waitForTimeout(300);
+await page.evaluate(() => window.__hv.setZoom(0.5));
+await page.waitForTimeout(400);
+const eveZoomed = await page.evaluate(() => {
+  const p = window.__hv.pixel();
+  const e = window.__hv.eve();
+  return {
+    x: 195 + ((e.tile.x + 0.5) * 32 - p.x) * window.__hv.zoom(),
+    y: 422 + ((e.tile.y + 0.5) * 32 - p.y) * window.__hv.zoom(),
+  };
+});
+await page.touchscreen.tap(eveZoomed.x, eveZoomed.y);
+await page.waitForTimeout(400);
+const zoomTalk = await page.evaluate(() => ({
+  open: !document.querySelector('#eve-panel').hidden,
+  favor: window.__hv.eve().favor,
+}));
+console.log('tap at zoom 0.5:', JSON.stringify(zoomTalk));
+if (!zoomTalk.open) fails.push('tapping Eve at zoom 0.5 should open her dialogue');
+if (zoomTalk.favor !== 8) fails.push(`tapping her at zoom 0.5 should raise her favor 7 -> 8, got ${zoomTalk.favor}`);
 
 await browser.close();
 if (errors.length > 0) fails.push('page/console errors: ' + errors.join(' | '));

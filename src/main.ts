@@ -1068,7 +1068,16 @@ class Game {
     // water within 2 tiles gets drunk from (+20 thirst), and a bush
     // within 2 tiles gives a berry. The tap's screen point converts
     // back to a world tile (inverse of the render transform).
-    this.canvas.addEventListener('click', (e) => {
+    // Tap to interact. This listens for pointerup (not click): on a
+    // real phone a tap's click is flaky (iOS sometimes swallows it),
+    // while pointerup fires every time the finger lifts. Eve and the
+    // golden apple use a forgiving radius around their sprite centre
+    // (20px — a bit more than half a tile) instead of an exact tile,
+    // because a finger rarely lands on the exact tile centre, and at
+    // low zoom a tile is only a few pixels wide. The radius stays
+    // under 32px so a tap on the apple (one tile from Eve) does not
+    // open her dialogue instead.
+    this.canvas.addEventListener('pointerup', (e) => {
       const p = this.playerPixel();
       const visW = this.viewW / this.zoom;
       const visH = this.viewH / this.zoom;
@@ -1078,11 +1087,16 @@ class Game {
       const wy = camY + e.clientY / this.zoom;
       const tx = Math.floor(wx / TILE);
       const ty = Math.floor(wy / TILE);
-      if (tx === this.eve.tile.x && ty === this.eve.tile.y) {
+      const near = (tile: { x: number; y: number }, radius = 20) => {
+        const cx = (tile.x + 0.5) * TILE;
+        const cy = (tile.y + 0.5) * TILE;
+        return Math.hypot(wx - cx, wy - cy) <= radius;
+      };
+      if (near(this.eve.tile)) {
         this.talkToEve();
         return;
       }
-      if (!this.goldenAppleTaken && tx === Game.GOLDEN_APPLE_TILE.x && ty === Game.GOLDEN_APPLE_TILE.y) {
+      if (!this.goldenAppleTaken && near(Game.GOLDEN_APPLE_TILE)) {
         this.pickUpGoldenApple();
         return;
       }
