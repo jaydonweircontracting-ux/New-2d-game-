@@ -80,6 +80,19 @@
         border: 2px solid rgba(255, 255, 255, 0.55); border-radius: 10px;
         background: #2c5a24;
       }
+      #worldmap-btn {
+        width: 128px; padding: 7px 0;
+        background: rgba(255, 255, 255, 0.22); border: 2px solid rgba(255, 255, 255, 0.55);
+        border-radius: 10px; color: #fff; font-size: 13px; line-height: 1;
+        cursor: pointer; touch-action: none;
+        -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
+      }
+      #worldmap-btn:active { background: rgba(255, 255, 255, 0.45); }
+      #worldmap-canvas {
+        width: 100%; max-width: 320px; height: auto; align-self: center;
+        border: 2px solid rgba(255, 255, 255, 0.55); border-radius: 10px;
+        background: #22491d;
+      }
       #overlay {
         position: fixed; inset: 0; z-index: 20;
         background: rgba(0, 0, 0, 0.55);
@@ -141,7 +154,7 @@
         text-align: right;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-B1lYcE0T.js"></script>
+    <script type="module" crossorigin src="./assets/index-CavIb-bT.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -155,6 +168,7 @@
     <div id="controls">
       <div id="tick-readout">HOLLOWVALE · tile (32, 32)</div>
       <canvas id="minimap" width="128" height="128"></canvas>
+      <button id="worldmap-btn">World Map</button>
       <div id="zoom">
         <button data-zoom="in" aria-label="Zoom in">+</button>
         <button data-zoom="out" aria-label="Zoom out">−</button>
@@ -185,6 +199,12 @@
         <button id="opt-minimap">Minimap: On</button>
         <button id="opt-readout">Tick readout: On</button>
         <button id="opt-back">Back</button>
+      </div>
+      <div id="worldmap-panel" class="panel" hidden>
+        <h1>WORLD MAP</h1>
+        <canvas id="worldmap-canvas" width="320" height="320"></canvas>
+        <div class="tab-note" id="worldmap-note"></div>
+        <button id="worldmap-close">Close</button>
       </div>
     </div>
     <div id="dpad">
