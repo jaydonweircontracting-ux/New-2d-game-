@@ -476,8 +476,16 @@ class Game {
     this.drawMinimap();
   }
 
-  /** Original blocky character, drawn from canvas rects. ~24×28px. */
+  /** Original blocky character, drawn from canvas rects. ~24×28px.
+   * The sprite turns to face the last walked direction:
+   * - down: front view — face, two eyes, mouth;
+   * - up: back view — hair covers the whole head, no face;
+   * - left/right: profile — hair covers the back half, one eye, and
+   *   only the near arm shows. The body is narrower in profile. */
   private drawPlayer(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
+    const f = this.facing;
+    const side = f.x !== 0; // left/right profile
+    const back = f.y === -1; // facing away from the viewer
     // Shadow.
     ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
     ctx.beginPath();
@@ -488,30 +496,49 @@ class Game {
     ctx.fillStyle = '#3a2a1a';
     ctx.fillRect(cx - 7, cy + 6, 5, 6);
     ctx.fillRect(cx + 2, cy + 6, 5, 6);
-    // Body — blue tunic.
+    // Body — blue tunic (narrower in profile).
+    const half = side ? 6 : 8;
     ctx.fillStyle = '#2f6fb2';
-    ctx.fillRect(cx - 8, cy - 4, 16, 11);
+    ctx.fillRect(cx - half, cy - 4, half * 2, 11);
     // Belt.
     ctx.fillStyle = '#7a5a2a';
-    ctx.fillRect(cx - 8, cy + 3, 16, 2);
-    // Arms — skin.
+    ctx.fillRect(cx - half, cy + 3, half * 2, 2);
+    // Arms — skin. Both in front/back views; only the near arm in profile.
     ctx.fillStyle = '#e8b98a';
-    ctx.fillRect(cx - 11, cy - 3, 3, 9);
-    ctx.fillRect(cx + 8, cy - 3, 3, 9);
+    if (!side || f.x === -1) ctx.fillRect(cx - half - 3, cy - 3, 3, 9);
+    if (!side || f.x === 1) ctx.fillRect(cx + half, cy - 3, 3, 9);
     // Head — skin.
     ctx.fillStyle = '#e8b98a';
     ctx.fillRect(cx - 7, cy - 15, 14, 11);
-    // Hair — brown cap on top + sides.
+    // Hair.
     ctx.fillStyle = '#5a3a1a';
-    ctx.fillRect(cx - 7, cy - 16, 14, 4);
-    ctx.fillRect(cx - 7, cy - 12, 2, 5);
-    ctx.fillRect(cx + 5, cy - 12, 2, 5);
-    // Eyes — offset by facing direction.
+    if (back) {
+      // Back of the head: hair covers the whole head, no face.
+      ctx.fillRect(cx - 7, cy - 16, 14, 12);
+    } else if (side) {
+      // Profile: cap on top + hair over the back half of the head.
+      ctx.fillRect(cx - 7, cy - 16, 14, 4);
+      if (f.x === 1) ctx.fillRect(cx - 7, cy - 12, 7, 7);
+      else ctx.fillRect(cx, cy - 12, 7, 7);
+    } else {
+      // Front: cap on top + side tufts.
+      ctx.fillRect(cx - 7, cy - 16, 14, 4);
+      ctx.fillRect(cx - 7, cy - 12, 2, 5);
+      ctx.fillRect(cx + 5, cy - 12, 2, 5);
+    }
+    // Face.
     ctx.fillStyle = '#1a1a1a';
-    const ex = this.facing.x * 1.5;
-    const ey = this.facing.y * 1;
-    ctx.fillRect(cx - 4 + ex, cy - 11 + ey, 2, 3);
-    ctx.fillRect(cx + 2 + ex, cy - 11 + ey, 2, 3);
+    if (!back && !side) {
+      // Front: two eyes + mouth.
+      ctx.fillRect(cx - 4, cy - 11, 2, 3);
+      ctx.fillRect(cx + 2, cy - 11, 2, 3);
+      ctx.fillRect(cx - 2, cy - 6, 4, 1);
+    } else if (side) {
+      // Profile: one eye on the facing side.
+      const ex = f.x === 1 ? cx + 2 : cx - 4;
+      ctx.fillRect(ex, cy - 11, 2, 3);
+    }
+    // Back view has no face.
   }
 }
 
