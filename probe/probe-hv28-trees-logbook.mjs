@@ -1,13 +1,13 @@
 // Hollowvale v28 probe — 390x844, ?testmode=1 (seed 0).
-// Trees that look like trees + the (empty) logbook tab.
-// Proves: (1) the logbook tab exists in the menu and shows "No one
-// met yet" — no NPCs exist in the world (none were added); there is
-// no NPC dialogue panel and no toast element in the DOM; (2) both
-// tree shapes render — a leafy tree's canopy and a pine's triangle
-// both read dark green 2px above the tile centre, and a trunk pixel
-// reads brown 11px below the centre (the canopy overhangs the
-// trunk's top, so the trunk only shows near the bottom of the tile);
-// (3) 0 errors.
+// Trees that look like trees + the logbook tab (Eve is in it).
+// Proves: (1) the logbook tab exists in the menu and lists Eve —
+// your companion, met from the start at Favor 5/10; there is no
+// NPC dialogue panel for invented NPCs and no toast element in
+// the DOM; (2) both tree shapes render — a leafy tree's canopy
+// and a pine's triangle both read dark green 2px above the tile
+// centre, and a trunk pixel reads brown 11px below the centre
+// (the canopy overhangs the trunk's top, so the trunk only shows
+// near the bottom of the tile); (3) 0 errors.
 import { createRequire } from 'module';
 const require = createRequire('/home/hatch/workspace/adventure-game/node_modules/playwright-core/package.json');
 const { chromium } = require('playwright-core');
@@ -66,7 +66,9 @@ await page.click('#menu-tabs button[data-tab="logbook"]');
 await page.waitForTimeout(300);
 const logText = await page.evaluate(() => document.querySelector('#menu-tab-content > div[data-content="logbook"]')?.textContent ?? '');
 console.log('logbook:', JSON.stringify(logText));
-if (!logText.includes('No one met yet')) fails.push(`logbook should be empty (no NPCs exist): ${JSON.stringify(logText)}`);
+if (!logText.includes('Eve') || !logText.includes('Favor 5/10')) {
+  fails.push(`the logbook should list Eve at Favor 5/10: ${JSON.stringify(logText)}`);
+}
 await page.evaluate(() => document.querySelector('#menu-resume').click());
 await page.waitForTimeout(200);
 

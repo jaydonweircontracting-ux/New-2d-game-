@@ -33,6 +33,46 @@ export class World {
   /** Set the seed before the world is drawn. */
   static setSeed(s: number): void {
     World.seed = Math.floor(Math.abs(s)) % 2147483647;
+    // A new world grows fresh trees: clear any chopped-tree state.
+    World.treeHp.clear();
+    World.lastChop = null;
+  }
+
+  /** Chopped trees: remaining HP per tree tile, keyed "tx,ty".
+   * A tree starts at 3 HP; each chop takes 1 and gives 1 wood.
+   * At 0 the tree has fallen (isTree is false) and stays down. */
+  static treeHp = new Map<string, number>();
+  static TREE_HP = 3;
+  /** The last chop (tile + time), for the shake animation. */
+  static lastChop: { key: string; at: number } | null = null;
+
+  /** Remaining HP of the tree at (tx, ty) — 3 if never chopped. */
+  static treeHpAt(tx: number, ty: number): number {
+    return World.treeHp.get(tx + ',' + ty) ?? World.TREE_HP;
+  }
+
+  /** Chop the tree at (tx, ty): lose 1 HP. Returns true if a tree
+   * was there to chop. The caller hands out the wood. */
+  static chopTree(tx: number, ty: number): boolean {
+    if (!World.isTree(tx, ty)) return false;
+    const key = tx + ',' + ty;
+    const hp = World.treeHpAt(tx, ty) - 1;
+    World.treeHp.set(key, hp);
+    World.lastChop = { key, at: performance.now() };
+    return true;
+  }
+
+  /** Chopped-tree entries (for saving). */
+  static treeHpEntries(): [string, number][] {
+    return [...World.treeHp.entries()];
+  }
+
+  /** Restore chopped-tree state from a save. */
+  static setTreeHp(entries: [string, number][]): void {
+    World.treeHp.clear();
+    for (const [k, v] of entries) {
+      if (typeof k === 'string' && typeof v === 'number' && v >= 0 && v < World.TREE_HP) World.treeHp.set(k, v);
+    }
   }
 
   /** 0..2π phase derived from the seed (0 when the seed is 0, so the
@@ -344,6 +384,7 @@ export class World {
    */
   static isTree(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty)) return false;
+    if (World.treeHpAt(tx, ty) <= 0) return false; // chopped down
     if (Math.abs(tx - SPAWN.x) <= TREE_CLEAR_RADIUS && Math.abs(ty - SPAWN.y) <= TREE_CLEAR_RADIUS) return false;
     const biome = World.regionBiomeAt(tx, ty);
     const density = biome === 'forest' ? 0.08 : biome === 'dry' ? 0.005 : biome === 'marsh' ? 0.01 : 0.02;
@@ -416,7 +457,7 @@ export class World {
         // them too (the v4 zoom bug) applied the camera twice and
         // shifted the terrain off-screen, leaving flat background fill
         // across most of the view. camX/camY are only for culling above.
-        const px = tx * TILE;
+        let px = tx * TILE;
         const py = ty * TILE;
         const v = World.hash(tx, ty);
         if (World.isWater(tx, ty)) {
@@ -446,6 +487,13 @@ export class World {
         // and the canopy sits above it. Boulders are big grey rocks,
         // small rocks are pebbles, flowers are a stem + coloured head.
         if (World.isTree(tx, ty)) {
+          // A chopped tree is smaller (its canopy shrinks with each
+          // hit) and shakes briefly right after a chop.
+          const hp = World.treeHpAt(tx, ty);
+          const dmg = 1 - (World.TREE_HP - hp) * 0.12; // 1.0 / 0.88 / 0.76
+          const shake = World.lastChop && World.lastChop.key === tx + ',' + ty && performance.now() - World.lastChop.at < 200
+            ? Math.round(Math.sin(performance.now() / 25) * 2) : 0;
+          px += shake;
           // Trunk (brown, at the bottom centre of the tile).
           ctx.fillStyle = 'hsl(25, 55%, 28%)';
           ctx.fillRect(px + 14, py + 20, 4, 10);
@@ -476,18 +524,18 @@ export class World {
             // Leafy tree: a cluster of round canopy circles above the trunk.
             ctx.fillStyle = 'hsl(122, 45%, 24%)';
             ctx.beginPath();
-            ctx.arc(px + 16, py + 11, 12, 0, Math.PI * 2);
+            ctx.arc(px + 16, py + 11, 12 * dmg, 0, Math.PI * 2);
             ctx.fill();
             ctx.fillStyle = 'hsl(122, 48%, 30%)';
             ctx.beginPath();
-            ctx.arc(px + 9, py + 16, 7, 0, Math.PI * 2);
+            ctx.arc(px + 9, py + 16, 7 * dmg, 0, Math.PI * 2);
             ctx.fill();
             ctx.beginPath();
-            ctx.arc(px + 23, py + 16, 7, 0, Math.PI * 2);
+            ctx.arc(px + 23, py + 16, 7 * dmg, 0, Math.PI * 2);
             ctx.fill();
             ctx.fillStyle = 'hsl(122, 55%, 38%)';
             ctx.beginPath();
-            ctx.arc(px + 13, py + 8, 6, 0, Math.PI * 2);
+            ctx.arc(px + 13, py + 8, 6 * dmg, 0, Math.PI * 2);
             ctx.fill();
           }
         } else if (World.isBoulder(tx, ty)) {

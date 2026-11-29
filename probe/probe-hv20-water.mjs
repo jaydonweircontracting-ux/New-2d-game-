@@ -75,13 +75,38 @@ if (!(await isWater(-20, 32))) fails.push('(-20, 32) is not water');
 if (!isBlue(oceanPx)) fails.push(`ground at (-20, 32) is not blue water: ${JSON.stringify(oceanPx)}`);
 await page.screenshot({ path: OUT + 'hv20-ocean.png' });
 
-// (2) Spawn is dry land.
+// (2) Spawn is dry land. Sample a tile the game says is plain
+// grass (no water, tree, bush, flower, boulder or tuft) a few
+// tiles from the player — the old (-14,-14) sample lands on Eve's
+// hair when she glides beside you, and she is a real character
+// now, not ground.
 await page.evaluate(() => window.__hv.teleport(32, 32));
 await page.waitForTimeout(600);
-const spawnPx = await pxNear(-14, -14);
-console.log('spawn: pixel', JSON.stringify(spawnPx));
-if (await isWater(32, 32)) fails.push('spawn (32, 32) is water');
-if (!isGrass(spawnPx)) fails.push(`ground at spawn is not grass: ${JSON.stringify(spawnPx)}`);
+const spawnTile = await page.evaluate(() => {
+  for (let y = 28; y <= 36; y++) {
+    for (let x = 28; x <= 36; x++) {
+      if (Math.abs(x - 32) < 2 && Math.abs(y - 32) < 2) continue;
+      if (window.__hv.isWater(x, y) || window.__hv.isTree(x, y) || window.__hv.isBoulder(x, y)
+        || window.__hv.isBush(x, y) || window.__hv.isFlower(x, y) || window.__hv.isTuft(x, y)) continue;
+      return { x, y };
+    }
+  }
+  return null;
+});
+if (!spawnTile) fails.push('no plain grass tile near spawn to sample');
+else {
+  const spawnPx = await page.evaluate(([tx, ty]) => {
+    const c = document.querySelector('#game');
+    const p = window.__hv.pixel();
+    const x = Math.floor(c.width / 2 + ((tx + 0.5) * 32 - p.x) * 2);
+    const y = Math.floor(c.height / 2 + ((ty + 0.5) * 32 - p.y) * 2);
+    const d = c.getContext('2d').getImageData(x, y, 1, 1).data;
+    return [d[0], d[1], d[2]];
+  }, [spawnTile.x, spawnTile.y]);
+  console.log('spawn grass tile:', JSON.stringify(spawnTile), 'pixel', JSON.stringify(spawnPx));
+  if (await isWater(32, 32)) fails.push('spawn (32, 32) is water');
+  if (!isGrass(spawnPx)) fails.push(`ground at spawn is not grass: ${JSON.stringify(spawnPx)}`);
+}
 
 // (3) A river runs near spawn (first water tile north at x=32).
 const riverY = await page.evaluate(() => {

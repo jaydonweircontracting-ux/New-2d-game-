@@ -43,6 +43,13 @@ const WEAR_DECAY_TICKS = 60;
 
 /** Save format (localStorage `hollowvale-save-v1`). Versioned so an
  * old save can be recognised and ignored rather than misread. */
+/** An item stack in the bag or a hand: one kind of thing, counted. */
+interface ItemStack {
+  id: string;
+  name: string;
+  count: number;
+}
+
 interface SaveData {
   version: 1;
   seed: number;
@@ -58,7 +65,9 @@ interface SaveData {
     stats: Stats;
     pointsLeft: number;
     skills: { name: string; level: number; xp: number }[];
-    items: string[];
+    items: ItemStack[];
+    hands: { left: ItemStack | null; right: ItemStack | null };
+    eve: { tile: Vec; facing: Dir; favor: number };
     equipment: Record<string, string | null>;
     runMode: boolean;
     showMinimap: boolean;
@@ -66,6 +75,7 @@ interface SaveData {
   };
   wear: [string, number][];
   chunks: string[];
+  trees: [string, number][];
 }
 
 const SAVE_KEY = 'hollowvale-save-v1';
@@ -102,6 +112,12 @@ interface Npc {
 
 /** Favor is rated 1-10. */
 const NPC_FAVOR_MAX = 10;
+
+/** Set an element's text by id (no-op if it is missing). */
+function setText(id: string, text: string): void {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
 
 class Game {
   private canvas: HTMLCanvasElement;
@@ -142,8 +158,19 @@ class Game {
   private stats: Stats = { str: 0, dex: 0, con: 0, int: 0, wis: 0, luck: 0 };
   /** Stat points still unspent (from the creator's 15). */
   private pointsLeft = CREATOR_POINTS;
-  /** Bag contents — empty: no items exist in the world yet. */
-  private items: string[] = [];
+  /** Bag contents — stacks of real items (wood from chopping trees). */
+  private items: ItemStack[] = [];
+  /** What each hand holds — two slots, like a hotbar with two slots.
+   * A hand holds a whole stack; equipping swaps with the bag. */
+  private hands: { left: ItemStack | null; right: ItemStack | null } = { left: null, right: null };
+  /** Eve — your companion. She spawns beside you, follows you, and
+   * you can talk to her. Saved with the game. */
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number } = {
+    tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
+    facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0,
+  };
+  /** Eve's lines when you talk to her — she cycles through them. */
+  private eveLine = 0;
   /** Equipment slots — all empty. */
   private equipment: Record<string, string | null> = {
     head: null, body: null, legs: null, feet: null,
@@ -194,25 +221,203 @@ class Game {
     this.updateHud();
   }
 
+  /** Add n of an item to the bag (stacking by id). */
+  private addItem(id: string, name: string, n: number): void {
+    if (n <= 0) return;
+    const stack = this.items.find((s) => s.id === id);
+    if (stack) stack.count += n;
+    else this.items.push({ id, name, count: n });
+    this.renderHands();
+  }
+
+  /** How many of an item are in the bag. */
+  private itemCount(id: string): number {
+    return this.items.find((s) => s.id === id)?.count ?? 0;
+  }
+
+  /** Grant XP to one skill from a real action (levels up as
+   * thresholds are passed). */
+  private gainSkillXp(skillName: string, n: number): void {
+    const s = this.skills.find((x) => x.name === skillName);
+    if (!s || n <= 0) return;
+    s.xp += n;
+    while (s.xp >= Game.xpForLevel(s.level)) {
+      s.xp -= Game.xpForLevel(s.level);
+      s.level += 1;
+    }
+  }
+
+  /** Equip a whole bag stack to a hand, swapping whatever was there
+   * back into the bag. Returns false if the item is not in the bag. */
+  equipHand(hand: 'left' | 'right', itemId: string): boolean {
+    const i = this.items.findIndex((s) => s.id === itemId);
+    if (i < 0) return false;
+    const stack = this.items[i];
+    this.items.splice(i, 1);
+    const old = this.hands[hand];
+    this.hands[hand] = stack;
+    if (old) this.addItem(old.id, old.name, old.count);
+    this.renderHands();
+    return true;
+  }
+
+  /** Unequip a hand back into the bag. Returns false if empty. */
+  unequipHand(hand: 'left' | 'right'): boolean {
+    const stack = this.hands[hand];
+    if (!stack) return false;
+    this.hands[hand] = null;
+    this.addItem(stack.id, stack.name, stack.count);
+    this.renderHands();
+    return true;
+  }
+
+  /** Chop the tree at (tx, ty): the player must be within 2 tiles.
+   * Each chop takes 1 HP off the tree, gives 1 wood and 10
+   * Woodcutting XP; at 0 HP the tree falls and is gone. Returns
+   * false if there is no tree there or it is out of reach. */
+  chopAt(tx: number, ty: number): boolean {
+    if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
+    if (!World.chopTree(tx, ty)) return false;
+    this.addItem('wood', 'Wood', 1);
+    this.gainSkillXp('Woodcutting', 10);
+    return true;
+  }
+
+  /** Place Eve beside the player: the nearest walkable tile next to
+   * spawn (not water, tree or boulder). */
+  private placeEve(): void {
+    const spots = [
+      { x: SPAWN.x + 1, y: SPAWN.y }, { x: SPAWN.x - 1, y: SPAWN.y },
+      { x: SPAWN.x, y: SPAWN.y + 1 }, { x: SPAWN.x, y: SPAWN.y - 1 },
+      { x: SPAWN.x + 1, y: SPAWN.y + 1 }, { x: SPAWN.x - 1, y: SPAWN.y + 1 },
+    ];
+    for (const s of spots) {
+      if (!World.isWater(s.x, s.y) && !World.isTree(s.x, s.y) && !World.isBoulder(s.x, s.y)) {
+        this.eve.tile = { ...s };
+        this.eve.prevTile = { ...s };
+        this.eve.lastRenderTile = { ...s };
+        return;
+      }
+    }
+    this.eve.tile = { ...SPAWN };
+    this.eve.prevTile = { ...SPAWN };
+    this.eve.lastRenderTile = { ...SPAWN };
+  }
+
+  /** Eve follows you: each tick, if she is more than 2 tiles away
+   * she takes up to 2 steps toward you (so she keeps up when you
+   * run), stepping around water, trees and boulders. She never
+   * blocks you — you can walk through her tile. */
+  private eveFollow(): void {
+    const dx = this.tile.x - this.eve.tile.x;
+    const dy = this.tile.y - this.eve.tile.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) <= 2) return;
+    this.eve.prevTile = { ...this.eve.lastRenderTile };
+    let steps = 0;
+    while (steps < 2 && Math.max(Math.abs(this.tile.x - this.eve.tile.x), Math.abs(this.tile.y - this.eve.tile.y)) > 2) {
+      const cx = this.tile.x - this.eve.tile.x;
+      const cy = this.tile.y - this.eve.tile.y;
+      const tryStep = (sx: number, sy: number): boolean => {
+        const nx = this.eve.tile.x + sx;
+        const ny = this.eve.tile.y + sy;
+        if (World.isWater(nx, ny) || World.isTree(nx, ny) || World.isBoulder(nx, ny)) return false;
+        this.eve.tile = { x: nx, y: ny };
+        this.eve.facing = { x: sx, y: sy };
+        return true;
+      };
+      // Try the axis with the larger gap first, then the other axis,
+      // then a perpendicular sidestep (so a tree or boulder in the
+      // direct path does not strand her — she walks around it).
+      const dirs: [number, number][] = [];
+      if (Math.abs(cx) >= Math.abs(cy)) {
+        if (cx !== 0) dirs.push([Math.sign(cx), 0]);
+        if (cy !== 0) dirs.push([0, Math.sign(cy)]);
+        dirs.push([0, 1], [0, -1]);
+      } else {
+        if (cy !== 0) dirs.push([0, Math.sign(cy)]);
+        if (cx !== 0) dirs.push([Math.sign(cx), 0]);
+        dirs.push([1, 0], [-1, 0]);
+      }
+      let moved = false;
+      for (const [sx, sy] of dirs) {
+        if (tryStep(sx, sy)) { moved = true; break; }
+      }
+      if (!moved) break;
+      steps++;
+    }
+    this.eve.lastRenderTile = { ...this.eve.tile };
+  }
+
+  /** Talk to Eve (she must be within 2 tiles): she waves, her favor
+   * rises by 1 (cap 10), and her dialogue opens. Returns false if
+   * she is out of reach. */
+  talkToEve(): boolean {
+    if (Math.max(Math.abs(this.eve.tile.x - this.tile.x), Math.abs(this.eve.tile.y - this.tile.y)) > 2) return false;
+    this.eve.favor = Math.min(NPC_FAVOR_MAX, this.eve.favor + 1);
+    const entry = this.npcs.find((n) => n.id === 'eve');
+    if (entry) entry.favor = this.eve.favor;
+    this.eve.waveUntil = performance.now() + 1500;
+    const lines = [
+      'The valley is beautiful today, isn\u2019t it? I\u2019m glad we\u2019re walking it together.',
+      'I found a wildflower earlier. It reminded me of home — I pressed it into my pocket.',
+      'Stay close — the rivers are deep out here, and the current is stronger than it looks.',
+      'You chop, I\u2019ll carry. That\u2019s how it works, right?',
+      'I like walking with you. The valley feels less empty when someone else is in it.',
+    ];
+    const line = lines[this.eveLine % lines.length];
+    this.eveLine++;
+    setText('eve-name', 'Eve · Companion');
+    setText('eve-greeting', line);
+    setText('eve-favor-text', `Favor ${this.eve.favor}/${NPC_FAVOR_MAX}`);
+    const fill = document.getElementById('eve-favor-fill') as HTMLElement | null;
+    if (fill) fill.style.width = `${(this.eve.favor / NPC_FAVOR_MAX) * 100}%`;
+    this.showOverlayPanel('eve');
+    this.renderMenuTab();
+    return true;
+  }
+
+  /** Refresh the two hand slots beside the D-pad from current state. */
+  private renderHands(): void {
+    for (const hand of ['left', 'right'] as const) {
+      const el = document.getElementById(`hand-${hand}`);
+      if (!el) continue;
+      const stack = this.hands[hand];
+      const icon = el.querySelector('.hand-icon') as HTMLElement | null;
+      const count = el.querySelector('.hand-count') as HTMLElement | null;
+      if (icon) icon.textContent = stack ? Game.itemIcon(stack.id) : '';
+      if (count) count.textContent = stack ? `×${stack.count}` : '';
+      el.setAttribute('aria-label', stack ? `${hand} hand: ${stack.name} ×${stack.count}` : `${hand} hand: empty`);
+      el.classList.toggle('filled', !!stack);
+    }
+  }
+
+  /** A tiny drawn icon for an item id (text glyph in the hand slot). */
+  private static itemIcon(id: string): string {
+    if (id === 'wood') return '🪵';
+    return '▣';
+  }
+
   /** Heal (future systems). Clamped at max HP. */
   private heal(n: number): void {
     this.hp = Math.min(this.maxHp, this.hp + n);
     this.updateHud();
   }
 
-  /** Show one overlay panel (menu / options / world map), hiding the
-   * others. Opening the menu re-renders its tabs; opening the map
-   * centres it on the player at the default zoom. */
-  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap'): void {
+  /** Show one overlay panel (menu / options / world map / Eve),
+   * hiding the others. Opening the menu re-renders its tabs;
+   * opening the map centres it on the player at the default zoom. */
+  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'eve'): void {
     const overlay = document.getElementById('overlay');
     const menuPanel = document.getElementById('menu-panel');
     const optionsPanel = document.getElementById('options-panel');
     const worldmapPanel = document.getElementById('worldmap-panel');
-    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel) return;
+    const evePanel = document.getElementById('eve-panel');
+    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel) return;
     overlay.hidden = false;
     menuPanel.hidden = panel !== 'menu';
     optionsPanel.hidden = panel !== 'options';
     worldmapPanel.hidden = panel !== 'worldmap';
+    evePanel.hidden = panel !== 'eve';
     if (panel === 'menu') this.renderMenuTab();
     // The map always opens centred on the player at the default
     // zoom, showing the discovered land around you.
@@ -248,7 +453,12 @@ class Game {
         stats: { ...this.stats },
         pointsLeft: this.pointsLeft,
         skills: this.skills.map((s) => ({ ...s })),
-        items: [...this.items],
+        items: this.items.map((s) => ({ ...s })),
+        hands: {
+          left: this.hands.left ? { ...this.hands.left } : null,
+          right: this.hands.right ? { ...this.hands.right } : null,
+        },
+        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor },
         equipment: { ...this.equipment },
         runMode: this.runMode,
         showMinimap: this.showMinimap,
@@ -256,6 +466,7 @@ class Game {
       },
       wear: this.world.wearEntries(),
       chunks: this.world.chunkKeys(),
+      trees: World.treeHpEntries(),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -292,11 +503,12 @@ class Game {
       const el = document.querySelector(`#menu-tab-content > div[data-content="${tab}"]`);
       if (el) el.innerHTML = html;
     };
-    // Bag.
+    // Bag: real items with counts. Tapping Left / Right puts the
+    // whole stack into that hand (swapping what was there back).
     set('bag', this.items.length === 0
       ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
-      : this.items.map((it) => `<div class="tab-row"><span>${esc(it)}</span></div>`).join('')
-        + `<div class="tab-note">${this.items.length} item${this.items.length === 1 ? '' : 's'}</div>`);
+      : this.items.map((it) => `<div class="tab-row"><span>${esc(it.name)} ×${it.count}</span><span class="bag-equip"><button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button></span></div>`).join('')
+        + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · tap Left or Right to put a stack in that hand</div>`);
     // Equipment.
     const slotLabel: Record<string, string> = {
       head: 'Head', body: 'Body', legs: 'Legs', feet: 'Feet',
@@ -373,7 +585,25 @@ class Game {
       this.stats = { ...p.stats };
       this.pointsLeft = p.pointsLeft;
       this.skills = p.skills.map((s) => ({ ...s }));
-      this.items = [...p.items];
+      // Items are stacks now; an old save's plain strings (there were
+      // never any items before wood) become count-1 stacks.
+      const rawItems = p.items as unknown as (ItemStack | string)[];
+      this.items = rawItems.map((it) => typeof it === 'string'
+        ? { id: it.toLowerCase(), name: it, count: 1 }
+        : { ...it });
+      this.hands = {
+        left: p.hands?.left ? { ...p.hands.left } : null,
+        right: p.hands?.right ? { ...p.hands.right } : null,
+      };
+      if (p.eve) {
+        this.eve.tile = { ...p.eve.tile };
+        this.eve.prevTile = { ...p.eve.tile };
+        this.eve.lastRenderTile = { ...p.eve.tile };
+        this.eve.facing = { ...p.eve.facing };
+        this.eve.favor = p.eve.favor;
+      } else {
+        this.placeEve();
+      }
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -381,12 +611,22 @@ class Game {
       this.clock.tick = save.tick;
       this.world.setWear(save.wear);
       this.world.restoreChunks(save.chunks);
+      World.setTreeHp(save.trees ?? []);
       this.mapCenter = { ...p.tile };
     } else {
       if (opts.name) this.name = opts.name;
       if (opts.stats) this.stats = { ...opts.stats };
       if (typeof opts.pointsLeft === 'number') this.pointsLeft = opts.pointsLeft;
+      // A new game starts with Eve beside you.
+      this.placeEve();
     }
+    // Eve is your companion from the start, so she is already in the
+    // logbook (met, favor 5) — she is the first person in it.
+    this.npcs = [{
+      id: 'eve', name: 'Eve', title: 'Companion',
+      detail: 'Your companion. She walks beside you and follows wherever you go.',
+      favor: this.eve.favor, met: true,
+    }];
     const canvas = document.getElementById('game') as HTMLCanvasElement | null;
     const readout = document.getElementById('tick-readout');
     const minimap = document.getElementById('minimap') as HTMLCanvasElement | null;
@@ -407,6 +647,7 @@ class Game {
     window.addEventListener('resize', () => this.resize());
     this.updateReadout();
     this.updateHud();
+    this.renderHands();
     this.wireControls();
 
     // A fresh direction press steps at once: fire a tick immediately
@@ -459,7 +700,18 @@ class Game {
       pointsLeft: () => this.pointsLeft,
       seed: () => World.seed,
       save: () => this.save(),
-      bag: () => [...this.items],
+      bag: () => this.items.map((s) => ({ ...s })),
+      hands: () => ({
+        left: this.hands.left ? { ...this.hands.left } : null,
+        right: this.hands.right ? { ...this.hands.right } : null,
+      }),
+      equipHand: (hand: 'left' | 'right', itemId: string) => this.equipHand(hand, itemId),
+      unequipHand: (hand: 'left' | 'right') => this.unequipHand(hand),
+      wood: () => this.itemCount('wood'),
+      treeHpAt: (x: number, y: number) => World.treeHpAt(x, y),
+      chopAt: (x: number, y: number) => this.chopAt(x, y),
+      eve: () => ({ tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor }),
+      talkToEve: () => this.talkToEve(),
       equipment: () => ({ ...this.equipment }),
       skills: () => this.skills.map((s) => ({ ...s })),
       menuTab: () => this.menuTab,
@@ -492,8 +744,9 @@ class Game {
     const menuPanel = document.getElementById('menu-panel') as HTMLElement | null;
     const optionsPanel = document.getElementById('options-panel') as HTMLElement | null;
     const worldmapPanel = document.getElementById('worldmap-panel') as HTMLElement | null;
-    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel) return;
-    const showOverlay = (panel: 'menu' | 'options' | 'worldmap') => this.showOverlayPanel(panel);
+    const evePanel = document.getElementById('eve-panel') as HTMLElement | null;
+    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel) return;
+    const showOverlay = (panel: 'menu' | 'options' | 'worldmap' | 'eve') => this.showOverlayPanel(panel);
     const hideOverlay = () => {
       overlay.hidden = true;
     };
@@ -561,6 +814,45 @@ class Game {
     document.getElementById('menu-resume')?.addEventListener('click', hideOverlay);
     document.getElementById('menu-options')?.addEventListener('click', () => showOverlay('options'));
     document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
+    document.getElementById('eve-close')?.addEventListener('click', hideOverlay);
+    // Hand slots beside the D-pad: tap a filled hand to put its stack
+    // back in the bag.
+    for (const hand of ['left', 'right'] as const) {
+      document.getElementById(`hand-${hand}`)?.addEventListener('click', () => {
+        this.unequipHand(hand);
+        this.renderMenuTab();
+      });
+    }
+    // Bag equip buttons: tap Left / Right on an item row to put that
+    // stack in the hand (delegated — the rows re-render).
+    document.getElementById('menu-tab-content')?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement).closest('button[data-equip]') as HTMLButtonElement | null;
+      if (!btn) return;
+      const hand = btn.dataset.hand as 'left' | 'right';
+      const itemId = btn.dataset.equip;
+      if (!hand || !itemId) return;
+      if (this.equipHand(hand, itemId)) this.renderMenuTab();
+    });
+    // Tapping the world: a tree within 2 tiles gets chopped (1 wood
+    // + Woodcutting XP per hit), Eve within 2 tiles gets talked to.
+    // The tap's screen point converts back to a world tile (inverse
+    // of the render transform).
+    this.canvas.addEventListener('click', (e) => {
+      const p = this.playerPixel();
+      const visW = this.viewW / this.zoom;
+      const visH = this.viewH / this.zoom;
+      const camX = p.x - visW / 2;
+      const camY = p.y - visH / 2;
+      const wx = camX + e.clientX / this.zoom;
+      const wy = camY + e.clientY / this.zoom;
+      const tx = Math.floor(wx / TILE);
+      const ty = Math.floor(wy / TILE);
+      if (tx === this.eve.tile.x && ty === this.eve.tile.y) {
+        this.talkToEve();
+        return;
+      }
+      if (World.isTree(tx, ty)) this.chopAt(tx, ty);
+    });
 
     // Options toggles — every one wires to real state and updates its label.
     const nameInput = document.getElementById('opt-name') as HTMLInputElement | null;
@@ -825,6 +1117,8 @@ class Game {
     // Regrowth: every 60 ticks (36s) each worn tile loses one pass of
     // wear, so a path nobody walks slowly turns back to grass.
     if (this.clock.tick % WEAR_DECAY_TICKS === 0) this.world.decayWear();
+    // Eve follows you (she never blocks you).
+    this.eveFollow();
     // Readout updates every tick so the tick number never goes stale
     // while the player stands still or is blocked at an edge.
     this.updateReadout();
@@ -876,11 +1170,94 @@ class Game {
     ctx.fillRect(camX, camY, visW, visH);
     this.world.draw(ctx, camX, camY, visW, visH);
 
+    // Eve (your companion), drawn before you so you stay on top if
+    // you share a tile. She glides like you do, and bobs gently
+    // when she stands still (idle animation).
+    this.drawEve(ctx, camX, camY, visW, visH);
+
     // Run bob: a small hop mid-step while the sprite glides.
     const bob = this.steppedThisTick ? -Math.sin(this.clock.alpha * Math.PI) * 3 : 0;
     this.drawPlayer(ctx, p.x, p.y + bob);
 
     this.drawMinimap();
+  }
+
+  /** Eve — a blocky companion with long golden hair and a rose dress,
+   * distinct from your blue tunic and short brown hair. She turns to
+   * face the last direction she walked, like you do. Idle: a gentle
+   * bob. Walking: she glides between tiles. Talking: she waves
+   * (her right arm raises for 1.5s). */
+  private drawEve(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
+    const a = this.clock.alpha;
+    const fx = this.eve.prevTile.x + (this.eve.tile.x - this.eve.prevTile.x) * a;
+    const fy = this.eve.prevTile.y + (this.eve.tile.y - this.eve.prevTile.y) * a;
+    const cx = (fx + 0.5) * TILE;
+    const cy = (fy + 0.5) * TILE;
+    if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) return;
+    const moving = this.eve.prevTile.x !== this.eve.tile.x || this.eve.prevTile.y !== this.eve.tile.y;
+    const idleBob = moving ? 0 : Math.sin(performance.now() / 400) * 1.5;
+    const walkBob = moving ? -Math.sin(a * Math.PI) * 2 : 0;
+    const top = cy - 14 + idleBob + walkBob; // head top
+    const dir = this.eve.facing;
+    const hair = '#e8c85a'; // long golden hair
+    const dress = '#c85a6a'; // rose dress
+    const skin = '#f2c89b';
+    // Long hair: down past the shoulders (behind the body).
+    ctx.fillStyle = hair;
+    if (dir.y === 1) {
+      // Front: hair frames the face on both sides, down to the shoulders.
+      ctx.fillRect(cx - 9, top, 4, 20);
+      ctx.fillRect(cx + 5, top, 4, 20);
+      ctx.fillRect(cx - 8, top, 16, 6);
+    } else if (dir.y === -1) {
+      // Back: long hair covers the whole head and back.
+      ctx.fillRect(cx - 8, top, 16, 22);
+    } else {
+      // Profile: hair covers the back half + a long lock behind.
+      const back = dir.x === 1 ? -1 : 1;
+      ctx.fillRect(cx + (back === 1 ? 2 : -8), top, 6, 20);
+      ctx.fillRect(cx - 8, top, 16, 5);
+    }
+    // Head.
+    ctx.fillStyle = skin;
+    ctx.fillRect(cx - 7, top + 2, 14, 12);
+    if (dir.y === 1) {
+      // Front face: two eyes + a smile.
+      ctx.fillStyle = '#1a1a1a';
+      ctx.fillRect(cx - 4, top + 7, 2, 2);
+      ctx.fillRect(cx + 2, top + 7, 2, 2);
+      ctx.fillRect(cx - 2, top + 11, 4, 1);
+    } else if (dir.x !== 0) {
+      // Profile: one eye on the facing side.
+      ctx.fillStyle = '#1a1a1a';
+      ctx.fillRect(cx + (dir.x === 1 ? 2 : -4), top + 7, 2, 2);
+    }
+    // Dress: a rose trapezoid (wide at the hem), no legs.
+    ctx.fillStyle = dress;
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, top + 14);
+    ctx.lineTo(cx + 6, top + 14);
+    ctx.lineTo(cx + 9, top + 28);
+    ctx.lineTo(cx - 9, top + 28);
+    ctx.closePath();
+    ctx.fill();
+    // Arms (skin). Waving: her right arm raises.
+    const waving = performance.now() < this.eve.waveUntil;
+    ctx.fillStyle = skin;
+    if (waving) {
+      ctx.fillRect(cx + 6, top + 4, 3, 10); // raised arm
+      ctx.fillRect(cx - 9, top + 15, 3, 8); // other arm down
+    } else {
+      ctx.fillRect(cx - 9, top + 15, 3, 8);
+      ctx.fillRect(cx + 6, top + 15, 3, 8);
+    }
+    // Name label.
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+    ctx.fillText('Eve', cx + 1, top - 5);
+    ctx.fillStyle = '#fff';
+    ctx.fillText('Eve', cx, top - 6);
   }
 
   /** Original blocky character, drawn from canvas rects. ~24×28px.
