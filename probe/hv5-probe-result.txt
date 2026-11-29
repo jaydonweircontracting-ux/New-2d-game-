@@ -17,10 +17,16 @@ PASS
     255,
     255
   ],
-  "dotOld": [
+  "cornerSpawn": [
     79,
     160,
     59,
+    255
+  ],
+  "cornerNew": [
+    72,
+    145,
+    54,
     255
   ],
   "menuOpen": {
@@ -49,6 +55,6 @@ PASS
     "speed": 1,
     "runMode": false
   },
-  "walkDx": 2,
+  "walkDx": 3,
   "errors": []
 }

@@ -12,8 +12,7 @@ interface Vec {
   y: number;
 }
 
-const WORLD_W = 64;
-const WORLD_H = 64;
+const SPAWN = { x: 32, y: 32 };
 
 /** RuneScape run speed: tiles stepped per 600ms tick. */
 const RUN_TILES_PER_TICK = 2;
@@ -21,22 +20,23 @@ const RUN_TILES_PER_TICK = 2;
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
 const ZOOM_STEP = 1.25;
-/** Minimap: 64 tiles x 2px = 128px square. */
-const MINIMAP_SCALE = 2;
+/** Minimap: a 32x32-tile window around the player at 4px per tile. */
+const MINIMAP_TILES = 32;
+const MINIMAP_SCALE = 4;
 const MINIMAP_PX = 128;
 
 class Game {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private readout: HTMLElement;
-  private world = new World(WORLD_W, WORLD_H);
+  private world = new World();
   private input = new Input();
   private clock = new TickClock();
 
   /** Current tile the player logically occupies. */
-  private tile: Vec = { x: 32, y: 32 };
+  private tile: Vec = { ...SPAWN };
   /** Tile the player occupied before the current step (render interpolation). */
-  private prevTile: Vec = { x: 32, y: 32 };
+  private prevTile: Vec = { ...SPAWN };
   /** Facing direction (for the sprite's eyes). */
   private facing: Dir = { x: 0, y: 1 };
   /** True while the player stepped on the most recent tick. */
@@ -114,6 +114,8 @@ class Game {
   private minimap: HTMLCanvasElement;
   private minimapCtx: CanvasRenderingContext2D;
   private minimapGrass: HTMLCanvasElement;
+  /** Tile coords of the minimap window's top-left (Infinity = not drawn yet). */
+  private minimapOrigin = { x: Infinity, y: Infinity };
   /** Current camera view in world pixels (for the minimap viewport rect). */
   private viewRect = { x: 0, y: 0, w: 0, h: 0 };
 
@@ -153,6 +155,8 @@ class Game {
       setZoom: (z: number) => this.setZoom(z),
       speed: () => (this.runMode ? RUN_TILES_PER_TICK : 1),
       runMode: () => this.runMode,
+      chunkCount: () => this.world.chunkCount,
+      hasChunk: (cx: number, cy: number) => this.world.hasChunk(cx, cy),
       name: () => this.name,
       hp: () => this.hp,
       maxHp: () => this.maxHp,
@@ -162,9 +166,9 @@ class Game {
       gainXp: (n: number) => this.gainXp(n),
       damage: (n: number) => this.damage(n),
       heal: (n: number) => this.heal(n),
-      worldSize: () => ({ w: WORLD_W, h: WORLD_H }),
       teleport: (x: number, y: number) => {
-        if (!this.world.inside(x, y)) return false;
+        if (Math.abs(x) > 1000000 || Math.abs(y) > 1000000) return false;
+        this.world.ensureTile(x, y);
         this.tile = { x, y };
         this.prevTile = { x, y };
         return true;
@@ -231,27 +235,36 @@ class Game {
     });
   }
 
-  /** Pre-render the minimap grass once: 64x64 tiles at 2px each. */
+  /** Blank offscreen canvas for the minimap grass; drawMinimap paints
+   * the current 32x32-tile window into it whenever the window moves. */
   private buildMinimapGrass(): HTMLCanvasElement {
     const c = document.createElement('canvas');
     c.width = MINIMAP_PX;
     c.height = MINIMAP_PX;
-    const g = c.getContext('2d');
-    if (!g) return c;
-    for (let ty = 0; ty < WORLD_H; ty++) {
-      for (let tx = 0; tx < WORLD_W; tx++) {
-        const v = World.hash(tx, ty);
-        const light = 42 + Math.floor(v * 8) - 4;
-        g.fillStyle = `hsl(108, 46%, ${light}%)`;
-        g.fillRect(tx * MINIMAP_SCALE, ty * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
-      }
-    }
     return c;
   }
 
-  /** Draw the minimap: grass + viewport rect + player dot. */
+  /** Draw the minimap: a 32x32-tile window centred on the player, with
+   * the viewport rect and the player dot. The grass is re-rendered only
+   * when the window's tile origin moves. */
   private drawMinimap(): void {
     if (!this.showMinimap) return;
+    const x0 = this.tile.x - MINIMAP_TILES / 2;
+    const y0 = this.tile.y - MINIMAP_TILES / 2;
+    if (x0 !== this.minimapOrigin.x || y0 !== this.minimapOrigin.y) {
+      this.minimapOrigin = { x: x0, y: y0 };
+      const g = this.minimapGrass.getContext('2d');
+      if (g) {
+        for (let ty = y0; ty < y0 + MINIMAP_TILES; ty++) {
+          for (let tx = x0; tx < x0 + MINIMAP_TILES; tx++) {
+            const v = World.hash(tx, ty);
+            const light = 42 + Math.floor(v * 8) - 4;
+            g.fillStyle = `hsl(108, 46%, ${light}%)`;
+            g.fillRect((tx - x0) * MINIMAP_SCALE, (ty - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
+          }
+        }
+      }
+    }
     const g = this.minimapCtx;
     g.clearRect(0, 0, MINIMAP_PX, MINIMAP_PX);
     g.drawImage(this.minimapGrass, 0, 0);
@@ -259,14 +272,15 @@ class Game {
     g.strokeStyle = 'rgba(255, 255, 255, 0.85)';
     g.lineWidth = 1;
     g.strokeRect(
-      (this.viewRect.x / TILE) * MINIMAP_SCALE,
-      (this.viewRect.y / TILE) * MINIMAP_SCALE,
+      (this.viewRect.x / TILE - x0) * MINIMAP_SCALE,
+      (this.viewRect.y / TILE - y0) * MINIMAP_SCALE,
       (this.viewRect.w / TILE) * MINIMAP_SCALE,
       (this.viewRect.h / TILE) * MINIMAP_SCALE,
     );
-    // Player dot.
-    const cx = (this.tile.x + 0.5) * MINIMAP_SCALE;
-    const cy = (this.tile.y + 0.5) * MINIMAP_SCALE;
+    // Player dot (interpolated position, so it glides while stepping).
+    const p = this.playerPixel();
+    const cx = (p.x / TILE - x0) * MINIMAP_SCALE;
+    const cy = (p.y / TILE - y0) * MINIMAP_SCALE;
     g.fillStyle = '#ffffff';
     g.beginPath();
     g.arc(cx, cy, 3, 0, Math.PI * 2);
@@ -302,15 +316,17 @@ class Game {
     if (dir) {
       // Run speed: 2 tiles per 600ms tick (walk: 1). The render anchor
       // is the tile before this tick's movement, so the glide spans
-      // the stepped tiles smoothly. Near an edge, move 1 if the 2nd is outside.
+      // the stepped tiles smoothly. There is no border any more:
+      // stepping somewhere new generates its chunk. A sanity bound
+      // keeps coordinates in float-safe range.
       const start = { ...this.tile };
       let moved = false;
       const tiles = this.runMode ? RUN_TILES_PER_TICK : 1;
       for (let s = 0; s < tiles; s++) {
         const nx = this.tile.x + dir.x;
         const ny = this.tile.y + dir.y;
-        // World edges stop the player from walking off.
-        if (!this.world.inside(nx, ny)) break;
+        if (Math.abs(nx) > 1000000 || Math.abs(ny) > 1000000) break;
+        this.world.ensureTile(nx, ny);
         this.tile = { x: nx, y: ny };
         moved = true;
       }
@@ -359,14 +375,10 @@ class Game {
     // Visible world size at the current zoom (world pixels).
     const visW = this.viewW / this.zoom;
     const visH = this.viewH / this.zoom;
-    // Camera follows the player, clamped to the world edges.
-    let camX = p.x - visW / 2;
-    let camY = p.y - visH / 2;
-    camX = Math.max(0, Math.min(this.world.pixelWidth - visW, camX));
-    camY = Math.max(0, Math.min(this.world.pixelHeight - visH, camY));
-    // If the viewport (at this zoom) is wider than the world, centre it.
-    if (this.world.pixelWidth < visW) camX = (this.world.pixelWidth - visW) / 2;
-    if (this.world.pixelHeight < visH) camY = (this.world.pixelHeight - visH) / 2;
+    // Camera follows the player. No world edge to clamp to: the world
+    // generates new chunks as you walk.
+    const camX = p.x - visW / 2;
+    const camY = p.y - visH / 2;
     this.viewRect = { x: camX, y: camY, w: visW, h: visH };
 
     // World-space transform: everything below draws in world pixels.

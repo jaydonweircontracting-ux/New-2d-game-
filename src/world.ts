@@ -1,28 +1,52 @@
-// World — a flat green grass field. Plain grass only by design (v1 blank
-// scope): a whisper of deterministic per-tile variation so the field does
-// not read as a dead solid colour, nothing else.
+// World — an unbounded field of empty green chunks.
+// There is no border: walking past the edge of generated terrain
+// generates the next chunk (16x16 tiles of grass, nothing else).
+// Every tile's look is a deterministic hash of its coordinates, so the
+// same tile looks the same on every load, in any direction — including
+// negative coordinates west and north of spawn.
 
 export const TILE = 32;
 
+/** Tiles per chunk edge. */
+export const CHUNK_TILES = 16;
+
+export interface Chunk {
+  cx: number;
+  cy: number;
+}
+
 export class World {
-  readonly width: number;
-  readonly height: number;
+  /** Generated chunks, keyed "cx,cy". */
+  private chunks = new Map<string, Chunk>();
 
-  constructor(width = 64, height = 64) {
-    this.width = width;
-    this.height = height;
+  /** Chunk coords containing tile (tx, ty). Floor division, so negative tiles work. */
+  static chunkFor(tx: number, ty: number): { cx: number; cy: number } {
+    return { cx: Math.floor(tx / CHUNK_TILES), cy: Math.floor(ty / CHUNK_TILES) };
   }
 
-  get pixelWidth(): number {
-    return this.width * TILE;
+  /** Generate the chunk at (cx, cy) if it does not exist yet. */
+  ensureChunk(cx: number, cy: number): Chunk {
+    const key = cx + ',' + cy;
+    let c = this.chunks.get(key);
+    if (!c) {
+      c = { cx, cy };
+      this.chunks.set(key, c);
+    }
+    return c;
   }
 
-  get pixelHeight(): number {
-    return this.height * TILE;
+  /** Generate the chunk containing tile (tx, ty). */
+  ensureTile(tx: number, ty: number): Chunk {
+    const { cx, cy } = World.chunkFor(tx, ty);
+    return this.ensureChunk(cx, cy);
   }
 
-  inside(tx: number, ty: number): boolean {
-    return tx >= 0 && ty >= 0 && tx < this.width && ty < this.height;
+  hasChunk(cx: number, cy: number): boolean {
+    return this.chunks.has(cx + ',' + cy);
+  }
+
+  get chunkCount(): number {
+    return this.chunks.size;
   }
 
   /** Deterministic 0..1 hash for a tile — same tile, same variation, every load. */
@@ -34,13 +58,15 @@ export class World {
 
   /** Draw every visible grass tile. Speckles are individual fillRect dots. */
   draw(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number): void {
-    const x0 = Math.max(0, Math.floor(camX / TILE));
-    const y0 = Math.max(0, Math.floor(camY / TILE));
-    const x1 = Math.min(this.width - 1, Math.floor((camX + viewW) / TILE));
-    const y1 = Math.min(this.height - 1, Math.floor((camY + viewH) / TILE));
+    const x0 = Math.floor(camX / TILE);
+    const y0 = Math.floor(camY / TILE);
+    const x1 = Math.floor((camX + viewW) / TILE);
+    const y1 = Math.floor((camY + viewH) / TILE);
 
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
+        // Generate the chunk this tile belongs to as it comes into view.
+        this.ensureTile(tx, ty);
         // World coordinates: the render transform already applies the
         // camera + zoom, so do NOT subtract camX/camY here. Subtracting
         // them too (the v4 zoom bug) applied the camera twice and

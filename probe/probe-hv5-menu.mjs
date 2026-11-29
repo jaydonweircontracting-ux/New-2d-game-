@@ -1,7 +1,8 @@
 // Hollowvale v5 probe — 390x844.
 // Minimap + menu button + options button.
 // Proves: (1) minimap canvas exists (128x128) with a white player dot at
-// the player's position, and the dot moves when the player moves;
+// the CENTER of the map (the minimap is a 32x32-tile window around the
+// player), and the dot stays centred when the player moves far away;
 // (2) menu button opens the menu, Resume closes it; (3) options button
 // opens options; the speed toggle switches run (2/tick) to walk (1/tick)
 // and movement follows; minimap/readout toggles hide and show their
@@ -47,9 +48,11 @@ const minimapPixel = (x, y) => page.evaluate(([px, py]) => {
   return [d[0], d[1], d[2], d[3]];
 }, [x, y]);
 const isWhite = (p) => p[0] > 230 && p[1] > 230 && p[2] > 230;
+const isGrass = (p) => p[1] >= 140 && p[1] <= 172; // grass green-channel band (hv7)
 
 const fails = [];
-// --- (1) Minimap: size, dot at spawn, dot moves after teleport ---
+// --- (1) Minimap: size, dot centred at spawn, dot still centred after teleport ---
+const dotCenter = { x: 66, y: 66 }; // 32-tile window at 4px/tile: player at the centre
 const mm = await page.evaluate(() => {
   const c = document.querySelector('#minimap');
   return { w: c.width, h: c.height, shown: c.style.display !== 'none' };
@@ -58,16 +61,22 @@ console.log('minimap:', JSON.stringify(mm));
 if (mm.w !== 128 || mm.h !== 128) fails.push(`minimap not 128x128: ${mm.w}x${mm.h}`);
 if (!mm.shown) fails.push('minimap hidden on load');
 await page.waitForTimeout(300); // let a frame draw the dot
-const dotSpawn = await minimapPixel(65, 65); // tile (32,32) -> (32.5*2, 32.5*2)
-console.log('dot at spawn (65,65):', JSON.stringify(dotSpawn));
-if (!isWhite(dotSpawn)) fails.push(`no white player dot at spawn on minimap: ${JSON.stringify(dotSpawn)}`);
+const dotSpawn = await minimapPixel(dotCenter.x, dotCenter.y);
+console.log('dot at spawn (66,66):', JSON.stringify(dotSpawn));
+if (!isWhite(dotSpawn)) fails.push(`no white player dot at minimap centre on spawn: ${JSON.stringify(dotSpawn)}`);
+const cornerSpawn = await minimapPixel(4, 4); // window corner should be grass
+console.log('corner grass (4,4):', JSON.stringify(cornerSpawn));
+if (!isGrass(cornerSpawn)) fails.push(`minimap corner is not grass: ${JSON.stringify(cornerSpawn)}`);
+
+// Teleport far away: the dot stays at the centre (the window follows
+// the player), and the corner is still grass.
 await page.evaluate(() => window.__hv.teleport(10, 10));
 await page.waitForTimeout(300);
-const dotNew = await minimapPixel(21, 21); // tile (10,10) -> (10.5*2, 10.5*2)
-const dotOld = await minimapPixel(65, 65);
-console.log('dot after teleport to (10,10): new (21,21):', JSON.stringify(dotNew), 'old (65,65):', JSON.stringify(dotOld));
-if (!isWhite(dotNew)) fails.push(`no white player dot at new position: ${JSON.stringify(dotNew)}`);
-if (isWhite(dotOld)) fails.push(`stale white dot left at old position: ${JSON.stringify(dotOld)}`);
+const dotNew = await minimapPixel(dotCenter.x, dotCenter.y);
+const cornerNew = await minimapPixel(4, 4);
+console.log('dot after teleport to (10,10): centre (66,66):', JSON.stringify(dotNew), 'corner (4,4):', JSON.stringify(cornerNew));
+if (!isWhite(dotNew)) fails.push(`no white player dot at minimap centre after teleport: ${JSON.stringify(dotNew)}`);
+if (!isGrass(cornerNew)) fails.push(`minimap corner is not grass after teleport: ${JSON.stringify(cornerNew)}`);
 await page.screenshot({ path: OUT + 'hv5-minimap.png' });
 
 // --- (2) Menu button opens menu, Resume closes it ---
@@ -83,8 +92,10 @@ await page.click('#menu-resume');
 const menuClosed = await page.evaluate(() => document.querySelector('#overlay').hidden);
 if (!menuClosed) fails.push('menu did not close on Resume');
 
-// --- (3) Options button opens options; speed toggle run -> walk -> run ---
-await page.click('#menubtns button[data-panel="options"]');
+// --- (3) Menu -> Options opens options; speed toggle run -> walk -> run ---
+// (The standalone gear button was removed in v8; Options lives in the menu.)
+await page.click('#menubtns button[data-panel="menu"]');
+await page.click('#menu-options');
 const optOpen = await page.evaluate(() => ({
   overlay: !document.querySelector('#overlay').hidden,
   menu: !document.querySelector('#menu-panel').hidden,
@@ -114,7 +125,8 @@ console.log('walk 1300ms:', JSON.stringify(beforeWalk.tile), '->', JSON.stringif
 if (walkDx < 2 || walkDx > 3) fails.push(`walk moved ${walkDx} tiles in 1300ms (expect 2-3 at 1/tick)`);
 
 // --- Minimap + readout toggles ---
-await page.click('#menubtns button[data-panel="options"]');
+await page.click('#menubtns button[data-panel="menu"]');
+await page.click('#menu-options');
 await page.click('#opt-minimap');
 const mmHidden = await page.evaluate(() => document.querySelector('#minimap').style.display === 'none');
 await page.click('#opt-minimap');
@@ -135,5 +147,5 @@ await browser.close();
 if (errors.length > 0) fails.push('page/console errors: ' + errors.join(' | '));
 
 console.log(fails.length === 0 ? 'PROBE PASS' : 'PROBE FAIL: ' + fails.join(' ; '));
-writeFileSync(OUT + 'hv5-probe-result.txt', (fails.length === 0 ? 'PASS' : 'FAIL: ' + fails.join(' ; ')) + '\n' + JSON.stringify({ mm, dotSpawn, dotNew, dotOld, menuOpen, optOpen, sRun, sWalk, walkDx, errors }, null, 2));
+writeFileSync(OUT + 'hv5-probe-result.txt', (fails.length === 0 ? 'PASS' : 'FAIL: ' + fails.join(' ; ')) + '\n' + JSON.stringify({ mm, dotSpawn, dotNew, cornerSpawn, cornerNew, menuOpen, optOpen, sRun, sWalk, walkDx, errors }, null, 2));
 process.exit(fails.length === 0 ? 0 : 1);
