@@ -113,8 +113,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 64;
-const RECENT_UPDATE = 'Wood planks place as a floor now — craft them, put them in a hand, tap a tile to lay them down.';
+const HOLLOWVALE_VERSION = 65;
+const RECENT_UPDATE = 'L and R hit the tree in front of you even with an empty hand — no need to hold wood to chop.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1983,7 +1983,15 @@ class Game {
         if (!downOnHand) return;
         downOnHand = false;
         const stack = this.hands[hand];
-        if (!stack) { this.selectedHand = null; this.renderHands(); return; }
+        if (!stack) {
+          // An empty hand still swings at the tree in front — you
+          // do not need to be holding wood to chop a tree. Bare
+          // hands work, the same as tapping the tree itself.
+          this.selectedHand = null;
+          this.renderHands();
+          this.attackTreeInFront();
+          return;
+        }
         const id = stack.id;
         const isPlaceable = id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank';
         if (this.selectedHand !== hand) {

@@ -1,7 +1,7 @@
 PASS
 {
   "wear": {
-    "heavy": 38,
+    "heavy": 37,
     "faint": 0
   },
   "errors": []
