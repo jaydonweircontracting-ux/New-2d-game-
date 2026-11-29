@@ -204,10 +204,11 @@
         position: absolute; bottom: 2px; right: 5px; font-size: 12px; font-weight: 700;
         color: #ffd75e; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
       }
-      /* The Pickup button: it pops up when you stand on the golden
-       * apple's tile (the apple does not auto-pickup). */
+      /* The Pickup button: it pops up when you are near the golden
+       * apple. It sits well above the D-pad and the hand slots
+       * (bottom 180px) so it never covers them. */
       #apple-pickup {
-        position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%);
+        position: fixed; left: 50%; bottom: 180px; transform: translateX(-50%);
         z-index: 25; padding: 10px 18px; border-radius: 10px;
         background: rgba(0, 0, 0, 0.75); color: #ffd75e;
         border: 2px solid rgba(255, 215, 94, 0.8); font-size: 16px; font-weight: 700;
@@ -288,7 +289,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-l8AbjTwO.js"></script>
+    <script type="module" crossorigin src="./assets/index-DvIS1txa.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
