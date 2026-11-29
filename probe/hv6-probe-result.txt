@@ -1,0 +1,102 @@
+PASS
+{
+  "h0": {
+    "name": "Adventurer",
+    "level": "Lv 1",
+    "hpText": "100/100",
+    "hpFill": "100%",
+    "xpText": "0/100 XP",
+    "xpFill": "0%",
+    "state": {
+      "name": "Adventurer",
+      "hp": 100,
+      "xp": 0,
+      "level": 1
+    }
+  },
+  "hMove": {
+    "name": "Adventurer",
+    "level": "Lv 1",
+    "hpText": "100/100",
+    "hpFill": "100%",
+    "xpText": "0/100 XP",
+    "xpFill": "0%",
+    "state": {
+      "name": "Adventurer",
+      "hp": 100,
+      "xp": 0,
+      "level": 1
+    }
+  },
+  "hName": {
+    "name": "Jaydon",
+    "level": "Lv 1",
+    "hpText": "100/100",
+    "hpFill": "100%",
+    "xpText": "0/100 XP",
+    "xpFill": "0%",
+    "state": {
+      "name": "Jaydon",
+      "hp": 100,
+      "xp": 0,
+      "level": 1
+    }
+  },
+  "hXp50": {
+    "name": "Jaydon",
+    "level": "Lv 1",
+    "hpText": "100/100",
+    "hpFill": "100%",
+    "xpText": "50/100 XP",
+    "xpFill": "50%",
+    "state": {
+      "name": "Jaydon",
+      "hp": 100,
+      "xp": 50,
+      "level": 1
+    }
+  },
+  "hLv2": {
+    "name": "Jaydon",
+    "level": "Lv 2",
+    "hpText": "100/100",
+    "hpFill": "100%",
+    "xpText": "10/200 XP",
+    "xpFill": "5%",
+    "state": {
+      "name": "Jaydon",
+      "hp": 100,
+      "xp": 10,
+      "level": 2
+    }
+  },
+  "hDmg": {
+    "name": "Jaydon",
+    "level": "Lv 2",
+    "hpText": "75/100",
+    "hpFill": "75%",
+    "xpText": "10/200 XP",
+    "xpFill": "5%",
+    "state": {
+      "name": "Jaydon",
+      "hp": 75,
+      "xp": 10,
+      "level": 2
+    }
+  },
+  "hHeal": {
+    "name": "Jaydon",
+    "level": "Lv 2",
+    "hpText": "85/100",
+    "hpFill": "85%",
+    "xpText": "10/200 XP",
+    "xpFill": "5%",
+    "state": {
+      "name": "Jaydon",
+      "hp": 85,
+      "xp": 10,
+      "level": 2
+    }
+  },
+  "errors": []
+}

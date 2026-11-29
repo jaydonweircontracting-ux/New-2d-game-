@@ -43,6 +43,68 @@ class Game {
   private steppedThisTick = false;
   /** Camera zoom (1 = one world pixel per CSS pixel). Buttons step x1.25. */
   private zoom = 1;
+  /** Character: name, health and experience. Nothing in the blank
+   * world damages the player or grants XP yet — the bars show real
+   * state (full HP, 0 XP) and the methods below are what future
+   * systems (combat, gathering, skills) will call. Walking and
+   * clicking never grant XP. */
+  private name = 'Adventurer';
+  private hp = 100;
+  private maxHp = 100;
+  private xp = 0;
+  private level = 1;
+
+  /** XP needed to go from `level` to `level + 1`. */
+  private static xpForLevel(level: number): number {
+    return 100 * level;
+  }
+
+  /** Set the character name (empty falls back to Adventurer). */
+  private setName(name: string): void {
+    this.name = name.trim() || 'Adventurer';
+    this.updateHud();
+  }
+
+  /** Grant XP from a real action. Levels up as thresholds are passed. */
+  private gainXp(n: number): void {
+    if (n <= 0) return;
+    this.xp += n;
+    while (this.xp >= Game.xpForLevel(this.level)) {
+      this.xp -= Game.xpForLevel(this.level);
+      this.level += 1;
+    }
+    this.updateHud();
+  }
+
+  /** Take damage (future combat). Clamped at 0. */
+  private damage(n: number): void {
+    this.hp = Math.max(0, this.hp - n);
+    this.updateHud();
+  }
+
+  /** Heal (future systems). Clamped at max HP. */
+  private heal(n: number): void {
+    this.hp = Math.min(this.maxHp, this.hp + n);
+    this.updateHud();
+  }
+
+  /** Refresh the HUD bars from current state. */
+  private updateHud(): void {
+    const nameEl = document.getElementById('hud-name-text');
+    const levelEl = document.getElementById('hud-level');
+    const hpFill = document.getElementById('hp-fill') as HTMLElement | null;
+    const hpText = document.getElementById('hp-text');
+    const xpFill = document.getElementById('xp-fill') as HTMLElement | null;
+    const xpText = document.getElementById('xp-text');
+    if (nameEl) nameEl.textContent = this.name;
+    if (levelEl) levelEl.textContent = `Lv ${this.level}`;
+    if (hpFill) hpFill.style.width = `${(this.hp / this.maxHp) * 100}%`;
+    if (hpText) hpText.textContent = `${this.hp}/${this.maxHp}`;
+    const need = Game.xpForLevel(this.level);
+    if (xpFill) xpFill.style.width = `${(this.xp / need) * 100}%`;
+    if (xpText) xpText.textContent = `${this.xp}/${need} XP`;
+  }
+
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
   private runMode = true;
   /** Options toggles. */
@@ -77,6 +139,7 @@ class Game {
     this.resize();
     window.addEventListener('resize', () => this.resize());
     this.updateReadout();
+    this.updateHud();
     this.wireControls();
 
     (window as unknown as { __hv: unknown }).__hv = {
@@ -90,6 +153,15 @@ class Game {
       setZoom: (z: number) => this.setZoom(z),
       speed: () => (this.runMode ? RUN_TILES_PER_TICK : 1),
       runMode: () => this.runMode,
+      name: () => this.name,
+      hp: () => this.hp,
+      maxHp: () => this.maxHp,
+      xp: () => this.xp,
+      level: () => this.level,
+      setName: (n: string) => this.setName(n),
+      gainXp: (n: number) => this.gainXp(n),
+      damage: (n: number) => this.damage(n),
+      heal: (n: number) => this.heal(n),
       worldSize: () => ({ w: WORLD_W, h: WORLD_H }),
       teleport: (x: number, y: number) => {
         if (!this.world.inside(x, y)) return false;
@@ -136,6 +208,10 @@ class Game {
     document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
 
     // Options toggles — every one wires to real state and updates its label.
+    const nameInput = document.getElementById('opt-name') as HTMLInputElement | null;
+    nameInput?.addEventListener('input', () => {
+      this.setName(nameInput.value);
+    });
     const speedBtn = document.getElementById('opt-speed') as HTMLButtonElement | null;
     speedBtn?.addEventListener('click', () => {
       this.runMode = !this.runMode;
