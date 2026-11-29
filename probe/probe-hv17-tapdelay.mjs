@@ -61,7 +61,7 @@ for (let i = 0; i < 12; i++) {
 console.log('keyboard tap: moved after', movedMs, 'ms |', JSON.stringify(atBoundary), '->', JSON.stringify(sTap));
 if (movedMs < 0) fails.push('quick keyboard tap did not move the player within 300ms');
 if (movedMs > 300) fails.push(`keyboard tap took too long: ${movedMs}ms`);
-if (sTap && sTap.tile.x - atBoundary.tile.x !== 2) fails.push(`tap moved ${sTap.tile.x - atBoundary.tile.x} tiles (expect exactly +2, one run tick)`);
+if (sTap && sTap.tile.x - atBoundary.tile.x !== 1) fails.push(`tap moved ${sTap.tile.x - atBoundary.tile.x} tiles (expect exactly +1, one tap step)`);
 if (sTap && sTap.tick - atBoundary.tick !== 1) fails.push(`tap advanced the tick by ${sTap.tick - atBoundary.tick} (expect exactly 1)`);
 
 // (3) Real touchscreen tap on the D-pad right button: same, within 300ms.
@@ -82,7 +82,7 @@ for (let i = 0; i < 12; i++) {
 console.log('dpad tap: moved after', dpadMs, 'ms |', JSON.stringify(beforeDpad), '->', JSON.stringify(sDpad));
 if (dpadMs < 0) fails.push('D-pad tap did not move the player within 300ms');
 if (dpadMs > 300) fails.push(`D-pad tap took too long: ${dpadMs}ms`);
-if (sDpad && sDpad.tile.x - beforeDpad.tile.x !== 2) fails.push(`D-pad tap moved ${sDpad.tile.x - beforeDpad.tile.x} tiles (expect exactly +2, one run tick)`);
+if (sDpad && sDpad.tile.x - beforeDpad.tile.x !== 1) fails.push(`D-pad tap moved ${sDpad.tile.x - beforeDpad.tile.x} tiles (expect exactly +1, one tap step)`);
 
 // (4) Holding still steps on the 600ms cadence.
 const beforeHold = await state();

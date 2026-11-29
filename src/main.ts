@@ -111,8 +111,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 51;
-const RECENT_UPDATE = 'Wood planks: craft 4 planks from 1 wood, no table needed.';
+const HOLLOWVALE_VERSION = 52;
+const RECENT_UPDATE = 'One tap steps exactly 1 tile, even in Run mode — no more overshooting.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1462,6 +1462,10 @@ class Game {
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
+  /** True only while a fresh press is stepping (onPress -> fireNow
+   * -> onTick): that step is always exactly 1 tile, even in Run
+   * mode, so a tap never overshoots. */
+  private pressStep = false;
   private runMode = true;
   /** Options toggles. */
   private showMinimap = true;
@@ -1605,7 +1609,14 @@ class Game {
     // instead of waiting up to 600ms for the next tick boundary.
     // Holding still steps on the 600ms tick cadence.
     this.input.onPress = () => {
+      // A fresh press (a tap) steps exactly ONE tile, even in Run
+      // mode — so you can line up with a tree or step onto the
+      // golden apple without overshooting it. Holding the button
+      // still runs at 2 tiles per tick; rapid taps still step once
+      // per tap, so tapping fast is still the sprint.
+      this.pressStep = true;
       this.clock.fireNow(() => this.onTick());
+      this.pressStep = false;
     };
 
     (window as unknown as { __hv: unknown }).__hv = {
@@ -2299,8 +2310,10 @@ class Game {
       this.facing = dir;
       // Run speed: 2 tiles per 600ms tick (walk: 1). Carrying more
       // than your Strength allows forces walk speed (overencumbered).
+      // A fresh press steps only 1 tile (see onPress) — run speed
+      // applies to holding, not to a tap.
       let moved = false;
-      const tiles = this.runMode && !this.isOverencumbered() ? RUN_TILES_PER_TICK : 1;
+      const tiles = this.pressStep ? 1 : (this.runMode && !this.isOverencumbered() ? RUN_TILES_PER_TICK : 1);
       for (let s = 0; s < tiles; s++) {
         const nx = this.tile.x + dir.x;
         const ny = this.tile.y + dir.y;
