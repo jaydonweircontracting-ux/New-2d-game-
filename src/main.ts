@@ -53,6 +53,7 @@ class Game {
     // Test hook for the phone probe: read-only state + teleport.
     (window as unknown as { __hv: unknown }).__hv = {
       tick: () => this.clock.tick,
+      cycle: () => this.clock.cycle,
       alpha: () => this.clock.alpha,
       tile: () => ({ ...this.tile }),
       facing: () => ({ ...this.facing }),
@@ -110,8 +111,10 @@ class Game {
   }
 
   private updateReadout(): void {
+    // RuneScape-style: the tick shown cycles 0-3 and resets to 0
+    // every 4 ticks.
     this.readout.textContent =
-      `HOLLOWVALE · tick ${this.clock.tick} · tile (${this.tile.x}, ${this.tile.y})`;
+      `HOLLOWVALE · tick ${this.clock.cycle} · tile (${this.tile.x}, ${this.tile.y})`;
   }
 
   private frame(now: number): void {

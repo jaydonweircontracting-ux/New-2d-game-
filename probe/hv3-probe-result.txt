@@ -1,0 +1,111 @@
+PASS
+{
+  "samples": [
+    {
+      "tick": 0,
+      "cycle": 0,
+      "readout": "HOLLOWVALE · tick 0 · tile (32, 32)"
+    },
+    {
+      "tick": 0,
+      "cycle": 0,
+      "readout": "HOLLOWVALE · tick 0 · tile (32, 32)"
+    },
+    {
+      "tick": 0,
+      "cycle": 0,
+      "readout": "HOLLOWVALE · tick 0 · tile (32, 32)"
+    },
+    {
+      "tick": 1,
+      "cycle": 1,
+      "readout": "HOLLOWVALE · tick 1 · tile (32, 32)"
+    },
+    {
+      "tick": 1,
+      "cycle": 1,
+      "readout": "HOLLOWVALE · tick 1 · tile (32, 32)"
+    },
+    {
+      "tick": 1,
+      "cycle": 1,
+      "readout": "HOLLOWVALE · tick 1 · tile (32, 32)"
+    },
+    {
+      "tick": 2,
+      "cycle": 2,
+      "readout": "HOLLOWVALE · tick 2 · tile (32, 32)"
+    },
+    {
+      "tick": 2,
+      "cycle": 2,
+      "readout": "HOLLOWVALE · tick 2 · tile (32, 32)"
+    },
+    {
+      "tick": 2,
+      "cycle": 2,
+      "readout": "HOLLOWVALE · tick 2 · tile (32, 32)"
+    },
+    {
+      "tick": 3,
+      "cycle": 3,
+      "readout": "HOLLOWVALE · tick 3 · tile (32, 32)"
+    },
+    {
+      "tick": 3,
+      "cycle": 3,
+      "readout": "HOLLOWVALE · tick 3 · tile (32, 32)"
+    },
+    {
+      "tick": 3,
+      "cycle": 3,
+      "readout": "HOLLOWVALE · tick 3 · tile (32, 32)"
+    },
+    {
+      "tick": 4,
+      "cycle": 0,
+      "readout": "HOLLOWVALE · tick 0 · tile (32, 32)"
+    },
+    {
+      "tick": 4,
+      "cycle": 0,
+      "readout": "HOLLOWVALE · tick 0 · tile (32, 32)"
+    },
+    {
+      "tick": 4,
+      "cycle": 0,
+      "readout": "HOLLOWVALE · tick 0 · tile (32, 32)"
+    },
+    {
+      "tick": 5,
+      "cycle": 1,
+      "readout": "HOLLOWVALE · tick 1 · tile (32, 32)"
+    },
+    {
+      "tick": 5,
+      "cycle": 1,
+      "readout": "HOLLOWVALE · tick 1 · tile (32, 32)"
+    },
+    {
+      "tick": 5,
+      "cycle": 1,
+      "readout": "HOLLOWVALE · tick 1 · tile (32, 32)"
+    },
+    {
+      "tick": 6,
+      "cycle": 2,
+      "readout": "HOLLOWVALE · tick 2 · tile (32, 32)"
+    },
+    {
+      "tick": 6,
+      "cycle": 2,
+      "readout": "HOLLOWVALE · tick 2 · tile (32, 32)"
+    },
+    {
+      "tick": 6,
+      "cycle": 2,
+      "readout": "HOLLOWVALE · tick 2 · tile (32, 32)"
+    }
+  ],
+  "errors": []
+}

@@ -12,6 +12,16 @@ export class TickClock {
   /** Ever-increasing tick counter. Tick 0 is the world as loaded. */
   tick = 0;
 
+  /**
+   * RuneScape-style 4-tick cycle: 0, 1, 2, 3, 0, 1, 2, 3... The
+   * counter resets to 0 every 4 ticks. Game logic schedules against
+   * the absolute `tick`; this is the cycle the player sees and the
+   * beat future systems (attack speeds, actions) align to.
+   */
+  get cycle(): number {
+    return this.tick % 4;
+  }
+
   /** Real time accumulated since the last fired tick. */
   private acc = 0;
 
