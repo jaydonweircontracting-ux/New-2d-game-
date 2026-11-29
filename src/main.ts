@@ -113,8 +113,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 65;
-const RECENT_UPDATE = 'L and R hit the tree in front of you even with an empty hand — no need to hold wood to chop.';
+const HOLLOWVALE_VERSION = 66;
+const RECENT_UPDATE = 'Things you gain go straight into an empty hand — chop a tree and the log appears in your hand.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -349,6 +349,33 @@ class Game {
     this.renderHands();
   }
 
+  /** Gain an item (wood from a tree, a berry from a bush, a crafted
+   * thing, the golden apple): it goes into a hand automatically
+   * when one is free. A hand already holding the same item stacks
+   * it there; otherwise the first empty hand (left first) takes it.
+   * Only when both hands hold something else does it go into the
+   * bag. This is NOT used by unequip / the equip swap, which must
+   * put the item back in the bag (otherwise unequipping would
+   * instantly re-equip it). */
+  private gainItem(id: string, name: string, n: number): void {
+    if (n <= 0) return;
+    for (const hand of ['left', 'right'] as const) {
+      if (this.hands[hand]?.id === id) {
+        this.hands[hand]!.count += n;
+        this.renderHands();
+        return;
+      }
+    }
+    for (const hand of ['left', 'right'] as const) {
+      if (!this.hands[hand]) {
+        this.hands[hand] = { id, name, count: n };
+        this.renderHands();
+        return;
+      }
+    }
+    this.addItem(id, name, n);
+  }
+
   /** How many of an item you carry (bag + both hands). */
   private countOf(id: string): number {
     let n = this.items.find((s) => s.id === id)?.count ?? 0;
@@ -385,7 +412,7 @@ class Game {
         }
       }
     }
-    this.addItem(r.makes.id, ITEM_DEFS[r.makes.id]?.name ?? r.makes.id, r.makes.count);
+    this.gainItem(r.makes.id, ITEM_DEFS[r.makes.id]?.name ?? r.makes.id, r.makes.count);
     this.renderHands();
     return true;
   }
@@ -949,7 +976,7 @@ class Game {
   gatherBerry(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (!World.isBush(tx, ty)) return false;
-    this.addItem('berry', 'Berry', 1);
+    this.gainItem('berry', 'Berry', 1);
     return true;
   }
 
@@ -984,9 +1011,9 @@ class Game {
     // A hit can drop a sapling that plants itself nearby (25%).
     if (Math.random() < 0.25) this.dropSaplingNear(tx, ty);
     if (World.treeHpAt(tx, ty) <= 0) {
-      this.addItem('wood', 'Wood', 1);
+      this.gainItem('wood', 'Wood', 1);
       // A fallen tree sometimes gives you a sapling to plant (30%).
-      if (Math.random() < 0.3) this.addItem('sapling', 'Sapling', 1);
+      if (Math.random() < 0.3) this.gainItem('sapling', 'Sapling', 1);
     }
     return true;
   }
@@ -1061,7 +1088,7 @@ class Game {
     const a = Game.GOLDEN_APPLE_TILE;
     if (Math.max(Math.abs(a.x - this.tile.x), Math.abs(a.y - this.tile.y)) > 2) return false;
     this.goldenAppleTaken = true;
-    this.addItem('goldenApple', 'Golden Apple', 1);
+    this.gainItem('goldenApple', 'Golden Apple', 1);
     return true;
   }
 
