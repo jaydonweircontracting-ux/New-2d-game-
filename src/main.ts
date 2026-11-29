@@ -2113,10 +2113,10 @@ class Game {
             g.fillStyle = 'hsl(0, 0%, 60%)';
           } else if (World.isBush(tx, ty)) {
             g.fillStyle = 'hsl(115, 42%, 32%)';
-          } else if (World.isFlower(tx, ty)) {
-            g.fillStyle = World.flowerColor(tx, ty);
           } else {
             // Grass blended toward dirt where foot traffic wore it.
+            // (Wild flowers are not drawn on the minimap — they
+            // read as grass, so the map stays clean.)
             g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
           }
           g.fillRect((tx - x0) * MINIMAP_SCALE, (ty - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
