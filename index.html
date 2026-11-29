@@ -32,7 +32,11 @@
         position: relative; height: 14px; border-radius: 4px; overflow: hidden;
         background: rgba(0, 0, 0, 0.55); margin-bottom: 5px;
       }
-      .bar.xp { height: 10px; margin-bottom: 0; }
+      .bar.xp { height: 10px; margin-bottom: 5px; }
+      .bar.hunger, .bar.thirst { height: 10px; margin-bottom: 5px; }
+      .bar.thirst { margin-bottom: 0; }
+      .bar.hunger .fill { background: #d98a2b; }
+      .bar.thirst .fill { background: #3a90d9; }
       .bar .fill { height: 100%; transition: width 0.2s ease-out; }
       .bar.hp .fill { background: #43b581; }
       .bar.xp .fill { background: #e8b923; }
@@ -214,6 +218,11 @@
         color: #fff; font-size: 14px; padding: 4px 2px;
       }
       .eve-favor .mini-bar { flex: 1; width: auto; }
+      /* Ailments read red; the Body tab's hunger/thirst fills reuse
+       * the HUD colours. */
+      .warn { color: #ff8a7a; font-weight: 600; }
+      .mini-bar .fill.hunger-fill { background: #d98a2b; }
+      .mini-bar .fill.thirst-fill { background: #3a90d9; }
       /* The game UI stays hidden until the game boots. */
       body:not(.playing) #topleft,
       body:not(.playing) #controls,
@@ -236,7 +245,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-DHtoclZj.js"></script>
+    <script type="module" crossorigin src="./assets/index-CY7khjpB.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -245,6 +254,8 @@
         <div id="hud-name"><span id="hud-name-text">Adventurer</span><span id="hud-level">Lv 1</span></div>
         <div class="bar hp"><div class="fill" id="hp-fill" style="width: 100%"></div><span id="hp-text">100/100</span></div>
         <div class="bar xp"><div class="fill" id="xp-fill" style="width: 0%"></div><span id="xp-text">0/100 XP</span></div>
+        <div class="bar hunger"><div class="fill" id="hunger-fill" style="width: 100%"></div><span id="hunger-text">100</span></div>
+        <div class="bar thirst"><div class="fill" id="thirst-fill" style="width: 100%"></div><span id="thirst-text">100</span></div>
       </div>
     </div>
     <div id="controls">
@@ -264,6 +275,7 @@
           <button data-tab="equipment">Equipment</button>
           <button data-tab="skills">Skills</button>
           <button data-tab="stats">Stats</button>
+          <button data-tab="body">Body</button>
           <button data-tab="logbook">Logbook</button>
         </div>
         <div id="menu-tab-content">
@@ -271,6 +283,7 @@
           <div data-content="equipment" hidden></div>
           <div data-content="skills" hidden></div>
           <div data-content="stats" hidden></div>
+          <div data-content="body" hidden></div>
           <div data-content="logbook" hidden></div>
         </div>
         <button id="menu-resume">Resume</button>
