@@ -4,6 +4,7 @@ PASS
     "menubtns": false,
     "menuAria": false,
     "buttonsInControls": [
+      "World Map",
       "+",
       "−"
     ]
@@ -21,8 +22,8 @@ PASS
       "right": 380
     },
     "zoomIn": {
-      "top": 188.796875,
-      "bottom": 232.796875,
+      "top": 231.796875,
+      "bottom": 275.796875,
       "right": 328
     }
   },

@@ -49,6 +49,23 @@ export class World {
     return this.chunks.size;
   }
 
+  /** Min/max generated chunk coords, or null before anything generates.
+   * The world map fits its view to this extent. */
+  get chunkBounds(): { minCx: number; maxCx: number; minCy: number; maxCy: number } | null {
+    if (this.chunks.size === 0) return null;
+    let minCx = Infinity;
+    let maxCx = -Infinity;
+    let minCy = Infinity;
+    let maxCy = -Infinity;
+    for (const c of this.chunks.values()) {
+      if (c.cx < minCx) minCx = c.cx;
+      if (c.cx > maxCx) maxCx = c.cx;
+      if (c.cy < minCy) minCy = c.cy;
+      if (c.cy > maxCy) maxCy = c.cy;
+    }
+    return { minCx, maxCx, minCy, maxCy };
+  }
+
   /** Deterministic 0..1 hash for a tile — same tile, same variation, every load. */
   static hash(tx: number, ty: number): number {
     let h = (tx * 374761393 + ty * 668265263) | 0;

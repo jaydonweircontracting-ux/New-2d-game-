@@ -4,7 +4,7 @@
 // steps exactly 1 tile per tick; the sprite glides between tiles.
 
 import { TickClock } from './tick';
-import { World, TILE } from './world';
+import { World, TILE, CHUNK_TILES } from './world';
 import { Input, type Dir } from './input';
 
 interface Vec {
@@ -176,6 +176,8 @@ class Game {
   private minimap: HTMLCanvasElement;
   private minimapCtx: CanvasRenderingContext2D;
   private minimapGrass: HTMLCanvasElement;
+  /** The world map canvas (inside the worldmap panel). */
+  private worldmapCanvas: HTMLCanvasElement;
   /** Tile coords of the minimap window's top-left (Infinity = not drawn yet). */
   private minimapOrigin = { x: Infinity, y: Infinity };
   /** Current camera view in world pixels (for the minimap viewport rect). */
@@ -189,7 +191,8 @@ class Game {
     const canvas = document.getElementById('game') as HTMLCanvasElement | null;
     const readout = document.getElementById('tick-readout');
     const minimap = document.getElementById('minimap') as HTMLCanvasElement | null;
-    if (!canvas || !readout || !minimap) throw new Error('missing game DOM');
+    const worldmap = document.getElementById('worldmap-canvas') as HTMLCanvasElement | null;
+    if (!canvas || !readout || !minimap || !worldmap) throw new Error('missing game DOM');
     const ctx = canvas.getContext('2d');
     const minimapCtx = minimap.getContext('2d');
     if (!ctx || !minimapCtx) throw new Error('no 2d context');
@@ -199,6 +202,7 @@ class Game {
     this.minimap = minimap;
     this.minimapCtx = minimapCtx;
     this.minimapGrass = this.buildMinimapGrass();
+    this.worldmapCanvas = worldmap;
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -264,12 +268,15 @@ class Game {
     const overlay = document.getElementById('overlay') as HTMLElement | null;
     const menuPanel = document.getElementById('menu-panel') as HTMLElement | null;
     const optionsPanel = document.getElementById('options-panel') as HTMLElement | null;
-    if (!overlay || !menuPanel || !optionsPanel) return;
-    const showOverlay = (panel: 'menu' | 'options') => {
+    const worldmapPanel = document.getElementById('worldmap-panel') as HTMLElement | null;
+    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel) return;
+    const showOverlay = (panel: 'menu' | 'options' | 'worldmap') => {
       overlay.hidden = false;
       menuPanel.hidden = panel !== 'menu';
       optionsPanel.hidden = panel !== 'options';
+      worldmapPanel.hidden = panel !== 'worldmap';
       if (panel === 'menu') this.renderMenuTab();
+      if (panel === 'worldmap') this.renderWorldMap();
     };
     const hideOverlay = () => {
       overlay.hidden = true;
@@ -293,6 +300,11 @@ class Game {
     document.getElementById('hud')?.addEventListener('click', () => {
       showOverlay('menu');
     });
+    // The small button under the minimap opens the world map.
+    document.getElementById('worldmap-btn')?.addEventListener('click', () => {
+      showOverlay('worldmap');
+    });
+    document.getElementById('worldmap-close')?.addEventListener('click', hideOverlay);
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) hideOverlay();
     });
@@ -376,6 +388,62 @@ class Game {
     g.fill();
     g.strokeStyle = 'rgba(0, 0, 0, 0.6)';
     g.stroke();
+  }
+
+  /** Paint the world map: every generated chunk as grass (unexplored
+   * holes inside the extent stay dark), the spawn point in gold, and
+   * the player as a white dot. Re-rendered fresh on every open, so it
+   * always shows the world as it is now. */
+  private renderWorldMap(): void {
+    const canvas = this.worldmapCanvas;
+    const g = canvas.getContext('2d');
+    if (!g) return;
+    const S = canvas.width; // 320
+    g.fillStyle = '#22491d'; // unexplored
+    g.fillRect(0, 0, S, S);
+    const bounds = this.world.chunkBounds;
+    if (!bounds) return;
+    const x0 = bounds.minCx * CHUNK_TILES;
+    const y0 = bounds.minCy * CHUNK_TILES;
+    const tilesW = (bounds.maxCx - bounds.minCx + 1) * CHUNK_TILES;
+    const tilesH = (bounds.maxCy - bounds.minCy + 1) * CHUNK_TILES;
+    // Fit the larger dimension to the canvas; centre the other.
+    const scale = S / Math.max(tilesW, tilesH);
+    const ox = (S - tilesW * scale) / 2;
+    const oy = (S - tilesH * scale) / 2;
+    for (let ty = y0; ty < y0 + tilesH; ty++) {
+      for (let tx = x0; tx < x0 + tilesW; tx++) {
+        const { cx, cy } = World.chunkFor(tx, ty);
+        if (!this.world.hasChunk(cx, cy)) continue;
+        const v = World.hash(tx, ty);
+        const light = 42 + Math.floor(v * 8) - 4;
+        g.fillStyle = `hsl(108, 46%, ${light}%)`;
+        // +0.5 overlap so fractional tile sizes leave no dark seams.
+        g.fillRect(ox + (tx - x0) * scale, oy + (ty - y0) * scale, scale + 0.5, scale + 0.5);
+      }
+    }
+    // Map a point in tile units to canvas pixels.
+    const dot = (tileX: number, tileY: number) => ({
+      x: ox + (tileX - x0) * scale,
+      y: oy + (tileY - y0) * scale,
+    });
+    // Spawn marker (gold) under the player dot.
+    const s = dot(SPAWN.x + 0.5, SPAWN.y + 0.5);
+    g.fillStyle = '#e8b923';
+    g.beginPath();
+    g.arc(s.x, s.y, Math.max(2.5, scale * 0.3), 0, Math.PI * 2);
+    g.fill();
+    // Player dot (white, interpolated position).
+    const p = this.playerPixel();
+    const d = dot(p.x / TILE, p.y / TILE);
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.arc(d.x, d.y, Math.max(3, scale * 0.4), 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+    g.stroke();
+    const note = document.getElementById('worldmap-note');
+    if (note) note.textContent = `Explored ${this.world.chunkCount} chunks · tile (${this.tile.x}, ${this.tile.y})`;
   }
 
   private resize(): void {
