@@ -60,7 +60,7 @@ for (let i = 0; i < 5; i++) {
   await page.waitForTimeout(300);
   await page.evaluate(([x, y]) => { window.__hv.chopAt(x, y); window.__hv.chopAt(x, y); window.__hv.chopAt(x, y); }, [tree.x, tree.y]);
 }
-if (await page.evaluate(() => window.__hv.wood()) !== 5) fails.push('expected 5 wood');
+if (await page.evaluate(() => window.__hv.countOf('wood')) !== 5) fails.push('expected 5 wood');
 await page.evaluate(() => window.__hv.craft('bed'));
 await page.evaluate(() => window.__hv.equipHand('right', 'bed'));
 // Place the bed on a clear tile next to the player.
@@ -110,7 +110,11 @@ await page.evaluate(() => document.querySelector('#eve-close').click());
 await page.waitForTimeout(200);
 
 // Raise favor to 10 by talking to her (each talk +1, cap 10).
-for (let i = 0; i < 4; i++) {
+// Talk until it is 10 (up to 6 tries) — a talk can miss if she
+// steps away between standing by her and tapping her.
+for (let i = 0; i < 6; i++) {
+  const f = await page.evaluate(() => window.__hv.eve().favor);
+  if (f >= 10) break;
   await page.evaluate(() => window.__hv.talkToEve());
   await page.waitForTimeout(200);
   await page.evaluate(() => document.querySelector('#eve-close').click());

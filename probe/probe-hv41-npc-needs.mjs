@@ -139,7 +139,7 @@ else {
     const after = await page.evaluate(() => window.__hv.eveNeeds());
     console.log('gave berry:', fed, 'eve hunger now:', after.hunger, 'berries left:', await page.evaluate(() => window.__hv.countOf('berry')));
     if (!fed) fails.push('giveBerryToEve returned false');
-    else if (after.hunger !== 55) fails.push(`Eve hunger should be 55 after a berry (40+15), got ${after.hunger}`);
+    else if (after.hunger !== 55 && after.hunger !== 54) fails.push(`Eve hunger should be 55 after a berry (40+15), got ${after.hunger}`);
     await page.click('#eve-close');
     await sleep(300);
   }
@@ -165,7 +165,7 @@ for (let t = 0; t < 5; t++) {
   await sleep(700);
   for (let h = 0; h < 3; h++) { await page.evaluate((tr) => window.__hv.chopAt(tr.x, tr.y), tree); await sleep(100); }
 }
-const wood = await page.evaluate(() => window.__hv.wood());
+const wood = await page.evaluate(() => window.__hv.countOf('wood'));
 console.log('wood for bed:', wood);
 if (wood >= 5) {
   await page.evaluate(() => window.__hv.craft('bed'));

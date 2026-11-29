@@ -91,7 +91,7 @@ interface SaveData {
     skills: { name: string; level: number; xp: number }[];
     items: ItemStack[];
     hands: { left: ItemStack | null; right: ItemStack | null };
-    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number };
+    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | null };
     goldenAppleTaken: boolean;
     hunger: number;
     thirst: number;
@@ -108,13 +108,13 @@ interface SaveData {
   placedBeds: [number, number][];
   placedTables: [number, number][];
   placedPlanks: [number, number][];
-  kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number } | null;
+  kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | null } | null;
 }
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 66;
-const RECENT_UPDATE = 'Things you gain go straight into an empty hand — chop a tree and the log appears in your hand.';
+const HOLLOWVALE_VERSION = 67;
+const RECENT_UPDATE = 'Talk to Eve or your child to see their needs and growth, and give them work — chop wood or gather berries — or stop it so they go back to wandering.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -170,6 +170,12 @@ interface Kid {
   thirst: number;
   energy: number;
   seekKind: 'water' | 'bush' | 'rest' | null;
+  /** Assigned work ('wood' = chop trees, 'berries' = gather
+   * berries, null = no work, just wandering). workTarget is the
+   * resource tile they are heading to. What they gather goes to
+   * you. */
+  work: 'wood' | 'berries' | null;
+  workTarget: { x: number; y: number } | null;
 }
 
 /** Ticks per growth stage (600 ticks = 360s = 6 real minutes at
@@ -283,10 +289,10 @@ class Game {
   private selectedHand: 'left' | 'right' | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | null; workTarget: Vec | null } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
-    hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0,
+    hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null,
   };
   /** Eve's lines when you talk to her — she cycles through them. */
   private eveLine = 0;
@@ -611,6 +617,7 @@ class Game {
       prevTile: { ...tile }, lastRenderTile: { ...tile },
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
+      work: null, workTarget: null,
     };
     this.npcs.push({
       id: 'kid', name, title: 'Your child',
@@ -657,6 +664,8 @@ class Game {
     if (berryBtn) berryBtn.hidden = !this.hasBerry();
     // Their needs (hunger / thirst / energy) as bars, refreshed now.
     this.syncNpcNeeds();
+    // Their work assignment, growth, and the work buttons.
+    this.syncWorkButtons();
     this.showOverlayPanel('kid');
     return true;
   }
@@ -716,6 +725,32 @@ class Game {
     return best;
   }
 
+  /** The nearest tree to (x, y) within NPC_SEEK_RADIUS, or null if
+   * there is none nearby. (For assigning wood-chopping work.) */
+  private findNearestTree(x: number, y: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestDist = Infinity;
+    for (let dy = -NPC_SEEK_RADIUS; dy <= NPC_SEEK_RADIUS; dy++) {
+      for (let dx = -NPC_SEEK_RADIUS; dx <= NPC_SEEK_RADIUS; dx++) {
+        const tx = x + dx, ty = y + dy;
+        if (!World.isTree(tx, ty)) continue;
+        const d = Math.abs(dx) + Math.abs(dy);
+        if (d < bestDist) { bestDist = d; best = { x: tx, y: ty }; }
+      }
+    }
+    return best;
+  }
+
+  /** A walkable tile next to a tree (an NPC cannot stand on a tree,
+   * so it chops from beside it). */
+  private treeSideTile(tree: { x: number; y: number }, self: 'eve' | 'kid'): { x: number; y: number } | null {
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const x = tree.x + dx, y = tree.y + dy;
+      if (this.isWalkableForNpc(x, y, self)) return { x, y };
+    }
+    return null;
+  }
+
   /** A walkable tile next to a water tile (an NPC cannot stand on
    * water, so it drinks from beside it). */
   private waterSideTile(water: { x: number; y: number }, self: 'eve' | 'kid'): { x: number; y: number } | null {
@@ -744,7 +779,7 @@ class Game {
    * until their energy recovers. Thirst comes first, then hunger,
    * then rest — and an exhausted NPC (energy 0) rests no matter
    * what. */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number }, self: 'eve' | 'kid'): void {
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | null; workTarget: Vec | null }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
     if (this.clock.tick % 12 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
@@ -798,6 +833,59 @@ class Game {
       npc.wanderTarget = null;
       this.pinNpc(npc);
       return;
+    }
+    // Work: if they have an assigned job and no pressing need, go
+    // to the nearest resource and work it. What they gather goes to
+    // you. Needs (above) still win — a thirsty or hungry worker
+    // eats and drinks first, then goes back to work. When no
+    // resource is nearby they just wander (the assignment stays).
+    if (npc.work && !npc.seekKind) {
+      if (!npc.workTarget) {
+        const res = npc.work === 'wood'
+          ? this.findNearestTree(npc.tile.x, npc.tile.y)
+          : this.findNearestBush(npc.tile.x, npc.tile.y);
+        if (res) {
+          npc.workTarget = { ...res };
+        }
+      }
+      if (npc.workTarget) {
+        // (Re)point at the work spot — a need may have diverted
+        // them. For wood, the destination is a walkable tile beside
+        // the tree (trees block); for berries, the bush tile itself.
+        npc.wanderTarget = npc.work === 'wood'
+          ? this.treeSideTile(npc.workTarget, self)
+          : { ...npc.workTarget };
+        if (!npc.wanderTarget) {
+          // No way to stand by it — drop this target and wander.
+          npc.workTarget = null;
+        } else if (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y) {
+          // Arrived at the work spot: work it.
+          if (npc.work === 'wood') {
+            // One chop per tick; the tree falls on the third, and
+            // the wood goes to you.
+            if (World.chopTree(npc.workTarget.x, npc.workTarget.y)) {
+              if (World.treeHpAt(npc.workTarget.x, npc.workTarget.y) <= 0) {
+                this.gainItem('wood', 'Wood', 1);
+                npc.workTarget = null;
+                npc.wanderTarget = null;
+              }
+            } else {
+              // The tree is gone (something else felled it).
+              npc.workTarget = null;
+              npc.wanderTarget = null;
+            }
+          } else {
+            this.gainItem('berry', 'Berry', 1);
+            npc.workTarget = null;
+            npc.wanderTarget = null;
+          }
+          this.pinNpc(npc);
+          this.restNpc(npc);
+          return;
+        }
+        // Not there yet: fall through to the step logic, which walks
+        // them toward wanderTarget (the work spot).
+      }
     }
     // Lingering at a stop: stand still until the pause tick passes.
     if (this.clock.tick < npc.wanderPauseUntil) { this.pinNpc(npc); this.restNpc(npc); return; }
@@ -1237,6 +1325,69 @@ class Game {
     return 'Content.';
   }
 
+  /** One-line work status for an NPC, for their dialogue panel. */
+  private npcWorkText(npc: { work: 'wood' | 'berries' | null }): string {
+    if (npc.work === 'wood') return 'Working: chopping wood for you. 🪓';
+    if (npc.work === 'berries') return 'Working: gathering berries for you. 🫐';
+    return 'No work assigned.';
+  }
+
+  /** Assign work to Eve or your child: 'wood' (chop the nearest
+   * tree, the log goes to you) or 'berries' (gather from the
+   * nearest bush, the berry goes to you). They keep the assignment
+   * until you stop it; needs still come first. */
+  assignWork(who: 'eve' | 'kid', work: 'wood' | 'berries'): boolean {
+    const npc = who === 'eve' ? this.eve : this.kid;
+    if (!npc) return false;
+    npc.work = work;
+    npc.workTarget = null;
+    npc.wanderTarget = null;
+    this.syncWorkButtons();
+    return true;
+  }
+
+  /** Stop an NPC's assigned work. They drop what they were doing
+   * and resume their regular behavior (wandering, eating, drinking,
+   * resting). */
+  stopWork(who: 'eve' | 'kid'): boolean {
+    const npc = who === 'eve' ? this.eve : this.kid;
+    if (!npc) return false;
+    npc.work = null;
+    npc.workTarget = null;
+    npc.wanderTarget = null;
+    this.syncWorkButtons();
+    return true;
+  }
+
+  /** Refresh the work buttons and status lines in both dialogue
+   * panels, plus your child's growth line. The Stop button only
+   * shows while that NPC has work assigned. */
+  private syncWorkButtons(): void {
+    const setTextById = (id: string, t: string) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = t;
+    };
+    const setHidden = (id: string, hidden: boolean) => {
+      const el = document.getElementById(id) as HTMLButtonElement | null;
+      if (el) el.hidden = hidden;
+    };
+    setTextById('eve-work-text', this.npcWorkText(this.eve));
+    setHidden('eve-work-stop', !this.eve.work);
+    if (this.kid) {
+      setTextById('kid-work-text', this.npcWorkText(this.kid));
+      setHidden('kid-work-stop', !this.kid.work);
+      // Growth: which stage they are in, and how far through it.
+      const stage = this.kidStage() ?? 'Child';
+      const age = this.clock.tick - this.kid.bornTick;
+      if (stage === 'Adult') setTextById('kid-growth-text', 'Growth: Adult — fully grown.');
+      else {
+        const next = stage === 'Child' ? 'Teen' : 'Adult';
+        const pct = Math.floor(((age % KID_GROW_TICKS) / KID_GROW_TICKS) * 100);
+        setTextById('kid-growth-text', `Growth: ${stage} — ${pct}% to ${next}.`);
+      }
+    }
+  }
+
   /** Place Eve beside the player: the nearest walkable tile next to
    * spawn (not water, tree or boulder). */
   private placeEve(): void {
@@ -1306,6 +1457,8 @@ class Game {
     if (berryBtn) berryBtn.hidden = !this.hasBerry();
     // Her needs (hunger / thirst / energy) as bars, refreshed now.
     this.syncNpcNeeds();
+    // Her work assignment and the work buttons, refreshed now.
+    this.syncWorkButtons();
     // The night option: only at 10 hearts, with a bed placed, and
     // no child yet. Spending the night together makes a baby.
     const nightBtn = document.getElementById('eve-night') as HTMLButtonElement | null;
@@ -1420,7 +1573,7 @@ class Game {
           left: this.hands.left ? { ...this.hands.left } : null,
           right: this.hands.right ? { ...this.hands.right } : null,
         },
-        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor, hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy },
+        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor, hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy, work: this.eve.work },
         goldenAppleTaken: this.goldenAppleTaken,
         hunger: this.hunger,
         thirst: this.thirst,
@@ -1437,7 +1590,7 @@ class Game {
       placedBeds: this.placedBeds.map((b) => [b.x, b.y] as [number, number]),
       placedTables: this.placedTables.map((t) => [t.x, t.y] as [number, number]),
       placedPlanks: this.placedPlanks.map((p) => [p.x, p.y] as [number, number]),
-      kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick, hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy } : null,
+      kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick, hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy, work: this.kid.work } : null,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -1626,6 +1779,8 @@ class Game {
         this.eve.thirst = typeof p.eve.thirst === 'number' ? p.eve.thirst : 100;
         this.eve.energy = typeof p.eve.energy === 'number' ? p.eve.energy : 100;
         this.eve.seekKind = null;
+        this.eve.work = p.eve.work === 'wood' || p.eve.work === 'berries' ? p.eve.work : null;
+        this.eve.workTarget = null;
       } else {
         this.placeEve();
       }
@@ -1647,6 +1802,8 @@ class Game {
         facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
         hunger: save.kid.hunger ?? 100, thirst: save.kid.thirst ?? 100,
         energy: save.kid.energy ?? 100, seekKind: null,
+        work: save.kid.work === 'wood' || save.kid.work === 'berries' ? save.kid.work : null,
+        workTarget: null,
       } : null;
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
@@ -1865,6 +2022,16 @@ class Game {
       giveBerryToEve: () => this.giveBerryToEve(),
       giveBerryToKid: () => this.giveBerryToKid(),
       hasBerry: () => this.hasBerry(),
+      eveWork: () => this.eve.work,
+      kidWork: () => (this.kid ? this.kid.work : null),
+      assignWork: (who: 'eve' | 'kid', work: 'wood' | 'berries') => this.assignWork(who, work),
+      stopWork: (who: 'eve' | 'kid') => this.stopWork(who),
+      kidGrowth: () => {
+        if (!this.kid) return null;
+        const stage = this.kidStage() ?? 'Child';
+        const age = this.clock.tick - this.kid.bornTick;
+        return { stage, pct: stage === 'Adult' ? 100 : Math.floor(((age % KID_GROW_TICKS) / KID_GROW_TICKS) * 100) };
+      },
       eveRender: () => ({ ...this.eve.lastRenderTile }),
       kidRender: () => (this.kid ? { ...this.kid.lastRenderTile } : null),
       talkToEve: () => this.talkToEve(),
@@ -1979,8 +2146,16 @@ class Game {
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
     document.getElementById('eve-berry')?.addEventListener('click', () => this.giveBerryToEve());
     document.getElementById('eve-night')?.addEventListener('click', () => this.spendNightWithEve());
+    // Work assignment: give Eve or your child a job, or stop it so
+    // they go back to their regular behavior.
+    document.getElementById('eve-work-wood')?.addEventListener('click', () => this.assignWork('eve', 'wood'));
+    document.getElementById('eve-work-berries')?.addEventListener('click', () => this.assignWork('eve', 'berries'));
+    document.getElementById('eve-work-stop')?.addEventListener('click', () => this.stopWork('eve'));
     document.getElementById('kid-close')?.addEventListener('click', hideOverlay);
     document.getElementById('kid-berry')?.addEventListener('click', () => this.giveBerryToKid());
+    document.getElementById('kid-work-wood')?.addEventListener('click', () => this.assignWork('kid', 'wood'));
+    document.getElementById('kid-work-berries')?.addEventListener('click', () => this.assignWork('kid', 'berries'));
+    document.getElementById('kid-work-stop')?.addEventListener('click', () => this.stopWork('kid'));
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
