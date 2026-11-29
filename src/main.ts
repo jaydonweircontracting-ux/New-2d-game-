@@ -94,6 +94,7 @@ interface SaveData {
   wear: [string, number][];
   chunks: string[];
   trees: [string, number][];
+  placedBeds: [number, number][];
 }
 
 const SAVE_KEY = 'hollowvale-save-v1';
@@ -185,6 +186,14 @@ class Game {
    * taken it is gone for good — there is only one. */
   private static readonly GOLDEN_APPLE_TILE: Vec = { x: 34, y: 33 };
   private goldenAppleTaken = false;
+  /** Beds placed in the world (tile coords). They block movement
+   * like trees and boulders, and they save with the game. */
+  private placedBeds: { x: number; y: number }[] = [];
+  /** Hold-to-place: while true the finger is held down with a bed
+   * in hand, and the tile under it highlights yellow until release. */
+  private placingBed = false;
+  private placeTarget: { x: number; y: number } | null = null;
+  private placeHoldTimer: number | null = null;
   /** Bag contents — stacks of real items (wood from chopping trees). */
   private items: ItemStack[] = [];
   /** What each hand holds — two slots, like a hotbar with two slots.
@@ -294,6 +303,44 @@ class Game {
       }
     }
     this.addItem(r.makes.id, ITEM_DEFS[r.makes.id]?.name ?? r.makes.id, r.makes.count);
+    this.renderHands();
+    return true;
+  }
+
+  /** Is there a placed bed on this tile? */
+  private isPlacedBed(x: number, y: number): boolean {
+    return this.placedBeds.some((b) => b.x === x && b.y === y);
+  }
+
+  /** Which hand (if any) is holding a bed right now. */
+  private heldBedHand(): 'left' | 'right' | null {
+    if (this.hands.left?.id === 'bed') return 'left';
+    if (this.hands.right?.id === 'bed') return 'right';
+    return null;
+  }
+
+  /** Can a bed go on this tile? Not water, not an obstacle, not
+   * Eve, not you, not the golden apple, and not another bed. */
+  private canPlaceBedAt(x: number, y: number): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
+    if (this.isPlacedBed(x, y)) return false;
+    return true;
+  }
+
+  /** Place the bed from your hand onto a tile. Returns false if you
+   * are not holding one, or the tile cannot take a bed. */
+  private placeBedAt(x: number, y: number): boolean {
+    const hand = this.heldBedHand();
+    if (!hand) return false;
+    if (!this.canPlaceBedAt(x, y)) return false;
+    const h = this.hands[hand];
+    if (!h) return false;
+    h.count -= 1;
+    if (h.count === 0) this.hands[hand] = null;
+    this.placedBeds.push({ x, y });
     this.renderHands();
     return true;
   }
@@ -692,6 +739,7 @@ class Game {
       wear: this.world.wearEntries(),
       chunks: this.world.chunkKeys(),
       trees: World.treeHpEntries(),
+      placedBeds: this.placedBeds.map((b) => [b.x, b.y] as [number, number]),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -878,6 +926,9 @@ class Game {
       this.hunger = typeof p.hunger === 'number' ? p.hunger : 100;
       this.thirst = typeof p.thirst === 'number' ? p.thirst : 100;
       this.goldenAppleTaken = p.goldenAppleTaken === true;
+      this.placedBeds = Array.isArray(save.placedBeds)
+        ? save.placedBeds.map(([x, y]) => ({ x, y }))
+        : [];
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -990,6 +1041,13 @@ class Game {
       craft: (id: string) => this.craft(id),
       recipes: () => RECIPES.map((r) => ({ id: r.id, name: r.name, needs: r.needs, makes: r.makes })),
       countOf: (id: string) => this.countOf(id),
+      placedBeds: () => this.placedBeds.map((b) => ({ ...b })),
+      isPlacedBed: (x: number, y: number) => this.isPlacedBed(x, y),
+      heldBedHand: () => this.heldBedHand(),
+      canPlaceBedAt: (x: number, y: number) => this.canPlaceBedAt(x, y),
+      placeBedAt: (x: number, y: number) => this.placeBedAt(x, y),
+      placingBed: () => this.placingBed,
+      placeTarget: () => (this.placeTarget ? { ...this.placeTarget } : null),
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
@@ -1153,6 +1211,39 @@ class Game {
     // water within 2 tiles gets drunk from (+20 thirst), and a bush
     // within 2 tiles gives a berry. The tap's screen point converts
     // back to a world tile (inverse of the render transform).
+    // Hold-to-place a bed: with a bed in a hand, press and hold the
+    // canvas for 250ms and the tile under your finger highlights
+    // yellow (red if it cannot take a bed); drag to move the
+    // highlight, and release to place the bed there. A quick tap
+    // (under 250ms) is a normal tap instead, so you can still chop
+    // trees and talk to Eve while holding a bed.
+    const tileAt = (e: PointerEvent): { x: number; y: number } => {
+      const p = this.playerPixel();
+      const visW = this.viewW / this.zoom;
+      const visH = this.viewH / this.zoom;
+      const camX = p.x - visW / 2;
+      const camY = p.y - visH / 2;
+      return {
+        x: Math.floor((camX + e.clientX / this.zoom) / TILE),
+        y: Math.floor((camY + e.clientY / this.zoom) / TILE),
+      };
+    };
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (!this.heldBedHand()) return;
+      this.placeTarget = tileAt(e);
+      this.placeHoldTimer = window.setTimeout(() => {
+        this.placeHoldTimer = null;
+        this.placingBed = true;
+      }, 250);
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (this.placingBed) this.placeTarget = tileAt(e);
+    });
+    this.canvas.addEventListener('pointercancel', () => {
+      if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
+      this.placingBed = false;
+      this.placeTarget = null;
+    });
     // Tap to interact. This listens for pointerup (not click): on a
     // real phone a tap's click is flaky (iOS sometimes swallows it),
     // while pointerup fires every time the finger lifts. Eve and the
@@ -1163,6 +1254,16 @@ class Game {
     // under 32px so a tap on the apple (one tile from Eve) does not
     // open her dialogue instead.
     this.canvas.addEventListener('pointerup', (e) => {
+      if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
+      // Releasing after a hold places the bed on the highlighted
+      // tile (or nowhere, if it cannot take one) — it is not a tap.
+      if (this.placingBed) {
+        this.placingBed = false;
+        if (this.placeTarget) this.placeBedAt(this.placeTarget.x, this.placeTarget.y);
+        this.placeTarget = null;
+        return;
+      }
+      this.placeTarget = null;
       const p = this.playerPixel();
       const visW = this.viewW / this.zoom;
       const visH = this.viewH / this.zoom;
@@ -1485,6 +1586,9 @@ class Game {
         // grass tufts do not).
         if (World.isTree(nx, ny)) break;
         if (World.isBoulder(nx, ny)) break;
+        // A placed bed blocks too — it is furniture, not a tile you
+        // walk through.
+        if (this.isPlacedBed(nx, ny)) break;
         // Eve blocks too — she is a person, not a tile you walk
         // through. You stop at the tile next to her, facing her
         // (the facing was already set above), and tap her to talk.
@@ -1616,6 +1720,35 @@ class Game {
         ctx.fillStyle = '#ffd75e';
         ctx.fillText('golden apple', ax, ay + 14);
       }
+    }
+
+    // Placed beds: furniture on the ground, drawn after the world
+    // (like the apple) so they sit on top of the grass. A bed is a
+    // wooden frame with a mattress, a pillow at the head, and a red
+    // blanket over the foot.
+    for (const b of this.placedBeds) {
+      const bx = b.x * TILE, by = b.y * TILE;
+      if (bx < camX - TILE || bx > camX + visW + TILE || by < camY - TILE || by > camY + visH + TILE) continue;
+      ctx.fillStyle = '#6b4a2a'; // wooden frame
+      ctx.fillRect(bx + 2, by + 6, 28, 20);
+      ctx.fillStyle = '#dfe8f2'; // mattress
+      ctx.fillRect(bx + 4, by + 8, 24, 16);
+      ctx.fillStyle = '#ffffff'; // pillow at the head (left)
+      ctx.fillRect(bx + 5, by + 10, 6, 12);
+      ctx.fillStyle = '#b03a3a'; // blanket over the foot (right)
+      ctx.fillRect(bx + 15, by + 8, 13, 16);
+    }
+
+    // Hold-to-place: while the finger is held down with a bed in
+    // hand, the tile under it highlights yellow until release.
+    if (this.placingBed && this.placeTarget) {
+      const hx = this.placeTarget.x * TILE, hy = this.placeTarget.y * TILE;
+      const ok = this.canPlaceBedAt(this.placeTarget.x, this.placeTarget.y);
+      ctx.fillStyle = ok ? 'rgba(255, 215, 94, 0.35)' : 'rgba(200, 60, 60, 0.35)';
+      ctx.fillRect(hx, hy, TILE, TILE);
+      ctx.strokeStyle = ok ? '#ffd75e' : '#c83c3c';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(hx + 1, hy + 1, TILE - 2, TILE - 2);
     }
 
     // Eve (your companion), drawn before you so you stay on top if
