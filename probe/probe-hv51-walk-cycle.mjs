@@ -106,17 +106,18 @@ else {
   if (same) fails.push('the legs should be in a different pose at walk frame 2 than frame 0, but the leg grid is identical');
 }
 
-// (3b) The walk animation runs at DOUBLE the tick rate: the
-// displayed frame changes once more at the midpoint of the glide,
-// so the feet move twice per step. Sample the leg grid early in a
-// glide (alpha < 0.4) and late in the same glide (alpha > 0.6) —
-// the two grids should differ, proving the frame changed mid-step.
+// (3b) The walk animation is driven by the glide itself: one full
+// 6-frame cycle per step, so the feet swing through the whole
+// stride. Sample the leg grid at four points in a single glide
+// (alpha 0.1, 0.35, 0.6, 0.85) — at least 3 of the four grids
+// should differ, proving the frame changes several times per step
+// instead of once or twice.
 const alpha = () => page.evaluate(() => window.__hv.alpha());
-const waitForAlpha = async (lo, hi, timeoutMs = 3000) => {
+const waitForAlpha = async (target, timeoutMs = 3000) => {
   const start = performance.now();
   while (performance.now() - start < timeoutMs) {
     const a = await alpha();
-    if (a >= lo && a <= hi) return true;
+    if (a >= target) return true;
     await sleep(16);
   }
   return false;
@@ -124,17 +125,16 @@ const waitForAlpha = async (lo, hi, timeoutMs = 3000) => {
 await page.evaluate(() => window.__hv.teleport(32, 32));
 await sleep(700);
 await page.keyboard.down('ArrowRight');
-let early = null, late = null;
-if (await waitForAlpha(0.1, 0.4)) early = await legGrid();
-if (await waitForAlpha(0.6, 0.95)) late = await legGrid();
-await page.keyboard.up('ArrowRight');
-console.log('leg grid early in glide:', JSON.stringify(early));
-console.log('leg grid late in glide:', JSON.stringify(late));
-if (!early || !late) fails.push('could not sample the leg grid at both halves of a glide');
-else {
-  const same = early.every((p, i) => JSON.stringify(p) === JSON.stringify(late[i]));
-  if (same) fails.push('the walk frame should change at the midpoint of the glide (double speed), but the leg grid is identical early and late in the step');
+const grids = [];
+for (const t of [0.1, 0.35, 0.6, 0.85]) {
+  if (await waitForAlpha(t)) grids.push(await legGrid());
+  else grids.push(null);
 }
+await page.keyboard.up('ArrowRight');
+console.log('leg grids across one glide:', JSON.stringify(grids));
+const distinctGrids = new Set(grids.filter(Boolean).map((g) => JSON.stringify(g))).size;
+if (grids.some((g) => g === null)) fails.push('could not sample the leg grid at all four points of a glide');
+else if (distinctGrids < 3) fails.push(`the walk frame should change several times per step (one full cycle per stride), but only ${distinctGrids} distinct leg poses appeared across the glide`);
 
 await page.screenshot({ path: OUT + 'hv58-walk-cycle.png' });
 await browser.close();

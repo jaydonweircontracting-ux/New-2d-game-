@@ -54,10 +54,15 @@ console.log('Eve walk frames seen:', JSON.stringify(frames));
 const distinct = new Set(frames).size;
 if (distinct < 3) fails.push(`Eve's walk cycle should visit at least 3 distinct frames while wandering, saw ${distinct}: ${JSON.stringify(frames)}`);
 
-// (3) Her sprite shows the new art. Find her render position, then
-// sample her hair (top of her head) for brown and her dress (body)
-// for grey. Eve is near the player, so her screen position is the
-// player centre plus her tile offset from the player.
+// (3) Her sprite shows the new art. Stand next to her first (she
+// wanders, so she may be off-screen after the 20s walk-frame
+// sample), then sample her hair (top of her head) for brown and her
+// dress (body) for grey.
+await page.evaluate(() => {
+  const e = window.__hv.eve();
+  window.__hv.teleport(e.tile.x + 1, e.tile.y);
+});
+await sleep(800);
 const sample = await page.evaluate(() => {
   const c = document.getElementById('game');
   const ctx = c.getContext('2d');

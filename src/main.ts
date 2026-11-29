@@ -112,8 +112,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 58;
-const RECENT_UPDATE = 'New character sprite + the walk animation runs at double speed — the feet actually move now.';
+const HOLLOWVALE_VERSION = 59;
+const RECENT_UPDATE = 'The walk animation is faster now — a full stride cycle every step, so the feet really move.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -2595,15 +2595,15 @@ class Game {
     // Eve's own sprite (front / side / back, 6 walk frames each).
     // The side pose faces right, so it is flipped for facing left.
     // Drawn 44px tall with the feet at the shadow (cy + 12) — the
-    // same height as your sprite. The walk frame advances one per
-    // step AND once more at the midpoint of the glide (alpha > 0.5),
-    // so the animation runs at double the tick rate and her feet
-    // visibly move. Standing still shows frame 0 (idle).
+    // same height as your sprite. The walk frame is driven by the
+    // glide itself: one full 6-frame cycle per step (frame =
+    // alpha * 6), so her feet swing through the whole stride.
+    // Standing still shows frame 0 (idle).
     // Falls back to the procedural drawing until the sprite loads.
     const sprites = eveSprites();
     if (sprites) {
       const frames = dir.y === -1 ? sprites.back : dir.x !== 0 ? sprites.side : sprites.front;
-      const frame = moving ? (this.eve.walkFrame + (a > 0.5 ? 1 : 0)) % 6 : 0;
+      const frame = moving ? Math.floor(a * 6) % 6 : 0;
       const img = frames[frame];
       const drawH = 44;
       const drawW = (img.width / img.height) * drawH;
@@ -2770,16 +2770,16 @@ class Game {
     // each). The side pose faces right, so it is flipped for facing
     // left. Drawn 44px tall with the feet at the shadow (cy + 12) —
     // taller than the old procedural chibi, as the art is. The walk
-    // frame advances one per step AND once more at the midpoint of
-    // the glide (alpha > 0.5), so the animation runs at double the
-    // tick rate and the feet visibly move. Standing still shows
-    // frame 0 (idle). Falls back to the procedural drawing until
-    // the sprite loads.
+    // frame is driven by the glide itself: one full 6-frame cycle
+    // per step (frame = alpha * 6), so the feet swing through the
+    // whole stride instead of changing once or twice per tile.
+    // Standing still shows frame 0 (idle). Falls back to the
+    // procedural drawing until the sprite loads.
     const sprites = playerSprites();
     if (sprites) {
       const frames = back ? sprites.back : side ? sprites.side : sprites.front;
       const moving = this.tile.x !== this.prevTile.x || this.tile.y !== this.prevTile.y;
-      const frame = moving ? (this.walkFrame + (this.clock.alpha > 0.5 ? 1 : 0)) % 6 : 0;
+      const frame = moving ? Math.floor(this.clock.alpha * 6) % 6 : 0;
       const img = frames[frame];
       const drawH = 44;
       const drawW = (img.width / img.height) * drawH;
