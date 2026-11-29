@@ -119,8 +119,8 @@ interface SaveData {
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 70;
-const RECENT_UPDATE = 'The menu opens on the Bag tab by default now, so the bag grid is what you see first.';
+const HOLLOWVALE_VERSION = 71;
+const RECENT_UPDATE = 'The bag grid shows even when it is empty — 20 empty slots, ready for a drag from a hand.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1961,10 +1961,13 @@ class Game {
           return `<div class="bag-action"><span>${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button>${eat}</div>`;
         })()
       : '';
-    set('bag', this.items.length === 0
-      ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
-      : `<div class="bag-grid">${bagSlots}${emptySlots}</div>${bagAction}`
-        + `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap a slot to select it, or drag a slot onto a hand. Drag a hand back onto the bag to put it away.</div>`);
+    // The grid always renders — even with an empty bag, so you see
+    // the empty slots (and can drag a hand onto them). The note
+    // below it says how many items you carry.
+    set('bag', `<div class="bag-grid">${bagSlots}${emptySlots}</div>${bagAction}`
+      + (this.items.length === 0
+        ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
+        : `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap a slot to select it, or drag a slot onto a hand. Drag a hand back onto the bag to put it away.</div>`));
     // Equipment: the 8 slots (all empty for now) + the two hands,
     // each with its weight, and the equipped total.
     const slotLabel: Record<string, string> = {

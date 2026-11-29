@@ -33,6 +33,21 @@ await page.goto(BASE, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__hv && document.querySelector('#game'), null, { timeout: 10000 });
 await sleep(500);
 
+// (0) The grid shows even with an empty bag — 20 empty slots,
+// not just "Your bag is empty" text.
+await page.evaluate(() => { document.querySelector('#hud')?.click(); });
+await sleep(400);
+const emptyGrid = await page.evaluate(() => {
+  const grid = document.querySelector('.bag-grid');
+  if (!grid) return null;
+  return { totalSlots: grid.querySelectorAll('.bag-slot').length, emptySlots: grid.querySelectorAll('.bag-slot.empty').length };
+});
+console.log('empty bag grid:', JSON.stringify(emptyGrid));
+if (!emptyGrid) fails.push('the bag grid should render even when the bag is empty');
+else if (emptyGrid.totalSlots !== 20 || emptyGrid.emptySlots !== 20) fails.push('an empty bag should show 20 empty grid slots, got ' + JSON.stringify(emptyGrid));
+await page.evaluate(() => { document.querySelector('#menu-resume')?.click(); });
+await sleep(300);
+
 await page.evaluate(() => { window.__hv.giveItem('wood', 5); });
 // Open the menu, switch to the Crafting tab, then close it.
 await page.evaluate(() => { document.querySelector('#hud')?.click(); });
