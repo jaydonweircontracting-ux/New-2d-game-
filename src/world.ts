@@ -41,8 +41,13 @@ export class World {
 
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
-        const px = tx * TILE - camX;
-        const py = ty * TILE - camY;
+        // World coordinates: the render transform already applies the
+        // camera + zoom, so do NOT subtract camX/camY here. Subtracting
+        // them too (the v4 zoom bug) applied the camera twice and
+        // shifted the terrain off-screen, leaving flat background fill
+        // across most of the view. camX/camY are only for culling above.
+        const px = tx * TILE;
+        const py = ty * TILE;
         const v = World.hash(tx, ty);
         // Base grass with a ±4% lightness whisper.
         const light = 42 + Math.floor(v * 8) - 4; // 38..46
