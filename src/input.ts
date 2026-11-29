@@ -50,7 +50,12 @@ export class Input {
       const dir = btn.dataset.dir as string;
       const down = (e: PointerEvent) => {
         e.preventDefault();
-        btn.setPointerCapture(e.pointerId);
+        // A capture failure must never block the press itself.
+        try {
+          btn.setPointerCapture(e.pointerId);
+        } catch {
+          /* pointer capture unavailable — press still registers */
+        }
         this.press(dir);
         btn.classList.add('held');
       };
@@ -63,6 +68,32 @@ export class Input {
       btn.addEventListener('pointerup', up);
       btn.addEventListener('pointercancel', up);
       btn.addEventListener('lostpointercapture', () => {
+        this.release(dir);
+        btn.classList.remove('held');
+      });
+      // Touch fallback: real iOS Safari can swallow pointer events on
+      // buttons (or cancel them as a scroll gesture). Touch events fire
+      // reliably there. press/release are idempotent, so receiving both
+      // a touch and a pointer event for one press is harmless.
+      btn.addEventListener(
+        'touchstart',
+        (e) => {
+          e.preventDefault();
+          this.press(dir);
+          btn.classList.add('held');
+        },
+        { passive: false },
+      );
+      btn.addEventListener(
+        'touchend',
+        (e) => {
+          e.preventDefault();
+          this.release(dir);
+          btn.classList.remove('held');
+        },
+        { passive: false },
+      );
+      btn.addEventListener('touchcancel', () => {
         this.release(dir);
         btn.classList.remove('held');
       });

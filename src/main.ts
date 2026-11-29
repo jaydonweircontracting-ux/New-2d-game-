@@ -56,6 +56,7 @@ class Game {
       alpha: () => this.clock.alpha,
       tile: () => ({ ...this.tile }),
       facing: () => ({ ...this.facing }),
+      pixel: () => this.playerPixel(),
       worldSize: () => ({ w: WORLD_W, h: WORLD_H }),
       teleport: (x: number, y: number) => {
         if (!this.world.inside(x, y)) return false;
@@ -69,9 +70,15 @@ class Game {
   }
 
   private resize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    // iOS Safari changes innerHeight when the toolbar shows/hides;
+    // resetting the canvas backing store blanks a frame (a flash),
+    // so only resize when the dimensions actually changed.
+    if (w === this.viewW && h === this.viewH) return;
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.viewW = window.innerWidth;
-    this.viewH = window.innerHeight;
+    this.viewW = w;
+    this.viewH = h;
     this.canvas.width = Math.floor(this.viewW * this.dpr);
     this.canvas.height = Math.floor(this.viewH * this.dpr);
   }
@@ -91,6 +98,12 @@ class Game {
         this.steppedThisTick = true;
       }
     }
+    // No step this tick: pin the render anchor to the logical tile.
+    // Without this, playerPixel() keeps interpolating prevTile -> tile
+    // while alpha cycles 0..1 each tick, so the sprite snaps back to
+    // the previous tile at every tick boundary and flashes in place
+    // instead of standing still.
+    if (!this.steppedThisTick) this.prevTile = { ...this.tile };
     // Readout updates every tick so the tick number never goes stale
     // while the player stands still or is blocked at an edge.
     this.updateReadout();
