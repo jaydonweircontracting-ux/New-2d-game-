@@ -63,6 +63,7 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   plank: { name: 'Wood Plank', weight: 0.5 },
   stone: { name: 'Stone', weight: 2 },
   chest: { name: 'Chest', weight: 6 },
+  wall: { name: 'Wood Wall', weight: 2 },
 };
 
 /** Crafting recipes: what you need and what you get. A bed takes
@@ -76,6 +77,9 @@ const RECIPES: { id: string; name: string; needs: { id: string; count: number }[
   { id: 'plank', name: 'Wood Plank', needs: [{ id: 'wood', count: 1 }], makes: { id: 'plank', count: 4 } },
   // A chest stores what you and your workers gather — 8 wood.
   { id: 'chest', name: 'Chest', needs: [{ id: 'wood', count: 8 }], makes: { id: 'chest', count: 1 } },
+  // A wood wall is a placeable barrier — 1 wood makes 1 wall. It
+  // blocks movement (unlike the plank floor) so you can build rooms.
+  { id: 'wall', name: 'Wood Wall', needs: [{ id: 'wood', count: 1 }], makes: { id: 'wall', count: 1 } },
 ];
 
 interface SaveData {
@@ -113,14 +117,15 @@ interface SaveData {
   placedTables: [number, number][];
   placedPlanks: [number, number][];
   placedChests: { x: number; y: number; items: { id: string; name: string; count: number }[] }[];
+  placedWalls: [number, number][];
   boulders: [string, number][];
   kid: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null } | null;
 }
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
-const HOLLOWVALE_VERSION = 71;
-const RECENT_UPDATE = 'The bag grid shows even when it is empty — 20 empty slots, ready for a drag from a hand.';
+const HOLLOWVALE_VERSION = 72;
+const RECENT_UPDATE = 'Wood walls are in the Crafting tab — 1 wood each, darker reddish-brown logs, they block movement so you can build with them.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -292,6 +297,11 @@ class Game {
    * movement) and holds its own items — what you and your workers
    * store. They save with the game. */
   private placedChests: { x: number; y: number; items: ItemStack[] }[] = [];
+  /** Wood walls placed in the world (tile coords). Unlike the plank
+   * floor, a wall BLOCKS movement — it is a barrier you build with.
+   * Darker reddish-brown than the light plank floor, so the two read
+   * differently at a glance. They save with the game. */
+  private placedWalls: { x: number; y: number }[] = [];
   /** Your child with Eve (null until you spend the night with her
    * at 10 hearts with a bed placed). Stays where it was born. */
   private kid: Kid | null = null;
@@ -471,6 +481,7 @@ class Game {
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y)) return false;
     return true;
   }
 
@@ -484,6 +495,42 @@ class Game {
     stack.count -= 1;
     if (stack.count === 0) this.hands[h.hand] = null;
     this.placedChests.push({ x, y, items: [] });
+    this.renderHands();
+    return true;
+  }
+
+  /** Is there a placed wood wall on this tile? */
+  private isPlacedWall(x: number, y: number): boolean {
+    return this.placedWalls.some((w) => w.x === x && w.y === y);
+  }
+
+  /** Can a wall go on this tile? Same rules as a bed or table, and
+   * it cannot go on a plank floor either — a wall is a barrier, not
+   * flooring. */
+  private canPlaceWallAt(x: number, y: number): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (World.isSapling(x, y)) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
+    if (this.isPlacedBed(x, y)) return false;
+    if (this.isPlacedTable(x, y)) return false;
+    if (this.isPlacedPlank(x, y)) return false;
+    if (this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y)) return false;
+    return true;
+  }
+
+  /** Place a wood wall from your hand onto a tile. */
+  private placeWallAt(x: number, y: number): boolean {
+    const h = this.heldPlaceableHand();
+    if (!h || h.item !== 'wall') return false;
+    if (!this.canPlaceWallAt(x, y)) return false;
+    const stack = this.hands[h.hand];
+    if (!stack) return false;
+    stack.count -= 1;
+    if (stack.count === 0) this.hands[h.hand] = null;
+    this.placedWalls.push({ x, y });
     this.renderHands();
     return true;
   }
@@ -600,6 +647,7 @@ class Game {
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y)) return false;
     return true;
   }
 
@@ -644,6 +692,7 @@ class Game {
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y)) return false;
     return true;
   }
 
@@ -663,6 +712,7 @@ class Game {
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y)) return false;
     return true;
   }
 
@@ -672,7 +722,7 @@ class Game {
    * for use, and placing takes from the hand you selected. With no
    * hand selected it is the first hand holding a placeable. */
   private heldPlaceableHand(): { hand: 'left' | 'right'; item: string } | null {
-    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest';
+    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall';
     if (this.selectedHand) {
       const id = this.hands[this.selectedHand]?.id;
       if (isPlaceable(id)) return { hand: this.selectedHand, item: id as string };
@@ -691,6 +741,7 @@ class Game {
     if (item === 'craftingTable') return this.canPlaceTableAt(x, y);
     if (item === 'plank') return this.canPlacePlankAt(x, y);
     if (item === 'chest') return this.canPlaceChestAt(x, y);
+    if (item === 'wall') return this.canPlaceWallAt(x, y);
     return false;
   }
 
@@ -715,6 +766,7 @@ class Game {
     if (item === 'craftingTable') return this.placeTableAt(x, y);
     if (item === 'plank') return this.placePlankAt(x, y);
     if (item === 'chest') return this.placeChestAt(x, y);
+    if (item === 'wall') return this.placeWallAt(x, y);
     return false;
   }
 
@@ -841,6 +893,7 @@ class Game {
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (self === 'eve') {
       if (this.kid && x === this.kid.tile.x && y === this.kid.tile.y) return false;
@@ -1895,6 +1948,7 @@ class Game {
       placedTables: this.placedTables.map((t) => [t.x, t.y] as [number, number]),
       placedPlanks: this.placedPlanks.map((p) => [p.x, p.y] as [number, number]),
       placedChests: this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
+      placedWalls: this.placedWalls.map((w) => [w.x, w.y] as [number, number]),
       boulders: World.boulderHpEntries(),
       kid: this.kid ? { name: this.kid.name, tile: { ...this.kid.tile }, bornTick: this.kid.bornTick, hunger: this.kid.hunger, thirst: this.kid.thirst, energy: this.kid.energy, work: this.kid.work } : null,
     };
@@ -2123,6 +2177,9 @@ class Game {
         : [];
       this.placedChests = Array.isArray(save.placedChests)
         ? save.placedChests.map((c) => ({ x: c.x, y: c.y, items: Array.isArray(c.items) ? c.items.map((s) => ({ ...s })) : [] }))
+        : [];
+      this.placedWalls = Array.isArray(save.placedWalls)
+        ? save.placedWalls.map(([x, y]) => ({ x, y }))
         : [];
       this.kid = save.kid ? {
         name: save.kid.name, tile: { ...save.kid.tile }, bornTick: save.kid.bornTick,
@@ -2364,6 +2421,10 @@ class Game {
       openChest: (x: number, y: number) => this.openChest(x, y),
       takeFromChest: (id: string) => this.takeFromChest(id),
       storeToChest: (id: string) => this.storeToChest(id),
+      placedWalls: () => this.placedWalls.map((w) => ({ ...w })),
+      isPlacedWall: (x: number, y: number) => this.isPlacedWall(x, y),
+      canPlaceWallAt: (x: number, y: number) => this.canPlaceWallAt(x, y),
+      placeWallAt: (x: number, y: number) => this.placeWallAt(x, y),
       boulderHpAt: (x: number, y: number) => World.boulderHpAt(x, y),
       mineAt: (x: number, y: number) => this.mineAt(x, y),
       eveCarried: () => this.eve.carried.map((s) => ({ ...s })),
@@ -2549,7 +2610,7 @@ class Game {
           return;
         }
         const id = stack.id;
-        const isPlaceable = id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank';
+        const isPlaceable = id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall';
         if (this.selectedHand !== hand) {
           this.selectedHand = hand;
           this.renderHands();
@@ -2695,7 +2756,7 @@ class Game {
       // talk to Eve or chop a tree while a bed is selected.
       if (this.selectedHand) {
         const sel = this.hands[this.selectedHand];
-        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank' || sel.id === 'chest')
+        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank' || sel.id === 'chest' || sel.id === 'wall')
           && this.canPlaceItemAt(sel.id, tx, ty)) {
           this.placeItemAt(sel.id, tx, ty);
           return;
@@ -2966,6 +3027,15 @@ class Game {
       ctx.fillStyle = '#a8763e';
       ctx.fillRect(cx, cy, MINIMAP_SCALE, MINIMAP_SCALE);
     }
+    // Placed wood walls (dark reddish-brown squares — clearly
+    // different from the light-wood plank floor).
+    for (const w of this.placedWalls) {
+      const wx = (w.x - x0) * MINIMAP_SCALE;
+      const wy = (w.y - y0) * MINIMAP_SCALE;
+      if (wx < 0 || wx >= MINIMAP_PX || wy < 0 || wy >= MINIMAP_PX) continue;
+      ctx.fillStyle = '#6e3b1f';
+      ctx.fillRect(wx, wy, MINIMAP_SCALE, MINIMAP_SCALE);
+    }
     for (const [key] of World.saplings) {
       const [sx, sy] = key.split(',').map(Number);
       dot(sx, sy, 1.5, '#7dd87d');
@@ -3128,6 +3198,8 @@ class Game {
         if (this.isPlacedTable(nx, ny)) break;
         // A placed chest blocks too.
         if (this.isPlacedChest(nx, ny)) break;
+        // A placed wood wall blocks too — it is a barrier.
+        if (this.isPlacedWall(nx, ny)) break;
         // Eve blocks too — she is a person, not a tile you walk
         // through. You stop at the tile next to her, facing her
         // (the facing was already set above), and tap her to talk.
@@ -3348,6 +3420,23 @@ class Game {
       ctx.fillRect(cx + 3, cy + 16, 26, 2);
       ctx.fillStyle = '#e8b923'; // gold latch
       ctx.fillRect(cx + 14, cy + 15, 4, 5);
+    }
+
+    // Placed wood walls: a barrier of upright dark reddish-brown
+    // logs, clearly different from the light horizontal plank floor.
+    // Vertical log seams, a darker base, and a lighter top edge.
+    for (const w of this.placedWalls) {
+      const wx = w.x * TILE, wy = w.y * TILE;
+      if (wx < camX - TILE || wx > camX + visW + TILE || wy < camY - TILE || wy > camY + visH + TILE) continue;
+      ctx.fillStyle = '#6e3b1f'; // log wall
+      ctx.fillRect(wx + 1, wy + 1, 30, 30);
+      ctx.fillStyle = '#4a2a12'; // vertical seams between the logs
+      ctx.fillRect(wx + 10, wy + 1, 2, 30);
+      ctx.fillRect(wx + 20, wy + 1, 2, 30);
+      ctx.fillStyle = '#3a2010'; // darker base
+      ctx.fillRect(wx + 1, wy + 27, 30, 4);
+      ctx.fillStyle = '#8a5a2a'; // lighter top edge
+      ctx.fillRect(wx + 1, wy + 1, 30, 3);
     }
 
     // Hold-to-place: while the finger is held down with a placeable
