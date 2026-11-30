@@ -159,8 +159,8 @@ function toolIcon(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 78;
-const RECENT_UPDATE = 'Standing right in front of a tree no longer darkens you — the shade only falls on you when you are really inside the tree\'s shadow.';
+const HOLLOWVALE_VERSION = 79;
+const RECENT_UPDATE = 'You can put a bed on a plank floor now — a bed sits on top of the wood planks you placed.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -938,6 +938,11 @@ class Game {
   /** Can a bed go on this tile? Not water, not an obstacle, not
    * Eve, not you, not the golden apple, and not another bed, a
    * crafting table, or a plank floor. */
+  /** Can a bed go on this tile? A bed is furniture — it can sit
+   * on a plank floor (the planks draw under it, the bed on top),
+   * so plank tiles are fine. It still cannot go on water, trees,
+   * boulders, saplings, people, the apple, or another placed
+   * thing. */
   private canPlaceBedAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
@@ -947,7 +952,6 @@ class Game {
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
-    if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
     return true;
