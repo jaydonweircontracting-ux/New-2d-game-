@@ -100,7 +100,7 @@ for (const o of BUILDING_OBJECTS) {
  * The table is furniture you place — future recipes will only be
  * craftable while you stand near one. */
 const RECIPES: { id: string; name: string; needs: { id: string; count: number }[]; makes: { id: string; count: number } }[] = [
-  { id: 'bed', name: 'Bed', needs: [{ id: 'wood', count: 5 }], makes: { id: 'bed', count: 1 } },
+  { id: 'bed', name: 'Bed', needs: [{ id: 'wood', count: 3 }], makes: { id: 'bed', count: 1 } },
   { id: 'craftingTable', name: 'Crafting Table', needs: [{ id: 'wood', count: 4 }], makes: { id: 'craftingTable', count: 1 } },
   // Wood planks need no crafting table — 1 wood makes 4 planks.
   { id: 'plank', name: 'Wood Plank', needs: [{ id: 'wood', count: 1 }], makes: { id: 'plank', count: 4 } },
@@ -247,8 +247,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 90;
-const RECENT_UPDATE = 'Spending the night with Eve now shows the night scene full screen, with a close button to dismiss it. The baby is still born as before.';
+const HOLLOWVALE_VERSION = 91;
+const RECENT_UPDATE = 'A bed costs 3 wood now, not 5 — the required number was wrong.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
