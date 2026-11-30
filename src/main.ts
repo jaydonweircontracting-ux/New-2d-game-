@@ -208,7 +208,7 @@ interface SaveData {
   pickedMushrooms: string[];
   cutTufts: string[];
   boulders: [string, number][];
-  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null }[];
+  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; partner?: string | null }[];
 }
 
 /** The build shown in the menu (top right), and the one-line note
@@ -247,8 +247,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 92;
-const RECENT_UPDATE = 'Eve brings you what she gathers, stays close when she has kids, and a grown-up son looks like you while a grown-up daughter looks like Eve.';
+const HOLLOWVALE_VERSION = 93;
+const RECENT_UPDATE = 'Grown kids pair up as couples now, and only a real couple has a baby of their own.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -332,6 +332,11 @@ interface Kid {
    * when they have none. They fill it at a river or a well and
    * drink from it when they are thirsty. */
   bottle?: 'empty' | 'full' | null;
+  /** The name of their partner — another grown kid they are with.
+   * Null when they have no partner. Two grown kids of opposite
+   * genders pair up on their own, and a pair has babies together.
+   * Saved, so a couple stays a couple. */
+  partner?: string | null;
   /** A farm job they are doing on their own ('harvest' = cut ripe
    * wheat, 'plant' = sow seeds on a patch, 'till' = turn grass
    * into a dirt patch, 'cut' = cut grass for seeds). */
@@ -1583,12 +1588,40 @@ class Game {
    * way (4 days to fully grown) and can have children of their
    * own in turn. At most one birth every 2 game days, so the
    * family grows steadily instead of all at once. */
+  /** Grown kids pair up: two adults of opposite genders, neither
+   * with a partner yet, become a couple. They stay a couple (the
+   * partner's name is saved), and a couple has babies together —
+   * see npcReproduce. Runs every 60 ticks, before npcReproduce. */
+  private npcPairUp(): void {
+    const adults = this.kids.filter((k) => this.kidStage(k) === 'Adult');
+    const bachelors = adults.filter((k) => k.gender === 'male' && !k.partner);
+    const spinsters = adults.filter((k) => k.gender === 'female' && !k.partner);
+    const pairs = Math.min(bachelors.length, spinsters.length);
+    for (let i = 0; i < pairs; i++) {
+      bachelors[i].partner = spinsters[i].name;
+      spinsters[i].partner = bachelors[i].name;
+    }
+    if (pairs > 0) this.renderMenuTab();
+  }
+
+  /** A partnered couple has a baby: when a grown son and a grown
+   * daughter are a couple, they have a baby of their own — your
+   * grandchild, with a random name, who grows up the same way and
+   * can pair up and have children in turn. At most one birth every
+   * 2 game days, so the family grows steadily instead of all at
+   * once. With several couples, a random couple has the baby. */
   private npcReproduce(): void {
     if (this.clock.tick - this.npcLastBirthTick < KID_GROW_TICKS) return;
-    const adults = this.kids.filter((k) => this.kidStage(k) === 'Adult');
-    const father = adults.find((k) => k.gender === 'male');
-    const mother = adults.find((k) => k.gender === 'female');
-    if (!father || !mother) return;
+    // Only a real couple has a baby. Collect the pairs where both
+    // are still adults and still each other's partner.
+    const couples: { father: Kid; mother: Kid }[] = [];
+    for (const father of this.kids) {
+      if (father.gender !== 'male' || this.kidStage(father) !== 'Adult' || !father.partner) continue;
+      const mother = this.kids.find((k) => k.name === father.partner && k.gender === 'female' && this.kidStage(k) === 'Adult' && k.partner === father.name);
+      if (mother) couples.push({ father, mother });
+    }
+    if (couples.length === 0) return;
+    const { father, mother } = couples[Math.floor(Math.random() * couples.length)];
     const tile = this.findFreeTileNear(father.tile);
     if (!tile) return;
     const { name, gender } = this.randomKidName();
@@ -3318,6 +3351,10 @@ class Game {
         const pct = Math.floor(((age % KID_GROW_TICKS) / KID_GROW_TICKS) * 100);
         setTextById('kid-growth-text', `Growth: ${stage} — ${pct}% to ${next}.`);
       }
+      // Partner: who they are with, once they are grown. Children
+      // have no partner — the line stays hidden for them.
+      setHidden('kid-partner-text', stage !== 'Adult');
+      if (stage === 'Adult') setTextById('kid-partner-text', kid.partner ? `Partner: ${kid.partner} 💕` : 'Partner: none yet.');
     }
   }
 
@@ -3559,7 +3596,7 @@ class Game {
       pickedMushrooms: World.pickedMushroomEntries(),
       cutTufts: World.cutTuftEntries(),
       boulders: World.boulderHpEntries(),
-      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null })),
+      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null, partner: k.partner ?? null })),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -3839,6 +3876,7 @@ class Game {
         hunger: oldKid.hunger, thirst: oldKid.thirst, energy: oldKid.energy, work: oldKid.work,
         tool: null as 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null,
         bottle: null as 'empty' | 'full' | null,
+        partner: null as string | null,
       }] : [];
       this.kids = kidRows.map((sk) => ({
         name: sk.name, gender: sk.gender === 'male' ? 'male' as const : 'female' as const,
@@ -3851,6 +3889,7 @@ class Game {
         workTarget: null, carried: [],
         tool: sk.tool === 'woodAxe' || sk.tool === 'woodPickaxe' || sk.tool === 'scythe' || sk.tool === 'stoneHoe' ? sk.tool : null,
         bottle: sk.bottle === 'empty' || sk.bottle === 'full' ? sk.bottle : null,
+        partner: typeof sk.partner === 'string' ? sk.partner : null,
       }));
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
@@ -4042,6 +4081,7 @@ class Game {
       // Grown children having children, the family home, and
       // autonomous gathering / tool-making.
       npcReproduce: () => this.npcReproduce(),
+      npcPairUp: () => this.npcPairUp(),
       npcLastBirthTick: () => this.npcLastBirthTick,
       setNpcLastBirthTick: (n: number) => { this.npcLastBirthTick = n; },
       familyCenter: () => ({ ...this.familyCenter() }),
@@ -5328,7 +5368,7 @@ class Game {
     // Grown children have children of their own (checked once an
     // hour — the birth itself is paced to at most once every 2
     // game days).
-    if (this.clock.tick % 60 === 0) this.npcReproduce();
+    if (this.clock.tick % 60 === 0) { this.npcPairUp(); this.npcReproduce(); }
     // The golden apple does NOT auto-pickup: walking onto its tile
     // only shows the Pickup button (and tapping the apple picks it
     // up). The same for a wild mushroom — standing on one shows
