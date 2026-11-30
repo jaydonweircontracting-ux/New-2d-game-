@@ -146,6 +146,8 @@ export function eveSprites(): EveSprites | null {
  * sapphire reads as a blueberry at icon size, the apple is the
  * golden apple, the leaf is the sapling, the bed and table are
  * the pack's own props, and the wooden wall is the plank texture. */
+import { BUILDINGS, BUILDING_OBJECTS, blueprintId } from './buildings';
+
 export const ITEM_ICON_SRC: Record<string, string> = {
   wood: `${BASE}decor/log_pile.png`,
   berry: `${BASE}icons-50/16px/gem-sapphire.png`,
@@ -163,3 +165,8 @@ export const ITEM_ICON_SRC: Record<string, string> = {
   woodPickaxe: `${BASE}icons/copper_pickaxe.png`,
   woodHammer: 'assets/tools/hammer.png',
 };
+
+// Building blueprints and craftable objects use their own art as
+// their icon (the building sprite, the object sprite).
+for (const b of BUILDINGS) ITEM_ICON_SRC[blueprintId(b.id)] = b.sprite;
+for (const o of BUILDING_OBJECTS) ITEM_ICON_SRC[o.id] = o.sprite;

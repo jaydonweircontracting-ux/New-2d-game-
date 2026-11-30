@@ -7,6 +7,7 @@ import { TickClock } from './tick';
 import { World, TILE, CHUNK_TILES, SPAWN } from './world';
 import { Input, type Dir } from './input';
 import { loadTiles, loadPlayerSprites, playerSprites, loadEveSprites, eveSprites, tileImages, ITEM_ICON_SRC } from './assets';
+import { BUILDINGS, BUILDING_OBJECTS, blueprintId, isBlueprintId, buildingForBlueprint, buildingById } from './buildings';
 
 interface Vec {
   x: number;
@@ -71,6 +72,17 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   woodHammer: { name: 'Wood Hammer', weight: 2 },
 };
 
+// Buildings and objects (Pixel Village Pack, see buildings.ts):
+// a building crafts into a blueprint item, and an object crafts
+// into the object itself. Both join the item list so the bag,
+// hands and crafting tab can hold and show them.
+for (const b of BUILDINGS) {
+  ITEM_DEFS[blueprintId(b.id)] = { name: `${b.name} Blueprint`, weight: 3 };
+}
+for (const o of BUILDING_OBJECTS) {
+  ITEM_DEFS[o.id] = { name: o.name, weight: 1 };
+}
+
 /** Crafting recipes: what you need and what you get. A bed takes
  * 5 wood and goes into your bag; a crafting table takes 4 wood.
  * The table is furniture you place — future recipes will only be
@@ -94,6 +106,26 @@ const RECIPES: { id: string; name: string; needs: { id: string; count: number }[
   { id: 'woodPickaxe', name: 'Wood Pickaxe', needs: [{ id: 'wood', count: 3 }, { id: 'stick', count: 2 }], makes: { id: 'woodPickaxe', count: 1 } },
   { id: 'woodHammer', name: 'Wood Hammer', needs: [{ id: 'wood', count: 2 }, { id: 'stick', count: 3 }], makes: { id: 'woodHammer', count: 1 } },
 ];
+
+// Building blueprints: crafting one gives the blueprint item,
+// which you place to put the building in the world. Its door
+// leads to an interior of its own.
+for (const b of BUILDINGS) {
+  const needs: { id: string; count: number }[] = [];
+  if (b.wood > 0) needs.push({ id: 'wood', count: b.wood });
+  if (b.stone > 0) needs.push({ id: 'stone', count: b.stone });
+  RECIPES.push({ id: blueprintId(b.id), name: `${b.name} Blueprint`, needs, makes: { id: blueprintId(b.id), count: 1 } });
+}
+
+// Craftable objects (props, decor, furniture): each gives the
+// object as an item to hold. Their placement and function get
+// wired in later — for now they are items you can craft and carry.
+for (const o of BUILDING_OBJECTS) {
+  const needs: { id: string; count: number }[] = [];
+  if (o.wood > 0) needs.push({ id: 'wood', count: o.wood });
+  if (o.stone > 0) needs.push({ id: 'stone', count: o.stone });
+  RECIPES.push({ id: o.id, name: o.name, needs, makes: { id: o.id, count: 1 } });
+}
 
 interface SaveData {
   version: 1;
@@ -135,6 +167,7 @@ interface SaveData {
   placedPlanks: [number, number][];
   placedChests: { x: number; y: number; items: { id: string; name: string; count: number }[] }[];
   placedWalls: [number, number][];
+  placedBuildings: { id: string; x: number; y: number }[];
   boulders: [string, number][];
   kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | null }[];
 }
@@ -160,8 +193,23 @@ function toolIcon(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 80;
-const RECENT_UPDATE = 'Kids take 4 days to fully grow now, and when they are grown they have children of their own — your family grows. Eve and the kids gather and make tools on their own near home, and they always come back to the family.';
+/** Building sprites (the big Pixel Village art), loaded lazily and
+ * cached like the tool icons. Null until the image is ready. */
+const buildingSpriteCache = new Map<string, HTMLImageElement>();
+function buildingSprite(id: string): HTMLImageElement | null {
+  const def = buildingById(id);
+  if (!def) return null;
+  let img = buildingSpriteCache.get(id);
+  if (!img) {
+    img = new Image();
+    img.src = def.sprite;
+    buildingSpriteCache.set(id, img);
+  }
+  return img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+const HOLLOWVALE_VERSION = 81;
+const RECENT_UPDATE = 'Buildings are in the Crafting menu — craft a blueprint, place the building, and walk in its door to its own interior. All the village buildings and objects are craftable now.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -561,6 +609,19 @@ class Game {
    * Darker reddish-brown than the light plank floor, so the two read
    * differently at a glance. They save with the game. */
   private placedWalls: { x: number; y: number }[] = [];
+  /** Buildings placed in the world. Each is a building id plus the
+   * tile of the TOP-LEFT corner of its footprint (w x h tiles from
+   * the building's definition). The door is the south-centre tile
+   * of the footprint — the one walkable tile in it; stepping on it
+   * takes you into the building's interior. They save with the game. */
+  private placedBuildings: { id: string; x: number; y: number }[] = [];
+  /** The building whose interior you are inside right now (its id
+   * and footprint top-left), or null when you are outside. */
+  private insideBuilding: { id: string; x: number; y: number } | null = null;
+  /** Your tile inside the interior room (its own little grid), used
+   * while insideBuilding is set. The overworld tile is kept in
+   * this.tile and restored when you leave. */
+  private interiorTile: { x: number; y: number } = { x: 0, y: 0 };
   /** Your children with Eve — one per night spent together at 10
    * hearts with a bed placed. Eve can have as many as you like;
    * the night button never disappears after the first. */
@@ -753,6 +814,7 @@ class Game {
     if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
     return true;
   }
 
@@ -790,6 +852,7 @@ class Game {
     if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
     return true;
   }
 
@@ -804,6 +867,158 @@ class Game {
     if (stack.count === 0) this.hands[h.hand] = null;
     this.placedWalls.push({ x, y });
     this.renderHands();
+    return true;
+  }
+
+  /** The placed building whose footprint covers this tile, with its
+   * definition — or null if no building is here. */
+  private buildingAt(x: number, y: number): { def: import('./buildings').BuildingDef; b: { id: string; x: number; y: number } } | null {
+    for (const b of this.placedBuildings) {
+      const def = buildingById(b.id);
+      if (!def) continue;
+      if (x >= b.x && x < b.x + def.w && y >= b.y && y < b.y + def.h) return { def, b };
+    }
+    return null;
+  }
+
+  /** The door tile of a placed building: the south-centre tile of
+   * its footprint. It is the one walkable tile in the footprint —
+   * stepping on it takes you inside. */
+  private buildingDoor(b: { x: number; y: number }, def: import('./buildings').BuildingDef): { x: number; y: number } {
+    return { x: b.x + Math.floor(def.w / 2), y: b.y + def.h - 1 };
+  }
+
+  /** Is this tile part of any building's footprint (door included)? */
+  private isBuildingTile(x: number, y: number): boolean {
+    return this.buildingAt(x, y) !== null;
+  }
+
+  /** Is this tile a building's door (the entrance)? */
+  private isBuildingDoor(x: number, y: number): boolean {
+    const at = this.buildingAt(x, y);
+    if (!at) return false;
+    const d = this.buildingDoor(at.b, at.def);
+    return x === d.x && y === d.y;
+  }
+
+  /** Does a building block movement here? Every footprint tile
+   * blocks, except the door — that is the way in. */
+  private isBuildingBlocked(x: number, y: number): boolean {
+    return this.buildingAt(x, y) !== null && !this.isBuildingDoor(x, y);
+  }
+
+  /** Can a building of this kind go here, with (x, y) as the
+   * top-left of its footprint? Every footprint tile has to be
+   * clear ground: no water, tree, boulder, sapling, person, apple,
+   * or other placed thing. */
+  private canPlaceBuildingAt(id: string, x: number, y: number): boolean {
+    const def = buildingById(id);
+    if (!def) return false;
+    for (let dy = 0; dy < def.h; dy++) {
+      for (let dx = 0; dx < def.w; dx++) {
+        const tx = x + dx, ty = y + dy;
+        if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBoulder(tx, ty)) return false;
+        if (World.isSapling(tx, ty)) return false;
+        if (tx === this.eve.tile.x && ty === this.eve.tile.y) return false;
+        if (this.kids.some((k) => tx === k.tile.x && ty === k.tile.y)) return false;
+        if (tx === this.tile.x && ty === this.tile.y) return false;
+        if (!this.goldenAppleTaken && tx === Game.GOLDEN_APPLE_TILE.x && ty === Game.GOLDEN_APPLE_TILE.y) return false;
+        if (this.isPlacedBed(tx, ty) || this.isPlacedTable(tx, ty) || this.isPlacedPlank(tx, ty)) return false;
+        if (this.isPlacedChest(tx, ty) || this.isPlacedWall(tx, ty)) return false;
+        if (this.isBuildingTile(tx, ty)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** Place a building from its blueprint in your hand, with (x, y)
+   * as the top-left of its footprint. Placing takes effort: 2
+   * stamina and 1 hunger, spent only when it succeeds. */
+  private placeBuildingAt(blueprint: string, x: number, y: number): boolean {
+    const def = buildingForBlueprint(blueprint);
+    if (!def) return false;
+    const h = this.heldPlaceableHand();
+    if (!h || h.item !== blueprint) return false;
+    if (!this.canPlaceBuildingAt(def.id, x, y)) return false;
+    const stack = this.hands[h.hand];
+    if (!stack) return false;
+    stack.count -= 1;
+    if (stack.count === 0) this.hands[h.hand] = null;
+    this.placedBuildings.push({ id: def.id, x, y });
+    this.renderHands();
+    return true;
+  }
+
+  /** The interior room of a building: a little bigger than its
+   * footprint so there is space to walk. Walls are the border
+   * cells; the exit door is the south-centre cell of the border. */
+  private interiorSize(def: import('./buildings').BuildingDef): { w: number; h: number } {
+    return { w: def.w + 2, h: def.h + 2 };
+  }
+
+  /** The exit door cell inside a building's interior room. */
+  private interiorExit(size: { w: number; h: number }): { x: number; y: number } {
+    return { x: Math.floor(size.w / 2), y: size.h - 1 };
+  }
+
+  /** Can the player step onto this interior cell? The border walls
+   * block, except the exit door — that is the way out. */
+  private isInteriorWalkable(size: { w: number; h: number }, x: number, y: number): boolean {
+    if (x < 0 || x >= size.w || y < 0 || y >= size.h) return false;
+    const exit = this.interiorExit(size);
+    if (x === exit.x && y === exit.y) return true;
+    if (x === 0 || x === size.w - 1 || y === 0 || y === size.h - 1) return false;
+    return true;
+  }
+
+  /** Step into a building: you are inside its interior now, just
+   * in from the exit door. Your overworld tile is kept so leaving
+   * puts you back outside its door. */
+  private enterBuilding(b: { id: string; x: number; y: number }): boolean {
+    const def = buildingById(b.id);
+    if (!def) return false;
+    this.insideBuilding = { ...b };
+    const size = this.interiorSize(def);
+    const exit = this.interiorExit(size);
+    this.interiorTile = { x: exit.x, y: exit.y - 1 };
+    this.prevTile = { ...this.tile };
+    this.lastRenderTile = { ...this.tile };
+    this.updateReadout();
+    return true;
+  }
+
+  /** Step out of a building: you appear on the tile just south of
+   * its door, back in the overworld. If that tile is taken (a
+   * person or something grew there while you were inside), the
+   * nearest free tile around the door is used instead. */
+  private exitBuilding(): boolean {
+    if (!this.insideBuilding) return false;
+    const def = buildingById(this.insideBuilding.id);
+    if (!def) { this.insideBuilding = null; return false; }
+    const door = this.buildingDoor(this.insideBuilding, def);
+    const free = (x: number, y: number): boolean => {
+      if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+      if (this.isPlacedBed(x, y) || this.isPlacedTable(x, y) || this.isPlacedChest(x, y)) return false;
+      if (this.isPlacedWall(x, y) || this.isBuildingTile(x, y)) return false;
+      if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+      if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+      return true;
+    };
+    let spot: { x: number; y: number } | null = null;
+    for (let r = 0; r <= 3 && !spot; r++) {
+      for (let dy = -r; dy <= r && !spot; dy++) {
+        for (let dx = -r; dx <= r && !spot; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = door.x + dx, y = door.y + 1 + dy;
+          if (free(x, y)) spot = { x, y };
+        }
+      }
+    }
+    this.tile = spot ?? { x: door.x, y: door.y + 1 };
+    this.prevTile = { ...this.tile };
+    this.lastRenderTile = { ...this.tile };
+    this.insideBuilding = null;
+    this.updateReadout();
     return true;
   }
 
@@ -921,6 +1136,7 @@ class Game {
     if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
     return true;
   }
 
@@ -971,6 +1187,7 @@ class Game {
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
     return true;
   }
 
@@ -992,6 +1209,7 @@ class Game {
     if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
     return true;
   }
 
@@ -1001,7 +1219,7 @@ class Game {
    * for use, and placing takes from the hand you selected. With no
    * hand selected it is the first hand holding a placeable. */
   private heldPlaceableHand(): { hand: 'left' | 'right'; item: string } | null {
-    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall';
+    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall' || isBlueprintId(id);
     if (this.selectedHand) {
       const id = this.hands[this.selectedHand]?.id;
       if (isPlaceable(id)) return { hand: this.selectedHand, item: id as string };
@@ -1021,6 +1239,10 @@ class Game {
     if (item === 'plank') return this.canPlacePlankAt(x, y);
     if (item === 'chest') return this.canPlaceChestAt(x, y);
     if (item === 'wall') return this.canPlaceWallAt(x, y);
+    if (isBlueprintId(item)) {
+      const def = buildingForBlueprint(item);
+      return def ? this.canPlaceBuildingAt(def.id, x, y) : false;
+    }
     return false;
   }
 
@@ -1050,6 +1272,7 @@ class Game {
     else if (item === 'plank') ok = this.placePlankAt(x, y);
     else if (item === 'chest') ok = this.placeChestAt(x, y);
     else if (item === 'wall') ok = this.placeWallAt(x, y);
+    else if (isBlueprintId(item)) ok = this.placeBuildingAt(item, x, y);
     if (ok) this.spendAction(2, 1);
     return ok;
   }
@@ -1276,6 +1499,7 @@ class Game {
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (self === 'eve') {
       if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
@@ -1913,6 +2137,7 @@ class Game {
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedPlank(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
     return true;
   }
 
@@ -2535,6 +2760,7 @@ class Game {
       placedPlanks: this.placedPlanks.map((p) => [p.x, p.y] as [number, number]),
       placedChests: this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
       placedWalls: this.placedWalls.map((w) => [w.x, w.y] as [number, number]),
+      placedBuildings: this.placedBuildings.map((b) => ({ id: b.id, x: b.x, y: b.y })),
       boulders: World.boulderHpEntries(),
       kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool })),
     };
@@ -2770,6 +2996,21 @@ class Game {
       this.placedWalls = Array.isArray(save.placedWalls)
         ? save.placedWalls.map(([x, y]) => ({ x, y }))
         : [];
+      this.placedBuildings = Array.isArray(save.placedBuildings)
+        ? save.placedBuildings.filter((b) => buildingById(b.id)).map((b) => ({ id: b.id, x: b.x, y: b.y }))
+        : [];
+      // If the save was made while inside a building, the stored
+      // tile is its door — step out to the tile just south of it
+      // instead of standing in the doorway (which would re-enter).
+      if (this.isBuildingDoor(this.tile.x, this.tile.y)) {
+        const at = this.buildingAt(this.tile.x, this.tile.y);
+        if (at) {
+          const d = this.buildingDoor(at.b, at.def);
+          this.tile = { x: d.x, y: d.y + 1 };
+          this.prevTile = { ...this.tile };
+          this.lastRenderTile = { ...this.tile };
+        }
+      }
       // Children save as an array. A save from before v73 kept one
       // child in `kid` — migrate it into a one-child array.
       const oldKid = (save as unknown as { kid?: { name: string; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: string } | null }).kid;
@@ -2982,6 +3223,18 @@ class Game {
       eveAutoWork: () => this.eve.autoWork ?? null,
       kidAutoWork: (i = 0) => this.kids[i]?.autoWork ?? null,
       npcMaybeMakeTool: (who: 'eve' | 'kid') => { const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]); return npc ? this.npcMaybeMakeTool(npc) : false; },
+      // Buildings: blueprints, placement, interiors.
+      buildings: () => this.placedBuildings.map((b) => ({ ...b })),
+      buildingAt: (x: number, y: number) => { const at = this.buildingAt(x, y); return at ? { id: at.def.id, x: at.b.x, y: at.b.y, w: at.def.w, h: at.def.h } : null; },
+      isBuildingDoor: (x: number, y: number) => this.isBuildingDoor(x, y),
+      isBuildingBlocked: (x: number, y: number) => this.isBuildingBlocked(x, y),
+      canPlaceBuildingAt: (id: string, x: number, y: number) => this.canPlaceBuildingAt(id, x, y),
+      placeBuildingAt: (blueprint: string, x: number, y: number) => this.placeBuildingAt(blueprint, x, y),
+      insideBuilding: () => this.insideBuilding ? { ...this.insideBuilding } : null,
+      interiorTile: () => ({ ...this.interiorTile }),
+      interiorSize: (id: string) => { const def = buildingById(id); return def ? this.interiorSize(def) : null; },
+      enterBuildingAt: (x: number, y: number) => { const at = this.buildingAt(x, y); return at ? this.enterBuilding(at.b) : false; },
+      exitBuilding: () => this.exitBuilding(),
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
@@ -3395,6 +3648,26 @@ class Game {
     // open her dialogue instead.
     this.canvas.addEventListener('pointerup', (e) => {
       if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
+      // Inside a building: a tap on the exit door leaves. The
+      // interior has its own zoom and camera (see renderInterior),
+      // so the tap is converted with those, not the overworld's.
+      if (this.insideBuilding) {
+        const def = buildingById(this.insideBuilding.id);
+        if (def) {
+          const size = this.interiorSize(def);
+          const roomW = size.w * TILE, roomH = size.h * TILE;
+          const z = Math.max(0.5, Math.min(5, Math.min(this.viewW / (roomW + 48), this.viewH / (roomH + 48))));
+          const camX = roomW / 2 - this.viewW / (2 * z);
+          const camY = roomH / 2 - this.viewH / (2 * z);
+          const wx = camX + e.clientX / z;
+          const wy = camY + e.clientY / z;
+          const tx = Math.floor(wx / TILE);
+          const ty = Math.floor(wy / TILE);
+          const exit = this.interiorExit(size);
+          if (tx === exit.x && ty === exit.y) this.exitBuilding();
+        }
+        return;
+      }
       // Releasing after a hold places the item on the highlighted
       // tile (or nowhere, if it cannot take one) — it is not a tap.
       if (this.placingItem) {
@@ -3426,9 +3699,18 @@ class Game {
       // talk to Eve or chop a tree while a bed is selected.
       if (this.selectedHand) {
         const sel = this.hands[this.selectedHand];
-        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank' || sel.id === 'chest' || sel.id === 'wall')
+        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank' || sel.id === 'chest' || sel.id === 'wall' || isBlueprintId(sel.id))
           && this.canPlaceItemAt(sel.id, tx, ty)) {
           this.placeItemAt(sel.id, tx, ty);
+          return;
+        }
+      }
+      // A building's door: tap it (within 2 tiles) to go inside.
+      if (this.isBuildingDoor(tx, ty)) {
+        const at = this.buildingAt(tx, ty);
+        const d = Math.max(Math.abs(this.tile.x - tx), Math.abs(this.tile.y - ty));
+        if (at && d <= 2) {
+          this.enterBuilding(at.b);
           return;
         }
       }
@@ -3716,6 +3998,20 @@ class Game {
       ctx.fillStyle = '#6e3b1f';
       ctx.fillRect(wx, wy, MINIMAP_SCALE, MINIMAP_SCALE);
     }
+    // Placed buildings (brown rectangles over their footprint,
+    // with a dark door square on the south-centre tile).
+    for (const b of this.placedBuildings) {
+      const def = buildingById(b.id);
+      if (!def) continue;
+      const bx = (b.x - x0) * MINIMAP_SCALE;
+      const by = (b.y - y0) * MINIMAP_SCALE;
+      if (bx + def.w * MINIMAP_SCALE < 0 || bx >= MINIMAP_PX || by + def.h * MINIMAP_SCALE < 0 || by >= MINIMAP_PX) continue;
+      ctx.fillStyle = '#7a5230';
+      ctx.fillRect(bx, by, def.w * MINIMAP_SCALE, def.h * MINIMAP_SCALE);
+      const d = this.buildingDoor(b, def);
+      ctx.fillStyle = '#2a1a0e';
+      ctx.fillRect((d.x - x0) * MINIMAP_SCALE, (d.y - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
+    }
     for (const [key] of World.saplings) {
       const [sx, sy] = key.split(',').map(Number);
       dot(sx, sy, 1.5, '#7dd87d');
@@ -3849,7 +4145,28 @@ class Game {
     const dir = this.waiting ? null : this.input.dir;
     this.steppedThisTick = false;
     let movedTiles = 0;
-    if (dir) {
+    if (this.insideBuilding) {
+      // Inside a building: you walk its interior room, one tile a
+      // tick. The border walls block; the exit door (south-centre)
+      // takes you back outside. The world outside keeps living
+      // while you are in here (below).
+      const def = buildingById(this.insideBuilding.id);
+      if (def && dir) {
+        this.facing = dir;
+        const size = this.interiorSize(def);
+        const nx = this.interiorTile.x + dir.x;
+        const ny = this.interiorTile.y + dir.y;
+        if (this.isInteriorWalkable(size, nx, ny)) {
+          this.interiorTile = { x: nx, y: ny };
+          this.steppedThisTick = true;
+          movedTiles = 1;
+          this.walkFrame = (this.walkFrame + 1) % 6;
+          // Stepping on the exit door leaves the building.
+          const exit = this.interiorExit(size);
+          if (nx === exit.x && ny === exit.y) this.exitBuilding();
+        }
+      }
+    } else if (dir) {
       // Face the direction you're trying to walk, even if the step is blocked.
       this.facing = dir;
       // Overencumbered (carrying more than your Strength allows)
@@ -3885,6 +4202,9 @@ class Game {
         if (this.isPlacedChest(nx, ny)) break;
         // A placed wood wall blocks too — it is a barrier.
         if (this.isPlacedWall(nx, ny)) break;
+        // A building blocks too — every footprint tile except its
+        // door, which is the way in.
+        if (this.isBuildingBlocked(nx, ny)) break;
         // Eve blocks too — she is a person, not a tile you walk
         // through. You stop at the tile next to her, facing her
         // (the facing was already set above), and tap her to talk.
@@ -3917,6 +4237,11 @@ class Game {
         // Advance the walk cycle one frame per step.
         this.walkFrame = (this.walkFrame + 1) % 6;
       }
+    }
+    // Stepping onto a building's door takes you inside it.
+    if (!this.insideBuilding && this.isBuildingDoor(this.tile.x, this.tile.y)) {
+      const at = this.buildingAt(this.tile.x, this.tile.y);
+      if (at) this.enterBuilding(at.b);
     }
     // Constant walking speed: the next tick lands exactly when this
     // step's glide finishes, so the player moves at one speed from
@@ -4012,7 +4337,124 @@ class Game {
     return { x: (fx + 0.5) * TILE, y: (fy + 0.5) * TILE };
   }
 
+  /** Draw the interior of the building you are inside: its own
+   * little room. A plank floor, walls on the border, an exit door
+   * in the south wall, and you. The camera zooms out just enough
+   * to show the whole room. */
+  private renderInterior(): void {
+    const ctx = this.ctx;
+    const b = this.insideBuilding;
+    if (!b) return;
+    const def = buildingById(b.id);
+    if (!def) return;
+    const size = this.interiorSize(def);
+    const roomW = size.w * TILE, roomH = size.h * TILE;
+    // Zoom so the whole room fits on screen with a margin.
+    const z = Math.max(0.5, Math.min(5, Math.min(this.viewW / (roomW + 48), this.viewH / (roomH + 48))));
+    const camX = roomW / 2 - this.viewW / (2 * z);
+    const camY = roomH / 2 - this.viewH / (2 * z);
+    const visW = this.viewW / z, visH = this.viewH / z;
+    ctx.setTransform(this.dpr * z, 0, 0, this.dpr * z, -camX * this.dpr * z, -camY * this.dpr * z);
+    // A dark surround so the room reads as a space of its own.
+    ctx.fillStyle = '#1a1210';
+    ctx.fillRect(camX, camY, visW, visH);
+    const exit = this.interiorExit(size);
+    for (let y = 0; y < size.h; y++) {
+      for (let x = 0; x < size.w; x++) {
+        const px = x * TILE, py = y * TILE;
+        if (x === exit.x && y === exit.y) {
+          // The exit door: a doorway in the south wall — a dark
+          // opening with a wooden frame, so it reads as the way out.
+          ctx.fillStyle = '#3a2415'; // dark opening
+          ctx.fillRect(px + 4, py + 4, 24, 28);
+          ctx.fillStyle = '#8a5a2a'; // frame
+          ctx.fillRect(px + 2, py + 2, 28, 4);
+          ctx.fillRect(px + 2, py + 2, 4, 30);
+          ctx.fillRect(px + 26, py + 2, 4, 30);
+          ctx.fillStyle = '#e8b923'; // a gold knob
+          ctx.fillRect(px + 20, py + 16, 4, 4);
+        } else if (x === 0 || x === size.w - 1 || y === 0 || y === size.h - 1) {
+          // Interior walls: upright dark logs, like the wood walls
+          // outside, so the inside and outside agree.
+          ctx.fillStyle = '#6e3b1f';
+          ctx.fillRect(px + 1, py + 1, 30, 30);
+          ctx.fillStyle = '#4a2a12';
+          ctx.fillRect(px + 10, py + 1, 2, 30);
+          ctx.fillRect(px + 20, py + 1, 2, 30);
+          ctx.fillStyle = '#8a5a2a';
+          ctx.fillRect(px + 1, py + 1, 30, 3);
+        } else {
+          // The floor: light horizontal planks, like a plank floor.
+          ctx.fillStyle = '#c89b5e';
+          ctx.fillRect(px, py, TILE, TILE);
+          ctx.fillStyle = '#a8763e';
+          ctx.fillRect(px, py + 10, TILE, 1);
+          ctx.fillRect(px, py + 21, TILE, 1);
+          ctx.fillStyle = '#b98d4e';
+          ctx.fillRect(px + 8, py, 1, TILE);
+          ctx.fillRect(px + 20, py, 1, TILE);
+        }
+      }
+    }
+    // You, standing in the room. drawPlayer takes the pixel centre.
+    const cx = (this.interiorTile.x + 0.5) * TILE;
+    const cy = (this.interiorTile.y + 0.5) * TILE;
+    this.drawPlayer(ctx, cx, cy);
+    // The building's name, and how to leave — a bar just below the
+    // room, in the dark space, clear of the HUD, the readout, and
+    // the D-pad.
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const labelW = Math.min(280, this.viewW - 16);
+    const labelX = (this.viewW - labelW) / 2;
+    const labelY = Math.min(this.viewH / 2 + (roomH * z) / 2 + 12, this.viewH - 60);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(labelX, labelY, labelW, 44);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(def.name, this.viewW / 2, labelY + 19);
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillStyle = '#e8d9b0';
+    ctx.fillText('Walk to the door to leave', this.viewW / 2, labelY + 36);
+    ctx.textAlign = 'left';
+    // The minimap shows the room while you are inside.
+    this.drawInteriorMinimap(size);
+  }
+
+  /** The minimap while you are inside a building: the room outline
+   * with a dot for you, instead of the overworld terrain. */
+  private drawInteriorMinimap(size: { w: number; h: number }): void {
+    const m = this.minimapCtx;
+    if (!m) return;
+    m.clearRect(0, 0, 128, 128);
+    m.fillStyle = '#1a1210';
+    m.fillRect(0, 0, 128, 128);
+    const s = Math.min(128 / size.w, 128 / size.h);
+    const ox = (128 - size.w * s) / 2, oy = (128 - size.h * s) / 2;
+    m.fillStyle = '#c89b5e';
+    m.fillRect(ox, oy, size.w * s, size.h * s);
+    m.fillStyle = '#6e3b1f';
+    m.fillRect(ox, oy, size.w * s, s);
+    m.fillRect(ox, oy + (size.h - 1) * s, size.w * s, s);
+    m.fillRect(ox, oy, s, size.h * s);
+    m.fillRect(ox + (size.w - 1) * s, oy, s, size.h * s);
+    const exit = this.interiorExit(size);
+    m.fillStyle = '#3a2415';
+    m.fillRect(ox + exit.x * s, oy + exit.y * s, s, s);
+    m.fillStyle = '#ffffff';
+    m.beginPath();
+    m.arc(ox + (this.interiorTile.x + 0.5) * s, oy + (this.interiorTile.y + 0.5) * s, Math.max(2, s * 0.4), 0, Math.PI * 2);
+    m.fill();
+  }
+
   private render(): void {
+    // Inside a building: the interior room is its own little world
+    // — a floor, walls, an exit door, and you. No overworld, no
+    // sun shadows, no minimap terrain while you are in here.
+    if (this.insideBuilding) {
+      this.renderInterior();
+      return;
+    }
     const ctx = this.ctx;
 
     const p = this.playerPixel();
@@ -4155,16 +4597,57 @@ class Game {
       ctx.fillRect(wx + 1, wy + 1, 30, 3);
     }
 
+    // Placed buildings: the big Pixel Village art, drawn with its
+    // base on the footprint's south edge and its width across the
+    // footprint, so the art and the collision agree. A dark doorway
+    // marks the door tile (south-centre) — step on it to go in.
+    for (const b of this.placedBuildings) {
+      const def = buildingById(b.id);
+      if (!def) continue;
+      const bx = b.x * TILE, by = b.y * TILE;
+      const bw = def.w * TILE, bh = def.h * TILE;
+      // The art towers above the footprint (a belltower is ~8 tiles
+      // tall), so allow a generous margin above it when culling.
+      if (bx + bw < camX - TILE || bx > camX + visW + TILE || by + bh < camY - 320 || by > camY + visH + TILE) continue;
+      const img = buildingSprite(b.id);
+      if (img) {
+        const drawW = bw;
+        const drawH = drawW * (img.height / img.width);
+        ctx.drawImage(img, bx, by + bh - drawH, drawW, drawH);
+      } else {
+        // Until the art loads, a brown block the size of the
+        // footprint, so the building is visible from the first frame.
+        ctx.fillStyle = '#7a5230';
+        ctx.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
+        ctx.fillStyle = '#5a3a1e';
+        ctx.fillRect(bx + 2, by + 2, bw - 4, 5);
+      }
+      // The door: a dark opening on the south-centre tile.
+      const d = this.buildingDoor(b, def);
+      ctx.fillStyle = '#2a1a0e';
+      ctx.fillRect(d.x * TILE + 7, d.y * TILE + 10, 18, 22);
+      ctx.fillStyle = '#8a5a2a';
+      ctx.fillRect(d.x * TILE + 5, d.y * TILE + 8, 22, 3);
+    }
+
     // Hold-to-place: while the finger is held down with a placeable
     // item in hand, the tile under it highlights yellow until release.
     if (this.placingItem && this.placeTarget) {
       const hx = this.placeTarget.x * TILE, hy = this.placeTarget.y * TILE;
       const ok = this.canPlaceItemAt(this.placingItem, this.placeTarget.x, this.placeTarget.y);
       ctx.fillStyle = ok ? 'rgba(255, 215, 94, 0.35)' : 'rgba(200, 60, 60, 0.35)';
-      ctx.fillRect(hx, hy, TILE, TILE);
       ctx.strokeStyle = ok ? '#ffd75e' : '#c83c3c';
       ctx.lineWidth = 2;
-      ctx.strokeRect(hx + 1, hy + 1, TILE - 2, TILE - 2);
+      // A building blueprint highlights its whole footprint, not
+      // just the one tile under the finger.
+      const bdef = isBlueprintId(this.placingItem) ? buildingForBlueprint(this.placingItem) : null;
+      if (bdef) {
+        ctx.fillRect(hx, hy, bdef.w * TILE, bdef.h * TILE);
+        ctx.strokeRect(hx + 1, hy + 1, bdef.w * TILE - 2, bdef.h * TILE - 2);
+      } else {
+        ctx.fillRect(hx, hy, TILE, TILE);
+        ctx.strokeRect(hx + 1, hy + 1, TILE - 2, TILE - 2);
+      }
     }
 
     // Eve (your companion), drawn before you so you stay on top if
@@ -4454,7 +4937,11 @@ class Game {
     const sprites = playerSprites();
     if (sprites) {
       const frames = back ? sprites.back : side ? sprites.side : sprites.front;
-      const moving = this.tile.x !== this.prevTile.x || this.tile.y !== this.prevTile.y;
+      // The walk frame is driven by the glide itself: one full
+      // 6-frame cycle per step. steppedThisTick is set whenever a
+      // step lands (overworld or inside a building), so the cycle
+      // animates in both.
+      const moving = this.steppedThisTick;
       const frame = moving ? Math.floor(this.clock.alpha * 6) % 6 : 0;
       const img = frames[frame];
       const drawH = 44;
