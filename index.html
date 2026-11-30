@@ -130,7 +130,7 @@
       #menu-version-note { display: block; opacity: 0.85; }
       .item-icon { width: 20px; height: 20px; image-rendering: pixelated; vertical-align: middle; object-fit: contain; }
       .hand-icon .item-icon { width: 28px; height: 28px; }
-      #menu-tabs { display: flex; gap: 4px; }
+      #menu-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
       #menu-tabs button {
         flex: 1; font-size: 12px; padding: 8px 2px;
       }
@@ -383,6 +383,7 @@
           <button data-tab="body">Body</button>
           <button data-tab="logbook">Logbook</button>
           <button data-tab="crafting">Crafting</button>
+          <button data-tab="options">Options</button>
         </div>
         <div id="menu-tab-content">
           <div data-content="bag"></div>
@@ -392,20 +393,17 @@
           <div data-content="body" hidden></div>
           <div data-content="logbook" hidden></div>
           <div data-content="crafting" hidden></div>
+          <div data-content="options" hidden>
+            <label class="opt-row">Name <input id="opt-name" type="text" value="Adventurer" maxlength="16" /></label>
+            <button id="opt-speed">Movement: Run (2/tick)</button>
+            <button id="opt-minimap">Minimap: On</button>
+            <button id="opt-readout">Tick readout: On</button>
+            <button id="opt-save">Save Game</button>
+            <button id="opt-devtools">Dev Tools</button>
+            <div class="tab-note" id="save-status" hidden></div>
+          </div>
         </div>
         <button id="menu-resume">Resume</button>
-        <button id="menu-options">Options</button>
-      </div>
-      <div id="options-panel" class="panel" hidden>
-        <h1>OPTIONS</h1>
-        <label class="opt-row">Name <input id="opt-name" type="text" value="Adventurer" maxlength="16" /></label>
-        <button id="opt-speed">Movement: Run (2/tick)</button>
-        <button id="opt-minimap">Minimap: On</button>
-        <button id="opt-readout">Tick readout: On</button>
-        <button id="opt-save">Save Game</button>
-        <button id="opt-devtools">Dev Tools</button>
-        <div class="tab-note" id="save-status" hidden></div>
-        <button id="opt-back">Back</button>
       </div>
       <div id="devtools-panel" class="panel" hidden>
         <h1>DEV TOOLS</h1>

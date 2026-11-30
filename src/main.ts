@@ -213,8 +213,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 82;
-const RECENT_UPDATE = 'Most recipes need a crafting table now — the menu only shows walls, planks, sticks and the table itself until you stand at one.';
+const HOLLOWVALE_VERSION = 83;
+const RECENT_UPDATE = 'Options is a tab in the menu now — Save Game, name, movement, minimap, readout and Dev Tools all live there.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -683,8 +683,8 @@ class Game {
     { name: 'Fishing', level: 1, xp: 0 },
     { name: 'Cooking', level: 1, xp: 0 },
   ];
-  /** Which menu tab is open (bag / equipment / skills / stats / body / logbook). */
-  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' | 'crafting' = 'bag';
+  /** Which menu tab is open (bag / equipment / skills / stats / body / logbook / crafting / options). */
+  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' | 'crafting' | 'options' = 'bag';
   /** People you have met (shown in the logbook). Empty for now — no
    * NPCs exist yet; the first will be Eve, added separately. */
   private npcs: Npc[] = [];
@@ -2681,22 +2681,21 @@ class Game {
     this.updateHud();
   }
 
-  /** Show one overlay panel (menu / options / world map / Eve /
-   * kid), hiding the others. Opening the menu re-renders its tabs;
-   * opening the map centres it on the player at the default zoom. */
-  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'eve' | 'kid' | 'chest' | 'devtools'): void {
+  /** Show one overlay panel (menu / world map / Eve / kid), hiding
+   * the others. Opening the menu re-renders its tabs; opening the
+   * map centres it on the player at the default zoom. Options is a
+   * tab inside the menu now, not its own panel. */
+  private showOverlayPanel(panel: 'menu' | 'worldmap' | 'eve' | 'kid' | 'chest' | 'devtools'): void {
     const overlay = document.getElementById('overlay');
     const menuPanel = document.getElementById('menu-panel');
-    const optionsPanel = document.getElementById('options-panel');
     const worldmapPanel = document.getElementById('worldmap-panel');
     const evePanel = document.getElementById('eve-panel');
     const kidPanel = document.getElementById('kid-panel');
     const chestPanel = document.getElementById('chest-panel');
     const devtoolsPanel = document.getElementById('devtools-panel');
-    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel || !kidPanel || !chestPanel || !devtoolsPanel) return;
+    if (!overlay || !menuPanel || !worldmapPanel || !evePanel || !kidPanel || !chestPanel || !devtoolsPanel) return;
     overlay.hidden = false;
     menuPanel.hidden = panel !== 'menu';
-    optionsPanel.hidden = panel !== 'options';
     worldmapPanel.hidden = panel !== 'worldmap';
     evePanel.hidden = panel !== 'eve';
     kidPanel.hidden = panel !== 'kid';
@@ -3406,19 +3405,18 @@ class Game {
 
     const overlay = document.getElementById('overlay') as HTMLElement | null;
     const menuPanel = document.getElementById('menu-panel') as HTMLElement | null;
-    const optionsPanel = document.getElementById('options-panel') as HTMLElement | null;
     const worldmapPanel = document.getElementById('worldmap-panel') as HTMLElement | null;
     const evePanel = document.getElementById('eve-panel') as HTMLElement | null;
-    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel) return;
-    const showOverlay = (panel: 'menu' | 'options' | 'worldmap' | 'eve' | 'devtools') => this.showOverlayPanel(panel);
+    if (!overlay || !menuPanel || !worldmapPanel || !evePanel) return;
+    const showOverlay = (panel: 'menu' | 'worldmap' | 'eve' | 'devtools') => this.showOverlayPanel(panel);
     const hideOverlay = () => {
       overlay.hidden = true;
     };
-    // Menu tabs (Bag / Equipment / Skills / Stats / Body / Logbook)
-    // switch the content inside the menu panel.
+    // Menu tabs (Bag / Equipment / Skills / Stats / Body / Logbook /
+    // Crafting / Options) switch the content inside the menu panel.
     document.querySelectorAll<HTMLButtonElement>('#menu-tabs button[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' | 'crafting';
+        this.menuTab = btn.dataset.tab as 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' | 'crafting' | 'options';
         document.querySelectorAll<HTMLButtonElement>('#menu-tabs button').forEach((b) => {
           b.classList.toggle('active', b === btn);
         });
@@ -3476,13 +3474,12 @@ class Game {
       if (e.target === overlay) hideOverlay();
     });
     document.getElementById('menu-resume')?.addEventListener('click', hideOverlay);
-    document.getElementById('menu-options')?.addEventListener('click', () => showOverlay('options'));
-    document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
-    // Dev tools: opened from Options, it sits on the main screen
-    // (its own panel) with the time control — 1x / 5x / 100x /
-    // 1000x / Pause, like the Adventure game.
+    // Dev tools: opened from the Options tab, it sits on the main
+    // screen (its own panel) with the time control — 1x / 5x / 100x /
+    // 1000x / Pause, like the Adventure game. Closing it returns to
+    // the menu.
     document.getElementById('opt-devtools')?.addEventListener('click', () => showOverlay('devtools'));
-    document.getElementById('devtools-close')?.addEventListener('click', () => showOverlay('options'));
+    document.getElementById('devtools-close')?.addEventListener('click', () => showOverlay('menu'));
     document.querySelectorAll('#devtools-panel [data-timescale]').forEach((b) => {
       b.addEventListener('click', () => {
         this.setTimeScale(Number((b as HTMLElement).dataset.timescale));

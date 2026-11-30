@@ -264,9 +264,9 @@ const devUi = await page.evaluate(async () => {
   const sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
   document.querySelector('#hud').click();
   await sleep2(300);
-  // Open Options from the menu.
-  const optBtn = document.querySelector('#menu-options');
-  if (!optBtn) return { error: 'no menu-options button' };
+  // Open the Options tab in the menu.
+  const optBtn = document.querySelector('#menu-tabs button[data-tab="options"]');
+  if (!optBtn) return { error: 'no Options tab button' };
   optBtn.click();
   await sleep2(300);
   const devBtn = document.querySelector('#opt-devtools');
