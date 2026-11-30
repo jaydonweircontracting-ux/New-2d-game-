@@ -159,8 +159,8 @@ function toolIcon(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 76;
-const RECENT_UPDATE = 'Eve only holds a tool you actually gave her — no more phantom axe. Give her a Wood Axe or Pickaxe from her dialogue and she holds it and works twice as fast.';
+const HOLLOWVALE_VERSION = 77;
+const RECENT_UPDATE = 'The sun casts shadows now — trees, walls, beds, chests, boulders, you, Eve and the kids all throw a shadow that turns with the sun and stretches at dawn and dusk. Stand in a tree\'s shade and the shade falls on you.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -364,6 +364,145 @@ class Game {
     if (h >= 20 || h < 5) return 1;
     if (h < 6) return (6 - h); // 05:00-06:00 dawn: 1 -> 0
     return (h - 18) / 2; // 18:00-20:00 dusk: 0 -> 1
+  }
+
+  /** The sun's shadow right now: the direction shadows point, the
+   * base length (for a full-height object, a tree), and how strong
+   * they are. One sun per map — it turns with the clock: at dawn
+   * the sun is in the east so shadows point west and run long; at
+   * noon it is overhead so shadows point north and are short; at
+   * dusk it is in the west so shadows point east and run long
+   * again. Returns null at night, when there is no sun to cast
+   * one. Shadows fade out as darkness falls. */
+  sunShadow(): { dx: number; dy: number; len: number; alpha: number } | null {
+    const h = this.hour + this.minute / 60;
+    if (h < 6 || h >= 18) return null;
+    const prog = (h - 6) / 12; // 0 dawn, 0.5 noon, 1 dusk
+    const angle = Math.PI * (1 - prog);
+    const dx = Math.cos(angle);
+    const dy = -Math.sin(angle);
+    const elev = Math.sin(prog * Math.PI); // 0 low sun, 1 noon
+    const len = 12 + (1 - elev) * 48; // 12px at noon, 60px at dawn/dusk
+    const alpha = 0.30 * (1 - this.darkness);
+    return { dx, dy, len, alpha };
+  }
+
+  /** Draw one shadow: a dark ellipse on the ground, running from
+   * the object's base (bx, by, in world pixels) toward the sun
+   * shadow direction. `height` scales the length (a tree is 1, a
+   * person about 0.5, a boulder 0.4); `width` is the ellipse's
+   * thickness across the shadow. */
+  private drawShadowEllipse(ctx: CanvasRenderingContext2D, bx: number, by: number, height: number, width: number, sun: { dx: number; dy: number; len: number; alpha: number }): void {
+    const len = sun.len * height;
+    const w = width * (0.4 + height * 0.6);
+    ctx.save();
+    ctx.translate(bx + sun.dx * len / 2, by + sun.dy * len / 2);
+    ctx.rotate(Math.atan2(sun.dy, sun.dx));
+    ctx.fillStyle = `rgba(8, 12, 32, ${sun.alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, len / 2, w / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** The shade itself, on a character: when someone stands in a
+   * tree's shadow, a dark wash falls over them, so you can see at
+   * a glance that they are out of the sun. (cx, cy) is the
+   * character's centre in world pixels; w/h the body size. */
+  private drawShadeOverlay(ctx: CanvasRenderingContext2D, cx: number, cy: number, w: number, h: number): void {
+    if (!this.inTreeShade(cx, cy)) return;
+    ctx.fillStyle = 'rgba(8, 12, 32, 0.30)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - h / 2 + 8, w / 2, h / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /** Distance from a point to a line segment — used to tell whether
+   * someone is standing inside a tree's shadow. */
+  private static distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+    const dx = x2 - x1, dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    let t = lenSq === 0 ? 0 : ((px - x1) * dx + (py - y1) * dy) / lenSq;
+    t = Math.max(0, Math.min(1, t));
+    const cx = x1 + t * dx, cy = y1 + t * dy;
+    return Math.hypot(px - cx, py - cy);
+  }
+
+  /** Is the world point (px, py) in the shade of a tree? A tree's
+   * shadow is a segment from its base toward the sun shadow
+   * direction; you are in shade if you are close to that segment.
+   * False at night (no sun shadows). */
+  inTreeShade(px: number, py: number): boolean {
+    const sun = this.sunShadow();
+    if (!sun) return false;
+    const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
+    // A tree up to 2 tiles away can shade you (shadows run long at
+    // dawn and dusk).
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        if (!World.isTree(tx + dx, ty + dy)) continue;
+        const bx = (tx + dx) * TILE + TILE / 2;
+        const by = (ty + dy) * TILE + TILE; // tree base, bottom of its tile
+        const tipX = bx + sun.dx * sun.len;
+        const tipY = by + sun.dy * sun.len;
+        // 18px — a touch wider than the drawn shadow's half-width,
+        // so standing just inside the visible shade counts.
+        if (Game.distToSegment(px, py, bx, by, tipX, tipY) < 18) return true;
+      }
+    }
+    return false;
+  }
+
+  /** All the sun shadows, drawn on the ground between the ground
+   * tiles and everything standing on them: trees and boulders,
+   * your walls, beds, tables and chests, and you, Eve and the
+   * kids. Each shadow turns with the sun and stretches as it sets.
+   * Nothing at night. */
+  private drawShadows(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
+    const sun = this.sunShadow();
+    if (!sun) return;
+    const x0 = Math.floor(camX / TILE) - 1;
+    const y0 = Math.floor(camY / TILE) - 1;
+    const x1 = Math.floor((camX + visW) / TILE) + 1;
+    const y1 = Math.floor((camY + visH) / TILE) + 1;
+    // Trees and boulders in the world.
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        if (World.isTree(tx, ty)) {
+          // A tree's shadow is as broad as its canopy (~34px), so
+          // someone standing beside the tree is properly in it.
+          this.drawShadowEllipse(ctx, (tx + 0.5) * TILE, (ty + 1) * TILE, 1, 34, sun);
+        } else if (World.isBoulder(tx, ty)) {
+          this.drawShadowEllipse(ctx, (tx + 0.5) * TILE, (ty + 0.7) * TILE, 0.4, 16, sun);
+        }
+      }
+    }
+    // Your walls (tall), beds, tables and chests.
+    for (const w of this.placedWalls) {
+      if (w.x < x0 || w.x > x1 || w.y < y0 || w.y > y1) continue;
+      this.drawShadowEllipse(ctx, (w.x + 0.5) * TILE, (w.y + 1) * TILE, 0.8, 24, sun);
+    }
+    for (const b of this.placedBeds) {
+      if (b.x < x0 || b.x > x1 || b.y < y0 || b.y > y1) continue;
+      this.drawShadowEllipse(ctx, (b.x + 0.5) * TILE, (b.y + 0.8) * TILE, 0.4, 20, sun);
+    }
+    for (const t of this.placedTables) {
+      if (t.x < x0 || t.x > x1 || t.y < y0 || t.y > y1) continue;
+      this.drawShadowEllipse(ctx, (t.x + 0.5) * TILE, (t.y + 0.8) * TILE, 0.5, 20, sun);
+    }
+    for (const c of this.placedChests) {
+      if (c.x < x0 || c.x > x1 || c.y < y0 || c.y > y1) continue;
+      this.drawShadowEllipse(ctx, (c.x + 0.5) * TILE, (c.y + 0.8) * TILE, 0.4, 18, sun);
+    }
+    // You, Eve and the kids — a short shadow at your feet.
+    const p = this.playerPixel();
+    this.drawShadowEllipse(ctx, p.x, p.y + 8, 0.5, 12, sun);
+    const e = this.evePixel();
+    this.drawShadowEllipse(ctx, e.x, e.y + 8, 0.5, 12, sun);
+    for (const kid of this.kids) {
+      const k = this.kidPixel(kid);
+      this.drawShadowEllipse(ctx, k.x, k.y + 6, 0.4, 10, sun);
+    }
   }
 
   /** Set the time speed (1, 5, 100, 1000) or pause (0). The tick
@@ -2716,6 +2855,10 @@ class Game {
       setTimeScale: (s: number) => this.setTimeScale(s),
       sleepInBed: () => this.sleepInBed(),
       wait: (m: number | 'morning') => this.wait(m),
+      // The sun's shadow (direction, length, strength) — null at night.
+      sunShadow: () => this.sunShadow(),
+      // Is the world point (px, py) in the shade of a tree?
+      inTreeShade: (px: number, py: number) => this.inTreeShade(px, py),
       bagWeight: () => this.bagWeight(),
       carriedWeight: () => this.carriedWeight(),
       maxCarry: () => this.maxCarry(),
@@ -3701,6 +3844,22 @@ class Game {
     return { x: cx, y: cy };
   }
 
+  /** Eve's current pixel position (tile centre, gliding). */
+  private evePixel(): Vec {
+    const a = this.clock.alpha;
+    const fx = this.eve.prevTile.x + (this.eve.tile.x - this.eve.prevTile.x) * a;
+    const fy = this.eve.prevTile.y + (this.eve.tile.y - this.eve.prevTile.y) * a;
+    return { x: (fx + 0.5) * TILE, y: (fy + 0.5) * TILE };
+  }
+
+  /** A kid's current pixel position (tile centre, gliding). */
+  private kidPixel(kid: Kid): Vec {
+    const a = this.clock.alpha;
+    const fx = kid.prevTile.x + (kid.tile.x - kid.prevTile.x) * a;
+    const fy = kid.prevTile.y + (kid.tile.y - kid.prevTile.y) * a;
+    return { x: (fx + 0.5) * TILE, y: (fy + 0.5) * TILE };
+  }
+
   private render(): void {
     const ctx = this.ctx;
 
@@ -3721,7 +3880,12 @@ class Game {
     ctx.setTransform(this.dpr * this.zoom, 0, 0, this.dpr * this.zoom, -camX * this.dpr * this.zoom, -camY * this.dpr * this.zoom);
     ctx.fillStyle = '#2c5a24';
     ctx.fillRect(camX, camY, visW, visH);
-    this.world.draw(ctx, camX, camY, visW, visH, this.clock.tick);
+    // Ground, then the sun shadows on it, then the vegetation on
+    // top of the shadows — so a tree stands on its own shadow and
+    // the shadow never covers a canopy.
+    this.world.drawGround(ctx, camX, camY, visW, visH, this.clock.tick);
+    this.drawShadows(ctx, camX, camY, visW, visH);
+    this.world.drawVegetation(ctx, camX, camY, visW, visH, this.clock.tick);
 
     // The golden apple, lying on the ground by the spawn until you
     // pick it up: a gold apple with a leaf, and the words "golden
@@ -4009,6 +4173,8 @@ class Game {
     // While she is working, she holds the tool for the job.
     const workTool = this.npcWorkTool(this.eve);
     if (workTool) this.drawHeldTool(ctx, cx, cy, dir, workTool);
+    // In the shade of a tree, the shade falls on her too.
+    this.drawShadeOverlay(ctx, cx, cy, 22, 30);
   }
 
   /** Your child with Eve: a small blocky figure with golden hair
@@ -4081,6 +4247,8 @@ class Game {
     ctx.fillText(kid.name, cx + 1, top - 5);
     ctx.fillStyle = '#fff';
     ctx.fillText(kid.name, cx, top - 6);
+    // In the shade of a tree, the shade falls on them too.
+    this.drawShadeOverlay(ctx, cx, cy, 22 * scale, 30 * scale);
   }
 
   /** Original blocky character, drawn from canvas rects. ~24×28px.
@@ -4119,11 +4287,8 @@ class Game {
     const f = this.facing;
     const side = f.x !== 0; // left/right profile
     const back = f.y === -1; // facing away from the viewer
-    // Shadow.
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-    ctx.beginPath();
-    ctx.ellipse(cx, cy + 12, 10, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // (Your ground shadow is drawn by drawShadows — it turns with
+    // the sun, unlike the old static ellipse here.)
 
     // The player's own sprite (front / side / back, 6 walk frames
     // each). The side pose faces right, so it is flipped for facing
@@ -4155,6 +4320,8 @@ class Game {
       // A selected hand holding a tool shows it in your hand.
       const tool = this.selectedToolId();
       if (tool) this.drawHeldTool(ctx, cx, cy, f, tool);
+      // In the shade of a tree, the shade falls on you.
+      this.drawShadeOverlay(ctx, cx, cy, drawW, drawH);
       return;
     }
 
@@ -4210,6 +4377,8 @@ class Game {
     // A selected hand holding a tool shows it in your hand.
     const tool = this.selectedToolId();
     if (tool) this.drawHeldTool(ctx, cx, cy, f, tool);
+    // In the shade of a tree, the shade falls on you.
+    this.drawShadeOverlay(ctx, cx, cy, 22, 30);
   }
 }
 

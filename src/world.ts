@@ -579,7 +579,11 @@ export class World {
   }
 
   /** Draw every visible grass tile. Speckles are individual fillRect dots. */
-  draw(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number, tick: number): void {
+  /** Ground only: water, grass, dirt, biome tints, grass blades.
+   * No vegetation — the render draws sun shadows after this and
+   * before drawVegetation, so shadows lie on the ground and under
+   * the trees. */
+  drawGround(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number, tick: number): void {
     const x0 = Math.floor(camX / TILE);
     const y0 = Math.floor(camY / TILE);
     const x1 = Math.floor((camX + viewW) / TILE);
@@ -652,6 +656,24 @@ export class World {
           ctx.fillRect(px + ox, py + oy, 2, 3);
           ctx.fillRect(px + ((ox + 9) % 28), py + ((oy + 13) % 28), 2, 3);
         }
+      }
+    }
+  }
+
+  /** Vegetation only: trees, saplings, boulders, rocks, bushes,
+   * flowers, tufts. Drawn after the sun shadows, so the trees stand
+   * on top of their own shadows. */
+  drawVegetation(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number, tick: number): void {
+    const x0 = Math.floor(camX / TILE);
+    const y0 = Math.floor(camY / TILE);
+    const x1 = Math.floor((camX + viewW) / TILE);
+    const y1 = Math.floor((camY + viewH) / TILE);
+
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        this.ensureTile(tx, ty);
+        let px = tx * TILE;
+        const py = ty * TILE;
         // Vegetation on top of the ground. A tree is a trunk with a
         // canopy — a round leafy crown, or a pine's stacked triangles
         // — not a shrub: the trunk reads at the bottom of the tile
@@ -808,5 +830,13 @@ export class World {
         }
       }
     }
+  }
+
+  /** Draw the whole world: ground, then vegetation. The main
+   * render calls drawGround and drawVegetation separately with the
+   * sun shadows in between. */
+  draw(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number, tick: number): void {
+    this.drawGround(ctx, camX, camY, viewW, viewH, tick);
+    this.drawVegetation(ctx, camX, camY, viewW, viewH, tick);
   }
 }
