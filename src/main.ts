@@ -159,8 +159,8 @@ function toolIcon(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 77;
-const RECENT_UPDATE = 'The sun casts shadows now — trees, walls, beds, chests, boulders, you, Eve and the kids all throw a shadow that turns with the sun and stretches at dawn and dusk. Stand in a tree\'s shade and the shade falls on you.';
+const HOLLOWVALE_VERSION = 78;
+const RECENT_UPDATE = 'Standing right in front of a tree no longer darkens you — the shade only falls on you when you are really inside the tree\'s shadow.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -417,21 +417,13 @@ class Game {
     ctx.fill();
   }
 
-  /** Distance from a point to a line segment — used to tell whether
-   * someone is standing inside a tree's shadow. */
-  private static distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
-    const dx = x2 - x1, dy = y2 - y1;
-    const lenSq = dx * dx + dy * dy;
-    let t = lenSq === 0 ? 0 : ((px - x1) * dx + (py - y1) * dy) / lenSq;
-    t = Math.max(0, Math.min(1, t));
-    const cx = x1 + t * dx, cy = y1 + t * dy;
-    return Math.hypot(px - cx, py - cy);
-  }
-
   /** Is the world point (px, py) in the shade of a tree? A tree's
-   * shadow is a segment from its base toward the sun shadow
-   * direction; you are in shade if you are close to that segment.
-   * False at night (no sun shadows). */
+   * shadow is the ellipse drawn on the ground: from its base
+   * toward the sun, `sun.len` long and 34px broad. The point is
+   * tested against that same ellipse — it tapers at the ends, so
+   * someone standing right in front of a tree (at its base, south
+   * of it) is NOT in it, even though they are close to the shadow's
+   * start. False at night (no sun shadows). */
   inTreeShade(px: number, py: number): boolean {
     const sun = this.sunShadow();
     if (!sun) return false;
@@ -443,11 +435,16 @@ class Game {
         if (!World.isTree(tx + dx, ty + dy)) continue;
         const bx = (tx + dx) * TILE + TILE / 2;
         const by = (ty + dy) * TILE + TILE; // tree base, bottom of its tile
-        const tipX = bx + sun.dx * sun.len;
-        const tipY = by + sun.dy * sun.len;
-        // 18px — a touch wider than the drawn shadow's half-width,
-        // so standing just inside the visible shade counts.
-        if (Game.distToSegment(px, py, bx, by, tipX, tipY) < 18) return true;
+        // The drawn shadow ellipse: centre halfway along the
+        // shadow, semi-major a = len/2 along the sun, semi-minor
+        // b = 17 across it. Rotate the point into the ellipse's
+        // frame (u along the shadow, v across it) and test it.
+        const a = sun.len / 2, b = 17;
+        const cx = bx + sun.dx * a, cy = by + sun.dy * a;
+        const rx = px - cx, ry = py - cy;
+        const u = rx * sun.dx + ry * sun.dy;
+        const v = -rx * sun.dy + ry * sun.dx;
+        if ((u / a) * (u / a) + (v / b) * (v / b) <= 1) return true;
       }
     }
     return false;

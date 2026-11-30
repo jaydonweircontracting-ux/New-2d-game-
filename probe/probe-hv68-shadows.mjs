@@ -125,7 +125,10 @@ if (treeShadow.error) fails.push(treeShadow.error);
 if (!treeShadow.error && treeShadow.shadowLum >= treeShadow.openLum - 3) fails.push('the ground in a tree\'s shadow should be darker than open grass, got shadow ' + treeShadow.shadowLum + ' vs open ' + treeShadow.openLum);
 
 // (6) Standing in a tree's shadow makes inTreeShade true, and
-// standing in the open makes it false.
+// standing in the open makes it false. Standing right in front of
+// a tree (south of it, at its base) is NOT in its shade — the
+// shadow runs west at dawn, not south, and the ellipse tapers at
+// the tree.
 const shade = await page.evaluate(async () => {
   const sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__hv.setGameMinutes(6 * 60); // dawn
@@ -148,12 +151,19 @@ const shade = await page.evaluate(async () => {
   await sleep2(300);
   const p2 = window.__hv.pixel();
   const inOpen = window.__hv.inTreeShade(p2.x, p2.y);
-  return { inShade, inOpen, tree };
+  // Stand 1 tile south of the tree — right in front of it, at its
+  // base. The shadow runs west, so this is NOT in shade.
+  window.__hv.teleport(tree.x, tree.y + 1);
+  await sleep2(300);
+  const p3 = window.__hv.pixel();
+  const inFront = window.__hv.inTreeShade(p3.x, p3.y);
+  return { inShade, inOpen, inFront, tree };
 });
 console.log('shade check:', JSON.stringify(shade));
 if (shade.error) fails.push(shade.error);
 if (!shade.inShade) fails.push('standing 1 tile west of a tree at dawn should be in its shade');
 if (shade.inOpen) fails.push('standing 3 tiles east of a tree at dawn should be out of its shade');
+if (shade.inFront) fails.push('standing right in front of a tree (1 tile south, at its base) should NOT be in its shade');
 
 // (7) The player's own shadow darkens the ground at their feet.
 // At dawn the player's shadow runs west, so the ground just west
