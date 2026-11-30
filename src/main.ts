@@ -173,6 +173,7 @@ interface SaveData {
   placedChests: { x: number; y: number; items: { id: string; name: string; count: number }[] }[];
   placedWalls: [number, number][];
   placedBuildings: { id: string; x: number; y: number }[];
+  groundItems: { id: string; name: string; count: number; x: number; y: number }[];
   boulders: [string, number][];
   kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | null }[];
 }
@@ -213,8 +214,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 83;
-const RECENT_UPDATE = 'Options is a tab in the menu now — Save Game, name, movement, minimap, readout and Dev Tools all live there.';
+const HOLLOWVALE_VERSION = 84;
+const RECENT_UPDATE = 'NPCs keep what they gather in their own inventory and bring it to you, store it in a chest, or set it down near home — and a crafting table can stand on a plank floor.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -620,6 +621,11 @@ class Game {
    * of the footprint — the one walkable tile in it; stepping on it
    * takes you into the building's interior. They save with the game. */
   private placedBuildings: { id: string; x: number; y: number }[] = [];
+  /** Items lying on the ground — what an NPC sets down when they
+   * cannot bring it to you or store it in a chest, and anything
+   * else dropped in the world. Each is a pile on one tile; walking
+   * onto it (or tapping it) picks it up. They save with the game. */
+  private groundItems: { id: string; name: string; count: number; x: number; y: number }[] = [];
   /** The building whose interior you are inside right now (its id
    * and footprint top-left), or null when you are outside. */
   private insideBuilding: { id: string; x: number; y: number } | null = null;
@@ -1212,7 +1218,9 @@ class Game {
     return this.placedTables.some((t) => Math.max(Math.abs(t.x - this.tile.x), Math.abs(t.y - this.tile.y)) <= 2);
   }
 
-  /** Can a crafting table go on this tile? Same rules as a bed. */
+  /** Can a crafting table go on this tile? Same rules as a bed —
+   * and (v84) it can stand on a placed wood plank floor, like a
+   * bed does. */
   private canPlaceTableAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
@@ -1222,7 +1230,6 @@ class Game {
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
-    if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
     if (this.isBuildingTile(x, y)) return false;
@@ -1726,26 +1733,56 @@ class Game {
     // This runs before storing, so the wood goes to the axe
     // instead of into a chest.
     this.npcMaybeMakeTool(npc);
-    // Storing: when what they carry gets near the weight limit,
-    // they walk to the nearest chest and store it all, then go
-    // back to work — so they never get stuck full mid-task. They
-    // also store it when their work ends (no assignment, and no
-    // job they chose themselves) and they are carrying anything.
-    // (No chest in the world: nothing to store in, so they keep
-    // carrying; npcGather already hands it to you instead.)
+    // Delivering: when what they carry gets near the weight limit,
+    // they take it where it belongs — and they do the same when
+    // their work ends and they are carrying anything — so they
+    // never get stuck full mid-task. In order: a chest if there is
+    // one, then to you (they walk up beside you and hand it over),
+    // then — if they cannot reach either — onto the ground near
+    // home, where you will find it when you come back. What they
+    // carry stays in their own inventory until one of those
+    // happens; it never jumps into your bag on its own. While they
+    // are delivering, work waits — the delivery target wins over
+    // the next work spot.
+    let delivering = false;
     const carrying = this.npcCarriedWeight(npc);
-    if (carrying > 0 && this.placedChests.length > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
-      const spot = this.npcChestSpot(npc, self);
-      if (spot) {
-        if (npc.tile.x === spot.spot.x && npc.tile.y === spot.spot.y) {
-          this.npcDepositInto(npc, spot.chest);
+    if (carrying > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
+      const chestSpot = this.placedChests.length > 0 ? this.npcChestSpot(npc, self) : null;
+      if (chestSpot) {
+        if (npc.tile.x === chestSpot.spot.x && npc.tile.y === chestSpot.spot.y) {
+          this.npcDepositInto(npc, chestSpot.chest);
           npc.wanderTarget = null;
           this.pinNpc(npc);
           this.restNpc(npc);
           return;
         }
-        npc.wanderTarget = { ...spot.spot };
-        // Fall through to the step logic, which walks them there.
+        npc.wanderTarget = { ...chestSpot.spot };
+        delivering = true;
+      } else if (this.nearHome(this.tile.x, this.tile.y)) {
+        const playerSpot = this.npcPlayerSpot(npc, self);
+        if (playerSpot) {
+          if (Math.max(Math.abs(npc.tile.x - this.tile.x), Math.abs(npc.tile.y - this.tile.y)) <= 1) {
+            this.npcHandToPlayer(npc);
+            npc.wanderTarget = null;
+            this.pinNpc(npc);
+            this.restNpc(npc);
+            return;
+          }
+          npc.wanderTarget = { ...playerSpot };
+          delivering = true;
+        } else {
+          this.npcDropGround(npc);
+          npc.wanderTarget = null;
+          this.pinNpc(npc);
+          this.restNpc(npc);
+          return;
+        }
+      } else {
+        this.npcDropGround(npc);
+        npc.wanderTarget = null;
+        this.pinNpc(npc);
+        this.restNpc(npc);
+        return;
       }
     }
     // Work: if they have an assigned job — or a job they chose
@@ -1758,7 +1795,7 @@ class Game {
     // taken, and they wander near the family instead (an assigned
     // job stays, and is tried again later).
     const job = npc.work ?? npc.autoWork ?? null;
-    if (job && !npc.seekKind) {
+    if (job && !npc.seekKind && !delivering) {
       if (!npc.workTarget) {
         let res = job === 'wood'
           ? this.findNearestTree(npc.tile.x, npc.tile.y)
@@ -2331,12 +2368,14 @@ class Game {
     setBar('eve-thirst-fill', this.eve.thirst);
     setBar('eve-energy-fill', this.eve.energy);
     setTextById('eve-needs-text', this.npcNeedsText(this.eve));
+    setTextById('eve-carried-text', this.npcCarriedText(this.eve));
     const kid = this.activeKid ?? this.kids[0];
     if (kid) {
       setBar('kid-hunger-fill', kid.hunger);
       setBar('kid-thirst-fill', kid.thirst);
       setBar('kid-energy-fill', kid.energy);
       setTextById('kid-needs-text', this.npcNeedsText(kid));
+      setTextById('kid-carried-text', this.npcCarriedText(kid));
     }
   }
 
@@ -2395,11 +2434,11 @@ class Game {
    * it there when they get near their weight limit (see
    * wanderNpc). If there is no chest at all, it goes straight to
    * you instead, so work still pays without a chest. */
+  /** What an NPC gathers goes into their own inventory (what they
+   * carry) and stays there until they bring it to you, store it in
+   * a chest, or set it down on the ground near home. It never
+   * jumps straight into your bag. */
   private npcGather(npc: { carried: ItemStack[] }, id: string, name: string, n: number): void {
-    if (this.placedChests.length === 0) {
-      this.gainItem(id, name, n);
-      return;
-    }
     this.npcAddCarried(npc, id, name, n);
   }
 
@@ -2420,6 +2459,63 @@ class Game {
       if (this.isWalkableForNpc(x, y, self)) return { chest, spot: { x, y } };
     }
     return null;
+  }
+
+  /** The pile of items lying on this tile, if any. */
+  private groundItemAt(x: number, y: number): { id: string; name: string; count: number; x: number; y: number } | null {
+    return this.groundItems.find((g) => g.x === x && g.y === y) ?? null;
+  }
+
+  /** Set items down on the ground on a tile. Piles of the same
+   * thing on the same tile stack together. */
+  private dropGroundItem(id: string, name: string, count: number, x: number, y: number): void {
+    const pile = this.groundItemAt(x, y);
+    if (pile && pile.id === id) pile.count += count;
+    else this.groundItems.push({ id, name, count, x, y });
+  }
+
+  /** Pick up the pile lying on this tile. Returns true if there
+   * was one. */
+  private pickUpGroundItem(x: number, y: number): boolean {
+    const pile = this.groundItemAt(x, y);
+    if (!pile) return false;
+    this.gainItem(pile.id, pile.name, pile.count);
+    this.groundItems = this.groundItems.filter((g) => g !== pile);
+    return true;
+  }
+
+  /** A walkable tile beside you, so an NPC can walk up and hand
+   * you what they carry. Null if there is no way to stand by you. */
+  private npcPlayerSpot(npc: { tile: Vec }, self: 'eve' | 'kid'): Vec | null {
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const x = this.tile.x + dx, y = this.tile.y + dy;
+      if (this.isWalkableForNpc(x, y, self)) return { x, y };
+    }
+    return null;
+  }
+
+  /** Hand everything an NPC is carrying to you. */
+  private npcHandToPlayer(npc: { carried: ItemStack[] }): void {
+    for (const s of npc.carried) this.gainItem(s.id, s.name, s.count);
+    npc.carried = [];
+  }
+
+  /** Set everything an NPC is carrying down on the ground near
+   * home, one pile per kind, on free tiles by the family centre —
+   * so you find it when you come back. */
+  private npcDropGround(npc: { carried: ItemStack[] }): void {
+    const home = this.familyCenter();
+    for (const s of npc.carried) {
+      const spot = this.findFreeTileNear(home) ?? home;
+      this.dropGroundItem(s.id, s.name, s.count, spot.x, spot.y);
+    }
+    npc.carried = [];
+  }
+
+  /** One line for the dialogue: what this NPC is carrying. */
+  private npcCarriedText(npc: { carried: ItemStack[] }): string {
+    if (npc.carried.length === 0) return 'Carrying nothing.';
+    return 'Carrying: ' + npc.carried.map((s) => `${s.count} ${s.name}`).join(', ') + '.';
   }
 
   /** Assign work to Eve or your child: 'wood' (chop the nearest
@@ -2776,6 +2872,7 @@ class Game {
       placedChests: this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
       placedWalls: this.placedWalls.map((w) => [w.x, w.y] as [number, number]),
       placedBuildings: this.placedBuildings.map((b) => ({ id: b.id, x: b.x, y: b.y })),
+      groundItems: this.groundItems.map((g) => ({ id: g.id, name: g.name, count: g.count, x: g.x, y: g.y })),
       boulders: World.boulderHpEntries(),
       kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool })),
     };
@@ -3023,6 +3120,9 @@ class Game {
       this.placedBuildings = Array.isArray(save.placedBuildings)
         ? save.placedBuildings.filter((b) => buildingById(b.id)).map((b) => ({ id: b.id, x: b.x, y: b.y }))
         : [];
+      this.groundItems = Array.isArray(save.groundItems)
+        ? save.groundItems.filter((g) => ITEM_DEFS[g.id]).map((g) => ({ id: g.id, name: g.name, count: g.count, x: g.x, y: g.y }))
+        : [];
       // If the save was made while inside a building, the stored
       // tile is its door — step out to the tile just south of it
       // instead of standing in the doorway (which would re-enter).
@@ -3261,6 +3361,11 @@ class Game {
       exitBuilding: () => this.exitBuilding(),
       nearCraftingTable: () => this.nearCraftingTable(),
       basicRecipes: () => RECIPES.filter((r) => BASIC_RECIPES.has(r.id)).map((r) => r.id),
+      groundItems: () => this.groundItems.map((g) => ({ ...g })),
+      groundItemAt: (x: number, y: number) => this.groundItemAt(x, y),
+      pickUpGroundItem: (x: number, y: number) => this.pickUpGroundItem(x, y),
+      dropGroundItem: (id: string, name: string, n: number, x: number, y: number) => this.dropGroundItem(id, name, n, x, y),
+      npcDropGround: (who: 'eve' | 'kid' = 'eve') => this.npcDropGround(who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0])),
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
@@ -3772,6 +3877,15 @@ class Game {
         this.pickUpGoldenApple();
         return;
       }
+      // A pile lying on the ground: tap it (within 2 tiles) to pick
+      // it up — the same way you pick up the golden apple.
+      if (this.groundItemAt(tx, ty)) {
+        const d = Math.max(Math.abs(this.tile.x - tx), Math.abs(this.tile.y - ty));
+        if (d <= 2) {
+          this.pickUpGroundItem(tx, ty);
+          return;
+        }
+      }
       if (World.isTree(tx, ty)) { this.chopAt(tx, ty); return; }
       if (World.isBoulder(tx, ty)) { this.mineAt(tx, ty); return; }
       if (World.isWater(tx, ty)) { this.drinkAt(tx, ty); return; }
@@ -4042,6 +4156,8 @@ class Game {
     }
     // The golden apple, while it is still on the ground.
     if (!this.goldenAppleTaken) dot(Game.GOLDEN_APPLE_TILE.x, Game.GOLDEN_APPLE_TILE.y, 2, '#e8b923');
+    // Piles lying on the ground (what an NPC set down for you).
+    for (const g of this.groundItems) dot(g.x, g.y, 2, '#e8b923');
     // Eve (rose) and your child (green), at their rendered
     // positions so the dots glide while they walk.
     dot(this.eve.lastRenderTile.x, this.eve.lastRenderTile.y, 3, '#c85a6a');
@@ -4267,6 +4383,8 @@ class Game {
       const at = this.buildingAt(this.tile.x, this.tile.y);
       if (at) this.enterBuilding(at.b);
     }
+    // Walking onto a pile lying on the ground picks it up.
+    if (!this.insideBuilding) this.pickUpGroundItem(this.tile.x, this.tile.y);
     // Constant walking speed: the next tick lands exactly when this
     // step's glide finishes, so the player moves at one speed from
     // the very first step. A tile takes 300ms at Run speed (2 tiles
@@ -4532,6 +4650,32 @@ class Game {
         ctx.fillText('golden apple', ax + 1, ay + 15);
         ctx.fillStyle = '#ffd75e';
         ctx.fillText('golden apple', ax, ay + 14);
+      }
+    }
+
+    // Items lying on the ground — what an NPC set down for you, or
+    // anything else dropped here. The item's own icon, small, with
+    // a count when there is more than one in the pile.
+    for (const g of this.groundItems) {
+      const gx = (g.x + 0.5) * TILE;
+      const gy = (g.y + 0.5) * TILE;
+      if (gx < camX - TILE || gx > camX + visW + TILE || gy < camY - TILE || gy > camY + visH + TILE) continue;
+      const icon = toolIcon(g.id);
+      if (icon) {
+        ctx.drawImage(icon, gx - 11, gy - 11, 22, 22);
+      } else {
+        ctx.fillStyle = '#e8b923';
+        ctx.beginPath();
+        ctx.arc(gx, gy, 6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (g.count > 1) {
+        ctx.font = 'bold 10px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillText('×' + g.count, gx + 1, gy + 17);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('×' + g.count, gx, gy + 16);
       }
     }
 
