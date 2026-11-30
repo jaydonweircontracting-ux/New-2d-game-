@@ -101,6 +101,7 @@ interface SaveData {
   tick: number;
   gameMinutes: number;
   timeScale: number;
+  npcLastBirthTick: number;
   player: {
     name: string;
     tile: Vec;
@@ -159,8 +160,8 @@ function toolIcon(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 79;
-const RECENT_UPDATE = 'You can put a bed on a plank floor now — a bed sits on top of the wood planks you placed.';
+const HOLLOWVALE_VERSION = 80;
+const RECENT_UPDATE = 'Kids take 4 days to fully grow now, and when they are grown they have children of their own — your family grows. Eve and the kids gather and make tools on their own near home, and they always come back to the family.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -224,6 +225,12 @@ interface Kid {
    * to. What they gather goes to you. */
   work: 'wood' | 'berries' | 'stone' | null;
   workTarget: { x: number; y: number } | null;
+  /** A job they chose themselves ('wood'/'berries'/'stone'):
+   * when idle, an NPC sometimes heads out for one nearby
+   * resource — wood to make a tool with, stone, or berries —
+   * then comes straight back to the family. The resource tile
+   * is workTarget. Null when they are not out gathering. */
+  autoWork?: 'wood' | 'berries' | 'stone' | null;
   /** What they are carrying right now (gathered wood, berries,
    * stone). They deposit it in a chest when they get near their
    * weight limit, or when you stop their work. */
@@ -236,9 +243,10 @@ interface Kid {
   tool: 'woodAxe' | 'woodPickaxe' | null;
 }
 
-/** Ticks per growth stage (600 ticks = 360s = 6 real minutes at
- * 600ms/tick). Child 0–599, Teen 600–1199, Adult 1200+. */
-const KID_GROW_TICKS = 600;
+/** Ticks per growth stage (2880 ticks = 2 game days at 1 tick =
+ * 1 game minute). Child 0–2879, Teen 2880–5759, Adult 5760+ —
+ * a child takes 4 game days to fully grow. */
+const KID_GROW_TICKS = 2880;
 
 /** The starting area Eve and your child wander in (8 tiles around
  * the spawn). They stay inside it, so they are always nearby. */
@@ -253,6 +261,11 @@ const NPC_NEED_LOW = 30;
 const NPC_REST_LOW = 20;
 const NPC_REST_UNTIL = 50;
 const NPC_SEEK_RADIUS = 20;
+
+/** How far from the family's home an NPC will go for work or a
+ * resource (12 tiles). They chop, mine and gather near home and
+ * come back — they never venture far from their family. */
+const NPC_HOME_RADIUS = 12;
 
 /** NPC carrying: a worker can carry NPC_MAX_CARRY weight of
  * gathered wood, berries and stone. At NPC_DEPOSIT_AT (near the
@@ -552,6 +565,10 @@ class Game {
    * hearts with a bed placed. Eve can have as many as you like;
    * the night button never disappears after the first. */
   private kids: Kid[] = [];
+  /** The tick two grown children last had a baby, so the family
+   * grows steadily instead of all at once (a birth at most once
+   * every 2 game days). */
+  private npcLastBirthTick = 0;
   /** The child whose dialogue panel is open right now (set when you
    * tap a child to talk). The panel's needs, growth and work
    * buttons all act on this child. */
@@ -577,7 +594,7 @@ class Game {
   private selectedBagItem: string | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | null } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | null } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
     hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null, carried: [], tool: null,
@@ -1178,6 +1195,38 @@ class Game {
     return true;
   }
 
+  /** Two grown children have a baby: when a grown son and a grown
+   * daughter are both in the family, a baby is born near them —
+   * your grandchild, with a random name, who grows up the same
+   * way (4 days to fully grown) and can have children of their
+   * own in turn. At most one birth every 2 game days, so the
+   * family grows steadily instead of all at once. */
+  private npcReproduce(): void {
+    if (this.clock.tick - this.npcLastBirthTick < KID_GROW_TICKS) return;
+    const adults = this.kids.filter((k) => this.kidStage(k) === 'Adult');
+    const father = adults.find((k) => k.gender === 'male');
+    const mother = adults.find((k) => k.gender === 'female');
+    if (!father || !mother) return;
+    const tile = this.findFreeTileNear(father.tile);
+    if (!tile) return;
+    const { name, gender } = this.randomKidName();
+    const kid: Kid = {
+      name, gender, tile, bornTick: this.clock.tick,
+      prevTile: { ...tile }, lastRenderTile: { ...tile },
+      facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
+      hunger: 100, thirst: 100, energy: 100, seekKind: null,
+      work: null, workTarget: null, carried: [], tool: null,
+    };
+    this.kids.push(kid);
+    this.npcs.push({
+      id: `kid-${this.kids.length}`, name, title: 'Your grandchild',
+      detail: `Child of ${father.name} and ${mother.name}.`,
+      favor: 5, met: true,
+    });
+    this.npcLastBirthTick = this.clock.tick;
+    this.renderMenuTab();
+  }
+
   /** Talk to one of your children (within 2 tiles): opens their
    * dialogue. The panel that opens is that child's — their needs,
    * growth and work buttons all act on them. Returns false if the
@@ -1239,15 +1288,31 @@ class Game {
     return true;
   }
 
-  /** A random tile inside the starting area (within WANDER_RADIUS
-   * of the spawn). Falls back to the spawn itself. */
+  /** The family's home: where the first bed is, or the spawn if
+   * no bed is placed yet. Eve and the children live around it —
+   * they wander here, work near here, and come back here. */
+  private familyCenter(): { x: number; y: number } {
+    return this.placedBeds.length > 0 ? { ...this.placedBeds[0] } : { ...SPAWN };
+  }
+
+  /** Is this tile near the family's home (within
+   * NPC_HOME_RADIUS)? Resources and jobs further out are not
+   * taken — the family stays close. */
+  private nearHome(x: number, y: number): boolean {
+    const c = this.familyCenter();
+    return Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= NPC_HOME_RADIUS;
+  }
+
+  /** A random tile near the family's home (within WANDER_RADIUS
+   * of it). Falls back to the home itself. */
   private pickWanderTarget(): { x: number; y: number } {
+    const c = this.familyCenter();
     for (let tries = 0; tries < 12; tries++) {
-      const x = SPAWN.x + Math.floor(Math.random() * (WANDER_RADIUS * 2 + 1)) - WANDER_RADIUS;
-      const y = SPAWN.y + Math.floor(Math.random() * (WANDER_RADIUS * 2 + 1)) - WANDER_RADIUS;
-      if (Math.max(Math.abs(x - SPAWN.x), Math.abs(y - SPAWN.y)) <= WANDER_RADIUS) return { x, y };
+      const x = c.x + Math.floor(Math.random() * (WANDER_RADIUS * 2 + 1)) - WANDER_RADIUS;
+      const y = c.y + Math.floor(Math.random() * (WANDER_RADIUS * 2 + 1)) - WANDER_RADIUS;
+      if (Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= WANDER_RADIUS) return { x, y };
     }
-    return { ...SPAWN };
+    return { ...c };
   }
 
   /** The nearest water tile to (x, y) within NPC_SEEK_RADIUS, or
@@ -1352,7 +1417,7 @@ class Game {
    * until their energy recovers. Thirst comes first, then hunger,
    * then rest — and an exhausted NPC (energy 0) rests no matter
    * what. */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | null }, self: 'eve' | 'kid'): void {
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | null }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
     if (this.clock.tick % 12 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
@@ -1415,15 +1480,21 @@ class Game {
       this.restNpc(npc);
       return;
     }
+    // Making a tool: an NPC with no tool who has gathered 5 wood
+    // makes a wood axe out of it (4 wood for the axe, 1 wood cut
+    // into 2 sticks) and holds it — then they chop twice as fast.
+    // This runs before storing, so the wood goes to the axe
+    // instead of into a chest.
+    this.npcMaybeMakeTool(npc);
     // Storing: when what they carry gets near the weight limit,
     // they walk to the nearest chest and store it all, then go
     // back to work — so they never get stuck full mid-task. They
-    // also store it when their work ends (no assignment) and they
-    // are carrying anything. (No chest in the world: nothing to
-    // store in, so they keep carrying; npcGather already hands it
-    // to you instead.)
+    // also store it when their work ends (no assignment, and no
+    // job they chose themselves) and they are carrying anything.
+    // (No chest in the world: nothing to store in, so they keep
+    // carrying; npcGather already hands it to you instead.)
     const carrying = this.npcCarriedWeight(npc);
-    if (carrying > 0 && this.placedChests.length > 0 && (carrying >= NPC_DEPOSIT_AT || !npc.work)) {
+    if (carrying > 0 && this.placedChests.length > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
       const spot = this.npcChestSpot(npc, self);
       if (spot) {
         if (npc.tile.x === spot.spot.x && npc.tile.y === spot.spot.y) {
@@ -1437,20 +1508,24 @@ class Game {
         // Fall through to the step logic, which walks them there.
       }
     }
-    // Work: if they have an assigned job and no pressing need, go
-    // to the nearest resource and work it. What they gather goes
-    // into what they carry (and then into a chest, or to you if
-    // there is no chest). Needs (above) still win — a thirsty or
-    // hungry worker eats and drinks first, then goes back to work.
-    // When no resource is nearby they just wander (the assignment
-    // stays).
-    if (npc.work && !npc.seekKind) {
+    // Work: if they have an assigned job — or a job they chose
+    // themselves — and no pressing need, go to the nearest
+    // resource and work it. What they gather goes into what they
+    // carry (and then into a chest, or to you if there is no
+    // chest). Needs (above) still win — a thirsty or hungry
+    // worker eats and drinks first, then goes back to work. The
+    // resource has to be near home: a job further out is not
+    // taken, and they wander near the family instead (an assigned
+    // job stays, and is tried again later).
+    const job = npc.work ?? npc.autoWork ?? null;
+    if (job && !npc.seekKind) {
       if (!npc.workTarget) {
-        const res = npc.work === 'wood'
+        let res = job === 'wood'
           ? this.findNearestTree(npc.tile.x, npc.tile.y)
-          : npc.work === 'stone'
+          : job === 'stone'
             ? this.findNearestBoulder(npc.tile.x, npc.tile.y)
             : this.findNearestBush(npc.tile.x, npc.tile.y);
+        if (res && !this.nearHome(res.x, res.y)) res = null;
         if (res) {
           npc.workTarget = { ...res };
         }
@@ -1460,7 +1535,7 @@ class Game {
         // them. For wood and stone, the destination is a walkable
         // tile beside it (trees and boulders block); for berries,
         // the bush tile itself.
-        npc.wanderTarget = npc.work === 'berries'
+        npc.wanderTarget = job === 'berries'
           ? { ...npc.workTarget }
           : this.treeSideTile(npc.workTarget, self);
         if (!npc.wanderTarget) {
@@ -1468,7 +1543,7 @@ class Game {
           npc.workTarget = null;
         } else if (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y) {
           // Arrived at the work spot: work it.
-          if (npc.work === 'wood') {
+          if (job === 'wood') {
             // One chop per tick; the tree falls on the third — or on
             // the second, if they hold an axe you gave them (2 damage
             // a chop, like yours). The wood goes into what they carry.
@@ -1484,7 +1559,7 @@ class Game {
               npc.workTarget = null;
               npc.wanderTarget = null;
             }
-          } else if (npc.work === 'stone') {
+          } else if (job === 'stone') {
             // One hit per tick; the boulder breaks on the third — or
             // on the second, if they hold a pickaxe you gave them
             // (2 damage a hit). The stone goes into what they carry.
@@ -1510,6 +1585,14 @@ class Game {
           // system above already handles both.
           npc.energy = Math.max(0, npc.energy - 2);
           npc.hunger = Math.max(0, npc.hunger - 1);
+          // A job they chose themselves is one trip, then home:
+          // they came out for one resource, not a shift. Clear it
+          // and head back to the family.
+          if (!npc.work && npc.autoWork) {
+            npc.autoWork = null;
+            npc.workTarget = null;
+            npc.wanderTarget = this.pickWanderTarget();
+          }
           this.pinNpc(npc);
           this.restNpc(npc);
           return;
@@ -1529,6 +1612,38 @@ class Game {
       } else if (npc.seekKind === 'bush') {
         npc.hunger = Math.min(100, npc.hunger + 15); // a berry
         npc.seekKind = null;
+      }
+      // Wanting to gather: an idle NPC (no assignment, no pressing
+      // need) sometimes heads out for one nearby resource, then
+      // comes straight back to the family. Without a tool they
+      // want wood, to make an axe with; otherwise they take
+      // whatever is closest — wood, stone or berries. Only
+      // resources near home count, so they never wander off.
+      if (!npc.work && !npc.autoWork && !npc.seekKind && Math.random() < 0.5) {
+        const want: 'wood' | 'stone' | 'berries' = !npc.tool
+          ? 'wood'
+          : (['wood', 'stone', 'berries'] as const)[Math.floor(Math.random() * 3)];
+        const res = want === 'wood'
+          ? this.findNearestTree(npc.tile.x, npc.tile.y)
+          : want === 'stone'
+            ? this.findNearestBoulder(npc.tile.x, npc.tile.y)
+            : this.findNearestBush(npc.tile.x, npc.tile.y);
+        if (res && this.nearHome(res.x, res.y)) {
+          npc.autoWork = want;
+          npc.workTarget = { ...res };
+          npc.wanderTarget = want === 'berries'
+            ? { ...res }
+            : this.treeSideTile(res, self);
+          if (!npc.wanderTarget) {
+            npc.autoWork = null;
+            npc.workTarget = null;
+          } else {
+            npc.wanderPauseUntil = 0;
+            this.pinNpc(npc);
+            this.restNpc(npc);
+            return;
+          }
+        }
       }
       npc.wanderTarget = this.pickWanderTarget();
       npc.wanderPauseUntil = this.clock.tick + 2 + Math.floor(Math.random() * 7);
@@ -2017,6 +2132,23 @@ class Game {
     else npc.carried.push({ id, name, count: n });
   }
 
+  /** An NPC makes a tool: if they hold no tool and have gathered
+   * 5 wood, they turn it into a wood axe (4 wood for the axe, 1
+   * wood cut into 2 sticks) and hold it — then they chop twice as
+   * fast. Returns true if they made one. They do not make one
+   * when they are already carrying enough to store (at the
+   * deposit threshold) — storing comes first then. */
+  private npcMaybeMakeTool(npc: { carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | null }): boolean {
+    if (npc.tool) return false;
+    if (this.npcCarriedWeight(npc) >= NPC_DEPOSIT_AT) return false;
+    const wood = npc.carried.find((s) => s.id === 'wood');
+    if (!wood || wood.count < 5) return false;
+    wood.count -= 5;
+    if (wood.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'wood');
+    npc.tool = 'woodAxe';
+    return true;
+  }
+
   /** An NPC gathers something while working. It goes into what they
    * are carrying. If there is a chest in the world, they will store
    * it there when they get near their weight limit (see
@@ -2366,6 +2498,7 @@ class Game {
       tick: this.clock.tick,
       gameMinutes: this.gameMinutes,
       timeScale: this.timeScale,
+      npcLastBirthTick: this.npcLastBirthTick,
       player: {
         name: this.name,
         tile: { ...this.tile },
@@ -2663,6 +2796,7 @@ class Game {
       this.clock.tick = save.tick;
       this.gameMinutes = typeof save.gameMinutes === 'number' ? save.gameMinutes : 360;
       this.timeScale = typeof save.timeScale === 'number' ? save.timeScale : 1;
+      this.npcLastBirthTick = typeof save.npcLastBirthTick === 'number' ? save.npcLastBirthTick : 0;
       this.world.setWear(save.wear);
       this.world.restoreChunks(save.chunks);
       World.setTreeHp(save.trees ?? []);
@@ -2833,8 +2967,21 @@ class Game {
       kid: () => { const k = this.kids[0]; return k ? { ...k, tile: { ...k.tile } } : null; },
       kids: () => this.kids.map((k) => ({ ...k, tile: { ...k.tile } })),
       kidStage: () => this.kidStage(this.kids[0] ?? null),
+      kidStageAt: (i: number) => this.kidStage(this.kids[i] ?? null),
+      setKidBornTick: (i: number, tick: number) => { const k = this.kids[i]; if (k) k.bornTick = tick; },
+      setKidGender: (i: number, g: 'male' | 'female') => { const k = this.kids[i]; if (k) k.gender = g; },
       spendNightWithEve: () => this.spendNightWithEve(),
       talkToKid: (i = 0) => { const k = this.kids[i]; return k ? this.talkToKid(k) : false; },
+      // Grown children having children, the family home, and
+      // autonomous gathering / tool-making.
+      npcReproduce: () => this.npcReproduce(),
+      npcLastBirthTick: () => this.npcLastBirthTick,
+      setNpcLastBirthTick: (n: number) => { this.npcLastBirthTick = n; },
+      familyCenter: () => ({ ...this.familyCenter() }),
+      nearHome: (x: number, y: number) => this.nearHome(x, y),
+      eveAutoWork: () => this.eve.autoWork ?? null,
+      kidAutoWork: (i = 0) => this.kids[i]?.autoWork ?? null,
+      npcMaybeMakeTool: (who: 'eve' | 'kid') => { const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]); return npc ? this.npcMaybeMakeTool(npc) : false; },
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
@@ -3808,6 +3955,10 @@ class Game {
     // then pick another. They never walk away mid-conversation.
     this.wanderNpc(this.eve, 'eve');
     for (const k of this.kids) this.wanderNpc(k, 'kid');
+    // Grown children have children of their own (checked once an
+    // hour — the birth itself is paced to at most once every 2
+    // game days).
+    if (this.clock.tick % 60 === 0) this.npcReproduce();
     // The golden apple does NOT auto-pickup: walking onto its tile
     // only shows the Pickup button (and tapping the apple picks it
     // up).
