@@ -159,8 +159,8 @@ function toolIcon(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 74;
-const RECENT_UPDATE = 'Stone needs a wooden pickaxe now. Walls are 4 wood for 2. Actions cost stamina and hunger — food, water and sleeping in a bed bring them back. There is a 24-hour clock with seasons, real day and night, and Dev Tools in Options with time control (1x/5x/100x/1000x/Pause).';
+const HOLLOWVALE_VERSION = 75;
+const RECENT_UPDATE = 'Wait is in the Bag tab — fast-forward 1 hour, 6 hours, or until morning. The world keeps living while you wait.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -335,6 +335,9 @@ class Game {
    * dev tools (Options). At 1x a tick is 1 game minute; at 100x a
    * tick is 100 game minutes, so day and night fly by. */
   private timeScale = 1;
+  /** True while a Wait is fast-forwarding the world — onTick skips
+   * player movement, so you stand still while time passes. */
+  private waiting = false;
 
   /** The current day (1-based). */
   get day(): number { return Math.floor(this.gameMinutes / Game.MINUTES_PER_DAY) + 1; }
@@ -886,6 +889,37 @@ class Game {
     else if (item === 'wall') ok = this.placeWallAt(x, y);
     if (ok) this.spendAction(2, 1);
     return ok;
+  }
+
+  /** Wait — fast-forward time. Advances the world by `minutes`
+   * (or until 06:00 tomorrow for 'morning') by running that many
+   * ticks, so the world keeps living while you wait: Eve and your
+   * kids wander, hunger and thirst drain, saplings grow. You stand
+   * still while waiting. Returns the minutes that passed. */
+  wait(minutes: number | 'morning'): number {
+    let mins: number;
+    if (minutes === 'morning') {
+      const mod = this.gameMinutes % Game.MINUTES_PER_DAY;
+      mins = mod < 360 ? 360 - mod : 360 + Game.MINUTES_PER_DAY - mod;
+    } else {
+      mins = minutes;
+    }
+    // Run the ticks at 1x so each tick is exactly 1 game minute,
+    // whatever speed the dev tools had set — then put it back.
+    // `waiting` makes onTick skip movement, so you stand still.
+    // Each onTick is a real tick: the clock's tick counter advances
+    // first (onTick's hunger/thirst/sapling/kid logic reads it), the
+    // same order the TickClock uses.
+    const prevScale = this.timeScale;
+    this.timeScale = 1;
+    this.waiting = true;
+    for (let i = 0; i < mins; i++) { this.clock.tick += 1; this.onTick(); }
+    this.waiting = false;
+    this.timeScale = prevScale;
+    this.updateHud();
+    this.updateReadout();
+    this.renderMenuTab();
+    return mins;
   }
 
   /** Sleep in a placed bed: your stamina comes back to full, you
@@ -2216,7 +2250,8 @@ class Game {
     set('bag', `<div class="bag-grid">${bagSlots}${emptySlots}</div>${bagAction}`
       + (this.items.length === 0
         ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
-        : `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap a slot to select it, or drag a slot onto a hand. Drag a hand back onto the bag to put it away.</div>`));
+        : `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap a slot to select it, or drag a slot onto a hand. Drag a hand back onto the bag to put it away.</div>`)
+      + `<div class="tab-row"><span>Wait — fast-forward time</span><span class="bag-equip"><button data-wait="60">1 hour</button> <button data-wait="360">6 hours</button> <button data-wait="morning">Until morning</button></span></div><div class="tab-note">The world keeps living while you wait — Eve and your kids wander, hunger and thirst drain, saplings grow. It is Day ${this.day}, ${this.timeString} (${this.season}).</div>`);
     // Equipment: the 8 slots (all empty for now) + the two hands,
     // each with its weight, and the equipped total.
     const slotLabel: Record<string, string> = {
@@ -2593,6 +2628,7 @@ class Game {
       timeScale: () => this.timeScale,
       setTimeScale: (s: number) => this.setTimeScale(s),
       sleepInBed: () => this.sleepInBed(),
+      wait: (m: number | 'morning') => this.wait(m),
       bagWeight: () => this.bagWeight(),
       carriedWeight: () => this.carriedWeight(),
       maxCarry: () => this.maxCarry(),
@@ -2892,6 +2928,14 @@ class Game {
       const craftBtn = (e.target as HTMLElement).closest('button[data-craft]') as HTMLButtonElement | null;
       if (craftBtn && craftBtn.dataset.craft) {
         if (this.craft(craftBtn.dataset.craft)) this.renderMenuTab();
+        return;
+      }
+      // Waiting: fast-forward time from the Bag tab. The world keeps
+      // living while you wait; renderMenuTab refreshes the time shown.
+      const waitBtn = (e.target as HTMLElement).closest('button[data-wait]') as HTMLButtonElement | null;
+      if (waitBtn && waitBtn.dataset.wait) {
+        const w = waitBtn.dataset.wait;
+        this.wait(w === 'morning' ? 'morning' : Number(w));
         return;
       }
       // Tapping a bag grid slot selects it (an action row appears
@@ -3410,7 +3454,8 @@ class Game {
     // more at higher time scales. (Paused time never reaches here:
     // frame() skips the clock entirely when timeScale is 0.)
     this.gameMinutes += this.timeScale;
-    const dir = this.input.dir;
+    // While waiting you stand still — the world moves, you don't.
+    const dir = this.waiting ? null : this.input.dir;
     this.steppedThisTick = false;
     let movedTiles = 0;
     if (dir) {
