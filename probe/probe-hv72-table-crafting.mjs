@@ -3,7 +3,7 @@
 // near a placed crafting table; the rest need the table to craft.
 // Proves: (1) the basic set is exactly those four; (2) away from a
 // table a bed will not craft but a wall will; (3) the Crafting tab
-// shows only the basic four away from a table; (4) placing a table
+// shows only the basic six away from a table; (4) placing a table
 // and standing by it unlocks the full list in the tab and lets a
 // bed craft; (5) walking away hides the table recipes again.
 import { chromium } from 'playwright-core';
@@ -48,8 +48,8 @@ const shownRecipes = () => page.evaluate(() =>
 // (1) The basic set is exactly walls, planks, sticks, and the table.
 const basic = await page.evaluate(() => window.__hv.basicRecipes());
 console.log('basic recipes:', JSON.stringify(basic));
-if (JSON.stringify([...basic].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle'])) {
-  fails.push(`basic crafting should be exactly wall/plank/stick/craftingTable/waterBottle, got ${JSON.stringify(basic)}`);
+if (JSON.stringify([...basic].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle', 'woodBowl'])) {
+  fails.push(`basic crafting should be exactly wall/plank/stick/craftingTable/waterBottle/woodBowl, got ${JSON.stringify(basic)}`);
 }
 
 // (2) Away from any table: a bed will not craft, but a wall will.
@@ -67,13 +67,13 @@ if (away.bedOk || away.bed !== 0) fails.push('a bed should not craft away from a
 if (away.bpOk) fails.push('a building blueprint should not craft away from a crafting table');
 if (!away.wallOk || away.wall < 2) fails.push('a wood wall should still craft anywhere (basic crafting)');
 
-// (3) The Crafting tab away from a table shows only the basic four.
+// (3) The Crafting tab away from a table shows only the basic six.
 await openCrafting();
 const shownAway = await shownRecipes();
 console.log('recipes shown away from a table:', JSON.stringify(shownAway));
 await closeMenu();
-if (JSON.stringify([...shownAway].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle'])) {
-  fails.push(`the Crafting tab away from a table should show only the basic five, got ${JSON.stringify(shownAway)}`);
+if (JSON.stringify([...shownAway].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle', 'woodBowl'])) {
+  fails.push(`the Crafting tab away from a table should show only the basic six, got ${JSON.stringify(shownAway)}`);
 }
 
 // (4) Place a crafting table and stand by it: the full list opens.
@@ -126,7 +126,7 @@ await openCrafting();
 const shownAwayAgain = await shownRecipes();
 await closeMenu();
 console.log('recipes shown after walking away:', JSON.stringify(shownAwayAgain));
-if (JSON.stringify([...shownAwayAgain].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle'])) {
+if (JSON.stringify([...shownAwayAgain].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle', 'woodBowl'])) {
   fails.push('walking away from the table should hide the table recipes again');
 }
 

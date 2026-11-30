@@ -218,26 +218,22 @@ function check(name, ok, detail) {
   }, tableAt);
   check('well places and drinks (+20 thirst)', well.crafted && well.placed && well.drank && well.thirst === 20, well);
 
-  // (8) Craft button: near a table it shows; tapping it opens the
-  // menu on the Crafting tab. (The player is by the table from the
-  // well test.)
-  const craftBtn = await page.evaluate(() => {
-    const btn = document.getElementById('craft-btn');
-    return { hidden: btn ? btn.hidden : null, nearTable: window.__hv.nearCraftingTable() };
+  // (8) The Craft button popup is gone (v87 user order) — but the
+  // full crafting list still opens through the menu's Crafting tab
+  // when you stand by a table.
+  const noCraftBtn = await page.evaluate(() => document.getElementById('craft-btn'));
+  check('no Craft button popup in the page', noCraftBtn === null, noCraftBtn !== null ? 'still there' : 'gone');
+  await page.evaluate(() => { document.querySelector('#hud')?.click(); });
+  await sleep(400);
+  await page.evaluate(() => { document.querySelector('#menu-tabs button[data-tab="crafting"]')?.click(); });
+  await sleep(300);
+  const fullList = await page.evaluate(() => {
+    const crafting = document.querySelector('#menu-tab-content > div[data-content="crafting"]');
+    return { rows: crafting ? crafting.querySelectorAll('.tab-row').length : 0, tab: window.__hv.menuTab() };
   });
-  check('Craft button shows near a table', !craftBtn.hidden && craftBtn.nearTable, craftBtn);
-  if (!craftBtn.hidden) {
-    await page.tap('#craft-btn');
-    await sleep(400);
-    const opened = await page.evaluate(() => {
-      const overlay = document.getElementById('overlay');
-      const crafting = document.querySelector('#menu-tab-content > div[data-content="crafting"]');
-      return { overlayOpen: overlay ? !overlay.hidden : null, craftingVisible: crafting ? !crafting.hidden : null, tab: window.__hv.menuTab() };
-    });
-    check('Craft button opens the menu on the Crafting tab', opened.overlayOpen && opened.craftingVisible && opened.tab === 'crafting', opened);
-    // Close the menu.
-    await page.evaluate(() => { const o = document.getElementById('overlay'); if (o) o.hidden = true; });
-  }
+  check('Crafting tab near a table still shows the full list', fullList.rows > 100 && fullList.tab === 'crafting', fullList);
+  // Close the menu.
+  await page.evaluate(() => { const o = document.getElementById('overlay'); if (o) o.hidden = true; });
 
   // (9) NPC autonomy: Eve crafts a scythe from carried materials,
   // makes a water bottle, and eats a mushroom when hungry.

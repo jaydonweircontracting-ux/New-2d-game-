@@ -18,7 +18,7 @@ export const SPAWN = { x: 32, y: 32 };
 const TREE_CLEAR_RADIUS = 5;
 
 /** Foot traffic: passes over one tile before it is fully dirt. */
-export const DIRT_WEAR_FULL = 10;
+export const DIRT_WEAR_FULL = 25;
 
 export interface Chunk {
   cx: number;
@@ -301,16 +301,19 @@ export class World {
     this.wear.set(k, Math.min((this.wear.get(k) ?? 0) + 1, 50));
   }
 
-  /** Regrowth: every worn tile loses one pass of wear — but the
-   * more walked-on a tile is, the slower it fades. A lightly worn
-   * tile (wear 1) fades on almost every pass; a well-worn path
-   * (wear 10) fades about half the time; a max-worn tile (wear
-   * 50) only about one pass in six. So a faint trail is gone in
-   * under a minute, a well-worn path in ~12, and a much-walked
-   * road in a few hours. Entries that reach 0 are dropped. */
+  /** Regrowth: every worn tile loses one pass of wear — but a
+   * real path holds. A faint trail (a couple of walks, wear 5 or
+   * less) fades at the old speed, so grass grows back over it in
+   * a minute or two. A worn path fades much slower the more it
+   * has been walked: at wear 25 a pass only fades about one time
+   * in eighteen, and a max-worn road (wear 50) about one time in
+   * sixty — so a much-walked road stays dark for hours, while a
+   * trail you only crossed twice is green again almost at once.
+   * Entries that reach 0 are dropped. */
   decayWear(): void {
     for (const [k, v] of this.wear) {
-      if (Math.random() >= 1 / (1 + v / 10)) continue;
+      const p = v <= 5 ? 1 / (1 + v / 10) : (1 / (1 + v / 10)) * (5 / v);
+      if (Math.random() >= p) continue;
       if (v <= 1) this.wear.delete(k);
       else this.wear.set(k, v - 1);
     }
@@ -334,7 +337,7 @@ export class World {
     const baseHue = biome === 'forest' ? 115 : biome === 'dry' ? 40 : biome === 'marsh' ? 140 : 108;
     const baseSat = biome === 'dry' ? 42 : 46;
     const lightShift = biome === 'forest' ? -8 : biome === 'dry' ? 6 : biome === 'marsh' ? -6 : 0;
-    const light = 42 + Math.floor(v * 8) - 4 + Math.round(2 * wearF) + lightShift; // 38..46, +2 dirt, biome shift
+    const light = 42 + Math.floor(v * 8) - 4 - Math.round(8 * wearF) + lightShift; // 38..46, -8 dark dirt, biome shift
     if (wearF <= 0) return `hsl(${baseHue}, ${baseSat}%, ${light}%)`;
     const hue = Math.round(baseHue - 78 * wearF);
     const sat = Math.round(baseSat - 6 * wearF);

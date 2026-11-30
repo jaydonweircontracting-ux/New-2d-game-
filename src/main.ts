@@ -62,6 +62,8 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   wheatSeed: { name: 'Wheat Seed', weight: 0.1 },
   wheat: { name: 'Wheat', weight: 0.5 },
   bread: { name: 'Bread', weight: 0.5, hunger: 25 },
+  woodBowl: { name: 'Wooden Bowl', weight: 0.3 },
+  mushroomSoup: { name: 'Mushroom Soup', weight: 0.5, hunger: 30 },
   goldenApple: { name: 'Golden Apple', weight: 0.5 },
   bed: { name: 'Bed', weight: 5 },
   sapling: { name: 'Sapling', weight: 0.5 },
@@ -119,12 +121,18 @@ const RECIPES: { id: string; name: string; needs: { id: string; count: number }[
   // sticks and 3 stone. A stone hoe tills grass into a dirt patch
   // for planting — 2 stone and 3 sticks. A wooden water bottle
   // holds river water to drink — 2 wood. Bread is baked at a
-  // crafting table — 3 wheat makes 1 loaf. A well is a stone-lined
+  // crafting table — 3 wheat makes 1 loaf. A wooden bowl is 1
+  // wood (basic — no table needed). Mushroom soup is cooked at a
+  // table — 1 mushroom in 1 wooden bowl — and restores 30 hunger,
+  // more than a raw mushroom's 10; the bowl comes back when you
+  // finish it. A well is a stone-lined
   // water source you place near home — 10 stone and 5 wood.
   { id: 'scythe', name: 'Scythe', needs: [{ id: 'stick', count: 3 }, { id: 'stone', count: 3 }], makes: { id: 'scythe', count: 1 } },
   { id: 'stoneHoe', name: 'Stone Hoe', needs: [{ id: 'stone', count: 2 }, { id: 'stick', count: 3 }], makes: { id: 'stoneHoe', count: 1 } },
   { id: 'waterBottle', name: 'Wooden Water Bottle', needs: [{ id: 'wood', count: 2 }], makes: { id: 'waterBottle', count: 1 } },
   { id: 'bread', name: 'Bread', needs: [{ id: 'wheat', count: 3 }], makes: { id: 'bread', count: 1 } },
+  { id: 'woodBowl', name: 'Wooden Bowl', needs: [{ id: 'wood', count: 1 }], makes: { id: 'woodBowl', count: 1 } },
+  { id: 'mushroomSoup', name: 'Mushroom Soup', needs: [{ id: 'mushroom', count: 1 }, { id: 'woodBowl', count: 1 }], makes: { id: 'mushroomSoup', count: 1 } },
   { id: 'waterWell', name: 'Well', needs: [{ id: 'stone', count: 10 }, { id: 'wood', count: 5 }], makes: { id: 'waterWell', count: 1 } },
 ];
 
@@ -151,7 +159,7 @@ for (const o of BUILDING_OBJECTS) {
 /** The recipes you can craft anywhere (basic crafting, always shown
  * in the menu). Everything else needs a crafting table nearby —
  * you cannot see or craft it until you stand at one. */
-const BASIC_RECIPES = new Set(['wall', 'plank', 'stick', 'craftingTable', 'waterBottle']);
+const BASIC_RECIPES = new Set(['wall', 'plank', 'stick', 'craftingTable', 'waterBottle', 'woodBowl']);
 
 interface SaveData {
   version: 1;
@@ -239,8 +247,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 86;
-const RECENT_UPDATE = 'The hammer takes furniture back down (tap a placed thing with it selected and it returns to your bag), tapping a table no longer hands out free berries, tapping the screen with food selected eats it, trees take longer to fell, planks are a floor anything can stand on, and recipe costs read clearly.';
+const HOLLOWVALE_VERSION = 87;
+const RECENT_UPDATE = 'Dirt paths take longer to form, turn dark, and stay for hours — faint trails still fade back to green fast. Mushrooms have a Pickup button, and you can cook mushroom soup in a wooden bowl (the bowl comes back). Hunger drains slower, and a full belly heals you, Minecraft-style. The Craft button popup is gone.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1779,7 +1787,7 @@ class Game {
    * what. */
   private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
-    if (this.clock.tick % 12 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
+    if (this.clock.tick % 30 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
     // Do not walk away mid-conversation. (The overlay's hidden flag
     // is the real indicator a panel is showing: hideOverlayPanel
@@ -1831,17 +1839,21 @@ class Game {
         }
       }
     }
-    // Hungry: eat what you are carrying first (a mushroom, a berry
-    // or bread — real food, never from thin air); otherwise go to
-    // the nearest mushroom or bush, whichever is closer, and eat
-    // there.
+    // Hungry: eat what you are carrying first — the best food you
+    // have (soup 30, bread 25, berry 15, mushroom 10), real food,
+    // never from thin air; otherwise go to the nearest mushroom or
+    // bush, whichever is closer, and eat there.
     if (npc.hunger < NPC_NEED_LOW && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'water' && npc.seekKind !== 'well') {
-      const food = npc.carried.find((s) => s.id === 'mushroom' || s.id === 'berry' || s.id === 'bread');
+      const food = npc.carried
+        .filter((s) => s.id === 'mushroomSoup' || s.id === 'bread' || s.id === 'berry' || s.id === 'mushroom')
+        .sort((a, b) => (Game.itemHunger(b.id) ?? 0) - (Game.itemHunger(a.id) ?? 0))[0];
       if (food) {
-        const gain = food.id === 'mushroom' ? 10 : food.id === 'berry' ? 15 : 25;
+        const gain = Game.itemHunger(food.id) ?? 0;
         npc.hunger = Math.min(100, npc.hunger + gain);
         food.count -= 1;
         if (food.count === 0) npc.carried = npc.carried.filter((s) => s.id !== food.id);
+        // Finishing a soup gives the bowl back, like yours does.
+        if (food.id === 'mushroomSoup') this.npcAddCarried(npc, 'woodBowl', 'Wooden Bowl', 1);
       } else {
         const mushroom = this.findNearestMushroom(npc.tile.x, npc.tile.y);
         const bush = this.findNearestBush(npc.tile.x, npc.tile.y);
@@ -1894,6 +1906,29 @@ class Game {
         wheat.count -= 3;
         if (wheat.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'wheat');
         this.npcAddCarried(npc, 'bread', 'Bread', 1);
+      }
+    }
+    // Making mushroom soup: an NPC carrying a mushroom and a wooden
+    // bowl who is standing near a crafting table cooks a bowl of
+    // soup (30 hunger — better than eating the mushroom raw). If
+    // they have a mushroom and spare wood but no bowl, they carve
+    // a bowl first, so they can cook with it.
+    {
+      const mush = npc.carried.find((s) => s.id === 'mushroom');
+      const bowl = npc.carried.find((s) => s.id === 'woodBowl');
+      const wood = npc.carried.find((s) => s.id === 'wood');
+      if (mush && !bowl && wood && wood.count >= 1) {
+        wood.count -= 1;
+        if (wood.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'wood');
+        this.npcAddCarried(npc, 'woodBowl', 'Wooden Bowl', 1);
+      }
+      const bowlNow = npc.carried.find((s) => s.id === 'woodBowl');
+      if (mush && bowlNow && this.nearCraftingTableAt(npc.tile.x, npc.tile.y)) {
+        mush.count -= 1;
+        if (mush.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'mushroom');
+        bowlNow.count -= 1;
+        if (bowlNow.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'woodBowl');
+        this.npcAddCarried(npc, 'mushroomSoup', 'Mushroom Soup', 1);
       }
     }
     // Farming on their own: an idle NPC (no assignment, no pressing
@@ -2348,9 +2383,20 @@ class Game {
       if (this.hands[hand]!.count <= 0) this.hands[hand] = null;
       this.renderHands();
     }
-    this.hunger = Math.min(100, this.hunger + Game.itemHunger(itemId));
+    // Food fills hunger first; whatever would overflow a full
+    // belly heals you instead — so eating at full hunger still
+    // helps, and you never waste a meal.
+    const gain = Game.itemHunger(itemId);
+    const room = 100 - this.hunger;
+    const toHunger = Math.min(room, gain);
+    const toHp = gain - toHunger;
+    this.hunger = Math.min(100, this.hunger + toHunger);
+    if (toHp > 0) this.hp = Math.min(this.maxHp, this.hp + toHp);
     // Food also restores a little stamina.
     this.stamina = Math.min(100, this.stamina + 5);
+    // Finishing a mushroom soup gives the wooden bowl back, so the
+    // bowl is a container you keep, not something you eat.
+    if (itemId === 'mushroomSoup') this.gainItem('woodBowl', ITEM_DEFS.woodBowl?.name ?? 'Wooden Bowl', 1);
     this.updateHud();
     return true;
   }
@@ -2557,15 +2603,17 @@ class Game {
     if (btn.hidden === near) btn.hidden = !near;
   }
 
-  /** The Craft button: it pops up while you are near a crafting
-   * table (within 2 tiles — the same range the full crafting menu
-   * opens at), so the full menu is one tap away. It hides while a
-   * menu or dialogue panel is open. */
-  private syncCraftButton(): void {
-    const btn = document.getElementById('craft-btn') as HTMLButtonElement | null;
+  /** The Mushroom pickup button: it pops up only while you are
+   * standing ON a wild mushroom tile. It hides while a menu or
+   * dialogue panel is open, so it never sits on top of a button.
+   * Tapping the mushroom itself also picks it up (within 2 tiles),
+   * with an empty hand or a full one — the mushroom goes into a
+   * hand first, then the bag. */
+  private syncMushroomPickupButton(): void {
+    const btn = document.getElementById('mushroom-pickup') as HTMLButtonElement | null;
     if (!btn) return;
     const overlayOpen = !(document.getElementById('overlay') as HTMLElement | null)?.hidden;
-    const near = !overlayOpen && this.nearCraftingTable();
+    const near = !overlayOpen && World.isMushroom(this.tile.x, this.tile.y);
     if (btn.hidden === near) btn.hidden = !near;
   }
 
@@ -3895,6 +3943,7 @@ class Game {
       isFlower: (x: number, y: number) => World.isFlower(x, y),
       flowerColor: (x: number, y: number) => World.flowerColor(x, y),
       wearAt: (x: number, y: number) => this.world.wearAt(x, y),
+      wearFraction: (x: number, y: number) => this.world.wearFraction(x, y),
       setWear: (x: number, y: number, n: number) => this.world.setWearAt(x, y, n),
       decayWear: () => this.world.decayWear(),
       mapView: () => ({ scale: this.mapScale, centerX: this.mapCenter.x, centerY: this.mapCenter.y }),
@@ -4263,21 +4312,12 @@ class Game {
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
-    document.getElementById('eve-talk')?.addEventListener('click', () => this.talkToEve());
-    // The Craft button opens the menu straight onto the Crafting
-    // tab — the full recipe list is there because you are standing
-    // by a table.
-    document.getElementById('craft-btn')?.addEventListener('click', () => {
-      this.showOverlayPanel('menu');
-      this.menuTab = 'crafting';
-      document.querySelectorAll<HTMLButtonElement>('#menu-tabs button').forEach((b) => {
-        b.classList.toggle('active', b.dataset.tab === 'crafting');
-      });
-      document.querySelectorAll<HTMLElement>('#menu-tab-content > div').forEach((d) => {
-        d.hidden = d.getAttribute('data-content') !== 'crafting';
-      });
-      this.renderMenuTab();
+    // The mushroom Pickup button: one tap picks the mushroom you
+    // are standing on into a hand (or the bag).
+    document.getElementById('mushroom-pickup')?.addEventListener('click', () => {
+      if (this.gatherMushroom(this.tile.x, this.tile.y)) this.syncMushroomPickupButton();
     });
+    document.getElementById('eve-talk')?.addEventListener('click', () => this.talkToEve());
     // Hand slots beside the D-pad: tapping one SELECTS that hand
     // for use — it highlights yellow and the item stays in the
     // slot (tapping never unequips it). A selected hand is the one
@@ -5188,11 +5228,25 @@ class Game {
     // Regrowth: every 60 ticks (36s) each worn tile loses one pass of
     // wear, so a path nobody walks slowly turns back to grass.
     if (this.clock.tick % WEAR_DECAY_TICKS === 0) this.world.decayWear();
-    // Hunger and thirst drain slowly: hunger -1 every 12 ticks
-    // (~7s), thirst -1 every 10 ticks (~6s). At 0 the body takes
-    // 1 damage per tick (starving / dehydrated), but HP stops at 1
-    // — there is no death yet, just a body that needs food and water.
-    if (this.clock.tick % 12 === 0) this.hunger = Math.max(0, this.hunger - 1);
+    // Hunger and thirst drain slowly: hunger -1 every 30 ticks
+    // (~18s) now, so the bar does not drop to 99 the moment you
+    // start walking — you have time to eat and heal. Thirst -1
+    // every 10 ticks (~6s). At 0 the body takes 1 damage per tick
+    // (starving / dehydrated), but HP stops at 1 — there is no
+    // death yet, just a body that needs food and water.
+    // A nearly-full belly mends you (Minecraft-style): at 90+
+    // hunger and missing HP you heal +1 every 15 ticks — but the
+    // bar drains faster (-1 every 10 ticks) while it is healing
+    // you, so staying full is how you heal, and it costs food.
+    // (The bar has to be nearly full, not exactly 100 — the
+    // healing itself eats hunger, so an exact-100 rule would stop
+    // the moment the first point drained.)
+    if (this.hunger >= 90 && this.hp < this.maxHp) {
+      if (this.clock.tick % 15 === 0) { this.hp = Math.min(this.maxHp, this.hp + 1); this.updateHud(); }
+      if (this.clock.tick % 10 === 0) this.hunger = Math.max(0, this.hunger - 1);
+    } else if (this.clock.tick % 30 === 0) {
+      this.hunger = Math.max(0, this.hunger - 1);
+    }
     if (this.clock.tick % 10 === 0) this.thirst = Math.max(0, this.thirst - 1);
     if ((this.hunger <= 0 || this.thirst <= 0) && this.hp > 1) {
       this.hp = Math.max(1, this.hp - 1);
@@ -5213,8 +5267,10 @@ class Game {
     if (this.clock.tick % 60 === 0) this.npcReproduce();
     // The golden apple does NOT auto-pickup: walking onto its tile
     // only shows the Pickup button (and tapping the apple picks it
-    // up).
+    // up). The same for a wild mushroom — standing on one shows
+    // its Pickup button.
     this.syncApplePickupButton();
+    this.syncMushroomPickupButton();
     // Readout updates every tick so the tick number never goes stale
     // while the player stands still or is blocked at an edge.
     this.updateReadout();
@@ -5714,12 +5770,12 @@ class Game {
     }
 
     this.drawMinimap();
-    // The Pickup, Talk and Craft buttons follow your position every
-    // frame (so they appear the moment you step or teleport into
-    // range).
+    // The Pickup, Mushroom pickup and Talk buttons follow your
+    // position every frame (so they appear the moment you step or
+    // teleport into range).
     this.syncApplePickupButton();
+    this.syncMushroomPickupButton();
     this.syncEveTalkButton();
-    this.syncCraftButton();
   }
 
   /** Eve — a blocky companion with long golden hair and a rose dress,

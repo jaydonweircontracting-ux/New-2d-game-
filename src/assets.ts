@@ -169,6 +169,8 @@ export const ITEM_ICON_SRC: Record<string, string> = {
   wheatSeed: 'assets/tools/wheat-seed.png',
   wheat: 'assets/tools/wheat.png',
   bread: `${BASE}icons-50/16px/food-bread.png`,
+  woodBowl: 'assets/tools/wood-bowl.png',
+  mushroomSoup: 'assets/tools/mushroom-soup.png',
   scythe: 'assets/tools/scythe.png',
   stoneHoe: 'assets/tools/stone-hoe.png',
   waterBottle: `${BASE}icons-50/16px/potion-empty.png`,
