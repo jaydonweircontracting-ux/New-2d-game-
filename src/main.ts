@@ -247,8 +247,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 88;
-const RECENT_UPDATE = 'Chopping works again after crafting a table, and the game runs at ~60fps — the minimap and the water no longer get recomputed every frame, and Eve walks at the same speed no matter how fast you run the clock.';
+const HOLLOWVALE_VERSION = 89;
+const RECENT_UPDATE = 'Stamina comes back on its own now — rest about 30 seconds and you are full again, so you can never get stuck unable to chop a tree.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -5262,6 +5262,16 @@ class Game {
       if (this.clock.tick % 10 === 0) this.hunger = Math.max(0, this.hunger - 1);
     } else if (this.clock.tick % 30 === 0) {
       this.hunger = Math.max(0, this.hunger - 1);
+    }
+    // Stamina comes back on its own (+2 a tick, so empty to full
+    // in about 30 seconds of rest). Without this, chopping trees
+    // bare-handed spends 30 stamina a tree and you are exhausted
+    // after three — then nothing (chop, mine, craft) works and
+    // there is no way back except food you may not have. Resting
+    // is always a way back now; food and sleep are still faster.
+    if (this.stamina < 100) {
+      this.stamina = Math.min(100, this.stamina + 2);
+      this.updateHud();
     }
     if (this.clock.tick % 10 === 0) this.thirst = Math.max(0, this.thirst - 1);
     if ((this.hunger <= 0 || this.thirst <= 0) && this.hp > 1) {
