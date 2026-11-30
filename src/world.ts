@@ -173,12 +173,13 @@ export class World {
     return World.boulderHp.get(tx + ',' + ty) ?? World.BOULDER_HP;
   }
 
-  /** Mine the boulder at (tx, ty): lose 1 HP. Returns true if a
-   * boulder was there to mine. The caller hands out the stone. */
-  static mineBoulder(tx: number, ty: number): boolean {
+  /** Mine the boulder at (tx, ty): lose `dmg` HP (1 by default, 2
+   * with a pickaxe). Returns true if a boulder was there to mine.
+   * The caller hands out the stone. */
+  static mineBoulder(tx: number, ty: number, dmg = 1): boolean {
     if (!World.isBoulder(tx, ty)) return false;
     const key = tx + ',' + ty;
-    const hp = World.boulderHpAt(tx, ty) - 1;
+    const hp = World.boulderHpAt(tx, ty) - dmg;
     World.boulderHp.set(key, hp);
     return true;
   }

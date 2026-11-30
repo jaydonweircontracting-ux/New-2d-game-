@@ -114,7 +114,7 @@ interface SaveData {
     skills: { name: string; level: number; xp: number }[];
     items: ItemStack[];
     hands: { left: ItemStack | null; right: ItemStack | null };
-    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null };
+    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | null };
     goldenAppleTaken: boolean;
     hunger: number;
     thirst: number;
@@ -135,7 +135,7 @@ interface SaveData {
   placedChests: { x: number; y: number; items: { id: string; name: string; count: number }[] }[];
   placedWalls: [number, number][];
   boulders: [string, number][];
-  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null }[];
+  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | null }[];
 }
 
 /** The build shown in the menu (top right), and the one-line note
@@ -159,8 +159,8 @@ function toolIcon(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 75;
-const RECENT_UPDATE = 'Wait is in the Bag tab — fast-forward 1 hour, 6 hours, or until morning. The world keeps living while you wait.';
+const HOLLOWVALE_VERSION = 76;
+const RECENT_UPDATE = 'Eve only holds a tool you actually gave her — no more phantom axe. Give her a Wood Axe or Pickaxe from her dialogue and she holds it and works twice as fast.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -228,6 +228,12 @@ interface Kid {
    * stone). They deposit it in a chest when they get near their
    * weight limit, or when you stop their work. */
   carried: ItemStack[];
+  /** The tool they actually carry ('woodAxe' or 'woodPickaxe', or
+   * null). This is what they visibly hold — never a tool they do
+   * not have. You give it to them from your own inventory, and you
+   * can take it back. With an axe they chop twice as fast; with a
+   * pickaxe they mine twice as fast. */
+  tool: 'woodAxe' | 'woodPickaxe' | null;
 }
 
 /** Ticks per growth stage (600 ticks = 360s = 6 real minutes at
@@ -435,10 +441,10 @@ class Game {
   private selectedBagItem: string | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[] } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | null } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
-    hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null, carried: [],
+    hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null, carried: [], tool: null,
   };
   /** Eve's lines when you talk to her — she cycles through them. */
   private eveLine = 0;
@@ -1019,7 +1025,7 @@ class Game {
       prevTile: { ...tile }, lastRenderTile: { ...tile },
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
-      work: null, workTarget: null, carried: [],
+      work: null, workTarget: null, carried: [], tool: null,
     };
     this.kids.push(kid);
     this.npcs.push({
@@ -1206,7 +1212,7 @@ class Game {
    * until their energy recovers. Thirst comes first, then hunger,
    * then rest — and an exhausted NPC (energy 0) rests no matter
    * what. */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[] }, self: 'eve' | 'kid'): void {
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | null }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
     if (this.clock.tick % 12 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
@@ -1323,9 +1329,11 @@ class Game {
         } else if (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y) {
           // Arrived at the work spot: work it.
           if (npc.work === 'wood') {
-            // One chop per tick; the tree falls on the third, and
-            // the wood goes into what they carry.
-            if (World.chopTree(npc.workTarget.x, npc.workTarget.y)) {
+            // One chop per tick; the tree falls on the third — or on
+            // the second, if they hold an axe you gave them (2 damage
+            // a chop, like yours). The wood goes into what they carry.
+            const dmg = npc.tool === 'woodAxe' ? 2 : 1;
+            if (World.chopTree(npc.workTarget.x, npc.workTarget.y, dmg)) {
               if (World.treeHpAt(npc.workTarget.x, npc.workTarget.y) <= 0) {
                 this.npcGather(npc, 'wood', 'Wood', 1);
                 npc.workTarget = null;
@@ -1337,9 +1345,11 @@ class Game {
               npc.wanderTarget = null;
             }
           } else if (npc.work === 'stone') {
-            // One hit per tick; the boulder breaks on the third,
-            // and the stone goes into what they carry.
-            if (World.mineBoulder(npc.workTarget.x, npc.workTarget.y)) {
+            // One hit per tick; the boulder breaks on the third — or
+            // on the second, if they hold a pickaxe you gave them
+            // (2 damage a hit). The stone goes into what they carry.
+            const dmg = npc.tool === 'woodPickaxe' ? 2 : 1;
+            if (World.mineBoulder(npc.workTarget.x, npc.workTarget.y, dmg)) {
               if (World.boulderHpAt(npc.workTarget.x, npc.workTarget.y) <= 0) {
                 this.npcGather(npc, 'stone', 'Stone', 1);
                 npc.workTarget = null;
@@ -1926,6 +1936,61 @@ class Game {
     return true;
   }
 
+  /** Give a wooden tool to Eve or your child. The tool comes out of
+   * your own inventory (bag first, then hands) and becomes theirs —
+   * they visibly hold it from then on, and they work twice as fast
+   * with it (an axe fells a tree in 2 chops, a pickaxe breaks a
+   * boulder in 2 hits). If they already hold a tool, it comes back
+   * to you first. Returns false if you do not have that tool. */
+  giveTool(who: 'eve' | 'kid', tool: 'woodAxe' | 'woodPickaxe'): boolean {
+    const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
+    if (!npc) return false;
+    if (this.countOf(tool) < 1) return false;
+    // Take the new tool out of your inventory.
+    this.takeItem(tool, 1);
+    // Hand back whatever they were holding.
+    if (npc.tool) this.gainItem(npc.tool, ITEM_DEFS[npc.tool]?.name ?? npc.tool, 1);
+    npc.tool = tool;
+    this.syncWorkButtons();
+    return true;
+  }
+
+  /** Take a tool back from Eve or your child. It goes into your
+   * inventory and they stop holding it. Returns false if they hold
+   * nothing. */
+  takeTool(who: 'eve' | 'kid'): boolean {
+    const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
+    if (!npc || !npc.tool) return false;
+    this.gainItem(npc.tool, ITEM_DEFS[npc.tool]?.name ?? npc.tool, 1);
+    npc.tool = null;
+    this.syncWorkButtons();
+    return true;
+  }
+
+  /** Remove `n` of an item from your inventory (bag first, then
+   * hands). Returns false if you do not have enough. */
+  private takeItem(id: string, n: number): boolean {
+    if (this.countOf(id) < n) return false;
+    let left = n;
+    const bag = this.items.find((s) => s.id === id);
+    if (bag) {
+      const take = Math.min(bag.count, left);
+      bag.count -= take; left -= take;
+      if (bag.count === 0) this.items = this.items.filter((s) => s !== bag);
+    }
+    for (const hand of ['left', 'right'] as const) {
+      if (left === 0) break;
+      const h = this.hands[hand];
+      if (h?.id === id) {
+        const take = Math.min(h.count, left);
+        h.count -= take; left -= take;
+        if (h.count === 0) this.hands[hand] = null;
+      }
+    }
+    this.renderHands();
+    return left === 0;
+  }
+
   /** Refresh the work buttons and status lines in both dialogue
    * panels, plus your child's growth line. The Stop button only
    * shows while that NPC has work assigned. */
@@ -1940,10 +2005,20 @@ class Game {
     };
     setTextById('eve-work-text', this.npcWorkText(this.eve));
     setHidden('eve-work-stop', !this.eve.work);
+    // Tools: what Eve holds, and which of yours you can give her.
+    // A tool is only shown (and only works) once it is really hers.
+    setTextById('eve-tool-text', this.npcToolText(this.eve, 'She'));
+    setHidden('eve-give-axe', this.eve.tool === 'woodAxe' || this.countOf('woodAxe') < 1);
+    setHidden('eve-give-pickaxe', this.eve.tool === 'woodPickaxe' || this.countOf('woodPickaxe') < 1);
+    setHidden('eve-take-tool', !this.eve.tool);
     const kid = this.activeKid ?? this.kids[0];
     if (kid) {
       setTextById('kid-work-text', this.npcWorkText(kid));
       setHidden('kid-work-stop', !kid.work);
+      setTextById('kid-tool-text', this.npcToolText(kid, 'They'));
+      setHidden('kid-give-axe', kid.tool === 'woodAxe' || this.countOf('woodAxe') < 1);
+      setHidden('kid-give-pickaxe', kid.tool === 'woodPickaxe' || this.countOf('woodPickaxe') < 1);
+      setHidden('kid-take-tool', !kid.tool);
       // Growth: which stage they are in, and how far through it.
       const stage = this.kidStage(kid) ?? 'Child';
       const age = this.clock.tick - kid.bornTick;
@@ -1954,6 +2029,15 @@ class Game {
         setTextById('kid-growth-text', `Growth: ${stage} — ${pct}% to ${next}.`);
       }
     }
+  }
+
+  /** What an NPC holds, in words: "She holds a Wood Axe." or
+   * "They hold no tool." */
+  private npcToolText(npc: { tool: 'woodAxe' | 'woodPickaxe' | null }, pronoun: 'She' | 'They'): string {
+    if (!npc.tool) return `${pronoun} hold${pronoun === 'She' ? 's' : ''} no tool.`;
+    const name = npc.tool === 'woodAxe' ? 'a Wood Axe' : 'a Wood Pickaxe';
+    const verb = npc.tool === 'woodAxe' ? 'chops twice as fast' : 'mines twice as fast';
+    return `${pronoun} hold${pronoun === 'She' ? 's' : ''} ${name} — ${pronoun === 'She' ? 'she' : 'they'} ${verb}.`;
   }
 
   /** Place Eve beside the player: the nearest walkable tile next to
@@ -2158,7 +2242,7 @@ class Game {
           left: this.hands.left ? { ...this.hands.left } : null,
           right: this.hands.right ? { ...this.hands.right } : null,
         },
-        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor, hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy, work: this.eve.work },
+        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor, hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy, work: this.eve.work, tool: this.eve.tool },
         goldenAppleTaken: this.goldenAppleTaken,
         hunger: this.hunger,
         thirst: this.thirst,
@@ -2179,7 +2263,7 @@ class Game {
       placedChests: this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
       placedWalls: this.placedWalls.map((w) => [w.x, w.y] as [number, number]),
       boulders: World.boulderHpEntries(),
-      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work })),
+      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool })),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -2388,6 +2472,7 @@ class Game {
         this.eve.energy = typeof p.eve.energy === 'number' ? p.eve.energy : 100;
         this.eve.seekKind = null;
         this.eve.work = p.eve.work === 'wood' || p.eve.work === 'berries' || p.eve.work === 'stone' ? p.eve.work : null;
+        this.eve.tool = p.eve.tool === 'woodAxe' || p.eve.tool === 'woodPickaxe' ? p.eve.tool : null;
         this.eve.workTarget = null;
         this.eve.carried = [];
       } else {
@@ -2418,6 +2503,7 @@ class Game {
       const kidRows = Array.isArray(save.kids) ? save.kids : oldKid ? [{
         name: oldKid.name, gender: 'female' as const, tile: oldKid.tile, bornTick: oldKid.bornTick,
         hunger: oldKid.hunger, thirst: oldKid.thirst, energy: oldKid.energy, work: oldKid.work,
+        tool: null as 'woodAxe' | 'woodPickaxe' | null,
       }] : [];
       this.kids = kidRows.map((sk) => ({
         name: sk.name, gender: sk.gender === 'male' ? 'male' as const : 'female' as const,
@@ -2428,6 +2514,7 @@ class Game {
         energy: sk.energy ?? 100, seekKind: null,
         work: sk.work === 'wood' || sk.work === 'berries' || sk.work === 'stone' ? sk.work : null,
         workTarget: null, carried: [],
+        tool: sk.tool === 'woodAxe' || sk.tool === 'woodPickaxe' ? sk.tool : null,
       }));
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
@@ -2673,6 +2760,11 @@ class Game {
       kidWork: () => (this.kids[0] ? this.kids[0].work : null),
       assignWork: (who: 'eve' | 'kid', work: 'wood' | 'berries' | 'stone') => this.assignWork(who, work),
       stopWork: (who: 'eve' | 'kid') => this.stopWork(who),
+      // The tool an NPC actually carries — null until you give them one.
+      eveTool: () => this.eve.tool,
+      kidTool: () => (this.activeKid ?? this.kids[0])?.tool ?? null,
+      giveTool: (who: 'eve' | 'kid', tool: 'woodAxe' | 'woodPickaxe') => this.giveTool(who, tool),
+      takeTool: (who: 'eve' | 'kid') => this.takeTool(who),
       placedChests: () => this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
       isPlacedChest: (x: number, y: number) => this.isPlacedChest(x, y),
       canPlaceChestAt: (x: number, y: number) => this.canPlaceChestAt(x, y),
@@ -2836,12 +2928,20 @@ class Game {
     document.getElementById('eve-work-berries')?.addEventListener('click', () => this.assignWork('eve', 'berries'));
     document.getElementById('eve-work-stone')?.addEventListener('click', () => this.assignWork('eve', 'stone'));
     document.getElementById('eve-work-stop')?.addEventListener('click', () => this.stopWork('eve'));
+    // Give Eve a tool — she only holds (and shows) one you gave her.
+    document.getElementById('eve-give-axe')?.addEventListener('click', () => this.giveTool('eve', 'woodAxe'));
+    document.getElementById('eve-give-pickaxe')?.addEventListener('click', () => this.giveTool('eve', 'woodPickaxe'));
+    document.getElementById('eve-take-tool')?.addEventListener('click', () => this.takeTool('eve'));
     document.getElementById('kid-close')?.addEventListener('click', () => { this.activeKid = null; hideOverlay(); });
     document.getElementById('kid-berry')?.addEventListener('click', () => this.giveBerryToKid());
     document.getElementById('kid-work-wood')?.addEventListener('click', () => this.assignWork('kid', 'wood'));
     document.getElementById('kid-work-berries')?.addEventListener('click', () => this.assignWork('kid', 'berries'));
     document.getElementById('kid-work-stone')?.addEventListener('click', () => this.assignWork('kid', 'stone'));
     document.getElementById('kid-work-stop')?.addEventListener('click', () => this.stopWork('kid'));
+    // Give your child a tool — they only hold (and show) one you gave them.
+    document.getElementById('kid-give-axe')?.addEventListener('click', () => this.giveTool('kid', 'woodAxe'));
+    document.getElementById('kid-give-pickaxe')?.addEventListener('click', () => this.giveTool('kid', 'woodPickaxe'));
+    document.getElementById('kid-take-tool')?.addEventListener('click', () => this.takeTool('kid'));
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
@@ -3785,12 +3885,13 @@ class Game {
    * face the last direction she walked, like you do. Idle: a gentle
    * bob. Walking: she glides between tiles. Talking: she waves
    * (her right arm raises for 1.5s). */
-  /** The tool an NPC holds while working: an axe for chopping wood,
-   * a pickaxe for mining stone. Nothing for other work. */
-  private npcWorkTool(npc: { work: 'wood' | 'berries' | 'stone' | null }): string | null {
-    if (npc.work === 'wood') return 'woodAxe';
-    if (npc.work === 'stone') return 'woodPickaxe';
-    return null;
+  /** The tool an NPC visibly holds: the one they actually carry.
+   * Never a tool they do not have — Eve shows an axe only once you
+   * have given her one. (The old version returned a tool from the
+   * work assignment, so she looked like she owned an axe she had
+   * never been given.) */
+  private npcWorkTool(npc: { tool: 'woodAxe' | 'woodPickaxe' | null }): string | null {
+    return npc.tool;
   }
 
   private drawEve(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
