@@ -45,12 +45,21 @@ export class World {
     World.pickedMushrooms.clear();
     // ...and any grass tufts cut with a scythe.
     World.cutTufts.clear();
+    // ...and the water cache (it is seed-derived).
+    World.waterCache.clear();
   }
 
   /** Chopped trees: remaining HP per tree tile, keyed "tx,ty".
    * A tree starts at 3 HP; each chop takes 1 and gives 1 wood.
    * At 0 the tree has fallen (isTree is false) and stays down. */
   static treeHp = new Map<string, number>();
+  /** Water per tile, keyed "tx,ty": ocean, river and tributary are
+   * pure functions of the seed and the coords — the water never
+   * moves — so the answer is cached the first time a tile is
+   * asked about. isWater is the render loop's hottest call (it
+   * runs isTributary's sines for every visible tile, every frame);
+   * the cache takes it from ~15 sine calls to a Map lookup. */
+  static waterCache = new Map<string, boolean>();
   /** Boulders mined away, by tile — mirrors treeHp. A boulder has
    * BOULDER_HP hits; at 0 it is gone and gives 1 stone. */
   static boulderHp = new Map<string, number>();
@@ -466,7 +475,12 @@ export class World {
 
   /** Any water: ocean, river or tributary. */
   static isWater(tx: number, ty: number): boolean {
-    return World.isOcean(tx, ty) || World.isRiver(tx, ty) || World.isTributary(tx, ty);
+    const key = tx + ',' + ty;
+    const cached = World.waterCache.get(key);
+    if (cached !== undefined) return cached;
+    const w = World.isOcean(tx, ty) || World.isRiver(tx, ty) || World.isTributary(tx, ty);
+    World.waterCache.set(key, w);
+    return w;
   }
 
   /**

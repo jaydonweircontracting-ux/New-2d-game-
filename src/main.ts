@@ -247,8 +247,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 87;
-const RECENT_UPDATE = 'Dirt paths take longer to form, turn dark, and stay for hours — faint trails still fade back to green fast. Mushrooms have a Pickup button, and you can cook mushroom soup in a wooden bowl (the bowl comes back). Hunger drains slower, and a full belly heals you, Minecraft-style. The Craft button popup is gone.';
+const HOLLOWVALE_VERSION = 88;
+const RECENT_UPDATE = 'Chopping works again after crafting a table, and the game runs at ~60fps — the minimap and the water no longer get recomputed every frame, and Eve walks at the same speed no matter how fast you run the clock.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -4455,7 +4455,16 @@ class Game {
       };
     };
     this.canvas.addEventListener('pointerdown', (e) => {
-      const held = this.heldPlaceableHand();
+      // Hold-to-place only when a placeable hand is SELECTED.
+      // Merely carrying a table (or bed, or plank) in a hand must
+      // NOT turn every press-and-hold on a tree into a failed
+      // placement that swallows the chop — that is how crafting a
+      // table took away your ability to cut trees by hand: the
+      // hold timer fired, the placement failed on the tree tile,
+      // and the tap returned early without ever chopping.
+      const sel = this.selectedHand ? this.hands[this.selectedHand] : null;
+      const held = sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank' || sel.id === 'chest' || sel.id === 'wall' || sel.id === 'waterWell' || isBlueprintId(sel.id))
+        ? { hand: this.selectedHand, item: sel.id } : null;
       if (held) {
         this.placeTarget = tileAt(e);
         this.placeHoldTimer = window.setTimeout(() => {
@@ -4861,29 +4870,36 @@ class Game {
     if (!this.showMinimap) return;
     const x0 = this.tile.x - MINIMAP_TILES / 2;
     const y0 = this.tile.y - MINIMAP_TILES / 2;
-    this.minimapOrigin = { x: x0, y: y0 };
-    const g = this.minimapGrass.getContext('2d');
-    if (g) {
-      for (let ty = y0; ty < y0 + MINIMAP_TILES; ty++) {
-        for (let tx = x0; tx < x0 + MINIMAP_TILES; tx++) {
-          if (World.isWater(tx, ty)) {
-            g.fillStyle = '#2a5aaa';
-          } else if (World.isTree(tx, ty)) {
-            // Forests read as dark patches on the minimap.
-            g.fillStyle = 'hsl(122, 45%, 26%)';
-          } else if (World.isBoulder(tx, ty)) {
-            g.fillStyle = 'hsl(0, 0%, 45%)';
-          } else if (World.isRock(tx, ty)) {
-            g.fillStyle = 'hsl(0, 0%, 60%)';
-          } else if (World.isBush(tx, ty)) {
-            g.fillStyle = 'hsl(115, 42%, 32%)';
-          } else {
-            // Grass blended toward dirt where foot traffic wore it.
-            // (Wild flowers are not drawn on the minimap — they
-            // read as grass, so the map stays clean.)
-            g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
+    // The grass layer is re-painted only when the window's tile
+    // origin moves (a step) — not every frame. Repainting 1024
+    // tiles every frame was the frame-rate killer (28fps); the
+    // dots and markers below are cheap and still draw every
+    // frame, so the player and Eve glide smoothly on the map.
+    if (this.minimapOrigin.x !== x0 || this.minimapOrigin.y !== y0) {
+      this.minimapOrigin = { x: x0, y: y0 };
+      const g = this.minimapGrass.getContext('2d');
+      if (g) {
+        for (let ty = y0; ty < y0 + MINIMAP_TILES; ty++) {
+          for (let tx = x0; tx < x0 + MINIMAP_TILES; tx++) {
+            if (World.isWater(tx, ty)) {
+              g.fillStyle = '#2a5aaa';
+            } else if (World.isTree(tx, ty)) {
+              // Forests read as dark patches on the minimap.
+              g.fillStyle = 'hsl(122, 45%, 26%)';
+            } else if (World.isBoulder(tx, ty)) {
+              g.fillStyle = 'hsl(0, 0%, 45%)';
+            } else if (World.isRock(tx, ty)) {
+              g.fillStyle = 'hsl(0, 0%, 60%)';
+            } else if (World.isBush(tx, ty)) {
+              g.fillStyle = 'hsl(115, 42%, 32%)';
+            } else {
+              // Grass blended toward dirt where foot traffic wore it.
+              // (Wild flowers are not drawn on the minimap — they
+              // read as grass, so the map stays clean.)
+              g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
+            }
+            g.fillRect((tx - x0) * MINIMAP_SCALE, (ty - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
           }
-          g.fillRect((tx - x0) * MINIMAP_SCALE, (ty - y0) * MINIMAP_SCALE, MINIMAP_SCALE, MINIMAP_SCALE);
         }
       }
     }
