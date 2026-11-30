@@ -1,7 +1,7 @@
 // Hollowvale v72 probe — 390x844, ?testmode=1 (seed 0).
 // Wood walls: craftable, a different colour from the plank
 // floor, with collision, and placeable.
-// Proves: (1) a wall crafts from 1 wood and lands in the bag;
+// Proves: (1) a wall crafts from 4 wood and makes 2 walls;
 // (2) it places from a hand onto a free tile; (3) it blocks the
 // player (walk into it, you stop on the tile next to it); (4)
 // it is a different colour from the plank floor, in the world
@@ -56,14 +56,14 @@ const spot = await page.evaluate(() => {
 if (!spot) { fails.push('no free tile near spawn to place a wall on'); await browser.close(); console.log('PROBE FAIL: ' + fails.join(' ; ')); process.exit(1); }
 console.log('wall spot:', JSON.stringify(spot));
 
-// (1) Craft a wall from 1 wood.
+// (1) Craft walls from 4 wood (makes 2).
 const crafted = await page.evaluate(() => {
-  window.__hv.giveItem('wood', 1);
+  window.__hv.giveItem('wood', 4);
   const ok = window.__hv.craft('wall');
-  return { ok, count: window.__hv.countOf('wall') };
+  return { ok, count: window.__hv.countOf('wall'), wood: window.__hv.countOf('wood') };
 });
 console.log('crafted wall:', JSON.stringify(crafted));
-if (!crafted.ok || crafted.count !== 1) fails.push('crafting a wall should take 1 wood and make 1 wall, got ' + JSON.stringify(crafted));
+if (!crafted.ok || crafted.count !== 2 || crafted.wood !== 0) fails.push('crafting a wall should take 4 wood and make 2 walls, got ' + JSON.stringify(crafted));
 
 // (2) Place it from a hand onto the free tile.
 const placed = await page.evaluate((spot) => {
@@ -92,10 +92,14 @@ if (after.y !== spot.y - 1) fails.push('walking south into the wall should leave
 // tile and a plank tile on the main canvas, and the minimap.
 const colours = await page.evaluate(async (spot) => {
   const sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
-  // Lay a plank next to the wall for comparison.
+  // Lay a plank next to the wall for comparison. (v74: the wall
+  // recipe makes 2 walls, so the left hand still holds one after
+  // placing — clear it, since the placeable hand is picked
+  // left-first, and the plank lands in the right hand.)
   window.__hv.giveItem('wood', 1);
   window.__hv.craft('plank');
-  window.__hv.equipHand('left', 'plank');
+  window.__hv.unequipHand('left');
+  window.__hv.equipHand('right', 'plank');
   const plankSpot = { x: spot.x + 1, y: spot.y };
   const plankOk = window.__hv.canPlacePlankAt(plankSpot.x, plankSpot.y) ? window.__hv.placePlankAt(plankSpot.x, plankSpot.y) : false;
   // Stand so both tiles are on screen, then read the canvas.

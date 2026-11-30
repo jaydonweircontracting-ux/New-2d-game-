@@ -82,9 +82,9 @@ const RECIPES: { id: string; name: string; needs: { id: string; count: number }[
   { id: 'plank', name: 'Wood Plank', needs: [{ id: 'wood', count: 1 }], makes: { id: 'plank', count: 4 } },
   // A chest stores what you and your workers gather — 8 wood.
   { id: 'chest', name: 'Chest', needs: [{ id: 'wood', count: 8 }], makes: { id: 'chest', count: 1 } },
-  // A wood wall is a placeable barrier — 1 wood makes 1 wall. It
+  // A wood wall is a placeable barrier — 4 wood makes 2 walls. It
   // blocks movement (unlike the plank floor) so you can build rooms.
-  { id: 'wall', name: 'Wood Wall', needs: [{ id: 'wood', count: 1 }], makes: { id: 'wall', count: 1 } },
+  { id: 'wall', name: 'Wood Wall', needs: [{ id: 'wood', count: 4 }], makes: { id: 'wall', count: 2 } },
   // Sticks come from logs — 1 wood makes 2 sticks. Tools need wood
   // and sticks: axe 4 wood + 2 sticks, sword 3 wood + 1 stick,
   // pickaxe 3 wood + 2 sticks, hammer 2 wood + 3 sticks.
@@ -99,6 +99,8 @@ interface SaveData {
   version: 1;
   seed: number;
   tick: number;
+  gameMinutes: number;
+  timeScale: number;
   player: {
     name: string;
     tile: Vec;
@@ -116,6 +118,7 @@ interface SaveData {
     goldenAppleTaken: boolean;
     hunger: number;
     thirst: number;
+    stamina: number;
     equipment: Record<string, string | null>;
     runMode: boolean;
     showMinimap: boolean;
@@ -156,8 +159,8 @@ function toolIcon(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 73;
-const RECENT_UPDATE = 'Sticks and wooden tools are in — craft sticks from wood, then an axe (4 wood + 2 sticks), sword (3 + 1), pickaxe (3 + 2) or hammer (2 wood + 3 sticks). The axe fells a tree in 2 hits. Eve can have more than one child now.';
+const HOLLOWVALE_VERSION = 74;
+const RECENT_UPDATE = 'Stone needs a wooden pickaxe now. Walls are 4 wood for 2. Actions cost stamina and hunger — food, water and sleeping in a bed bring them back. There is a 24-hour clock with seasons, real day and night, and Dev Tools in Options with time control (1x/5x/100x/1000x/Pause).';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -312,6 +315,69 @@ class Game {
    * slowly as the ticks pass; at 0 the body starts taking damage. */
   private hunger = 100;
   private thirst = 100;
+  /** Stamina (0-100). Actions cost it — chopping and mining take 5,
+   * crafting and placing take 2 — and each action also costs a
+   * little hunger. When stamina is too low for an action, the
+   * action does not happen. It comes back from food, water, and
+   * sleeping in a bed. */
+  private stamina = 100;
+
+  /** The 24-hour clock. `gameMinutes` counts minutes since Day 1,
+   * 06:00 (morning). 1 tick = 1 game minute at 1x speed; the time
+   * scale multiplies it. A day is 1440 minutes, a season is 30
+   * days, and the four seasons cycle Spring, Summer, Autumn,
+   * Winter. */
+  private gameMinutes = 360;
+  private static readonly MINUTES_PER_DAY = 1440;
+  private static readonly SEASON_DAYS = 30;
+  private static readonly SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'] as const;
+  /** Time speed: 1, 5, 100, 1000 — or 0 for paused. Set from the
+   * dev tools (Options). At 1x a tick is 1 game minute; at 100x a
+   * tick is 100 game minutes, so day and night fly by. */
+  private timeScale = 1;
+
+  /** The current day (1-based). */
+  get day(): number { return Math.floor(this.gameMinutes / Game.MINUTES_PER_DAY) + 1; }
+  /** The current hour (0-23). */
+  get hour(): number { return Math.floor((this.gameMinutes % Game.MINUTES_PER_DAY) / 60); }
+  /** The current minute (0-59). */
+  get minute(): number { return this.gameMinutes % 60; }
+  /** The current season. */
+  get season(): string { return Game.SEASONS[Math.floor((this.day - 1) / Game.SEASON_DAYS) % 4]; }
+  /** "14:05" style time. */
+  get timeString(): string { return `${String(this.hour).padStart(2, '0')}:${String(this.minute).padStart(2, '0')}`; }
+  /** 0..1 darkness of the world right now (0 = full day, 1 = deep
+   * night). Day 06:00-18:00, night 20:00-05:00, dawn/dusk ramp
+   * between. */
+  get darkness(): number {
+    const h = this.hour + this.minute / 60;
+    if (h >= 6 && h < 18) return 0;
+    if (h >= 20 || h < 5) return 1;
+    if (h < 6) return (6 - h); // 05:00-06:00 dawn: 1 -> 0
+    return (h - 18) / 2; // 18:00-20:00 dusk: 0 -> 1
+  }
+
+  /** Set the time speed (1, 5, 100, 1000) or pause (0). The tick
+   * interval shortens so the world runs faster, and the clock
+   * advances that many game minutes per tick. Pausing freezes the
+   * simulation entirely. */
+  setTimeScale(s: number): void {
+    this.timeScale = s;
+    if (s > 0) this.clock.setNextInterval(TickClock.TICK_MS / s);
+    this.syncDevButtons();
+  }
+
+  /** Highlight the active time speed in the dev tools and show the
+   * current day/time/season there. */
+  private syncDevButtons(): void {
+    document.querySelectorAll('#devtools-panel [data-timescale]').forEach((b) => {
+      (b as HTMLElement).classList.toggle('active', Number((b as HTMLElement).dataset.timescale) === this.timeScale);
+    });
+    const status = document.getElementById('dev-time-status');
+    if (status) status.textContent = this.timeScale === 0
+      ? `Paused · Day ${this.day} ${this.timeString} · ${this.season}`
+      : `Running at ${this.timeScale}x · Day ${this.day} ${this.timeString} · ${this.season}`;
+  }
   /** The one golden apple: it lies on the ground by the spawn
    * (tile (34, 33), just east of Eve) until you pick it up. Once
    * taken it is gone for good — there is only one. */
@@ -476,6 +542,8 @@ class Game {
     for (const need of r.needs) {
       if (this.countOf(need.id) < need.count) return false;
     }
+    // Crafting takes effort: 2 stamina and 1 hunger.
+    if (!this.spendAction(2, 1)) return false;
     for (const need of r.needs) {
       let left = need.count;
       // Take from the bag first, then the hands.
@@ -804,15 +872,34 @@ class Game {
     return true;
   }
 
-  /** Place whichever placeable item is in a hand onto a tile. */
+  /** Place whichever placeable item is in a hand onto a tile.
+   * Placing takes effort: 2 stamina and 1 hunger, spent only when
+   * the placement succeeds. */
   private placeItemAt(item: string, x: number, y: number): boolean {
-    if (item === 'bed') return this.placeBedAt(x, y);
-    if (item === 'sapling') return this.plantSaplingAt(x, y);
-    if (item === 'craftingTable') return this.placeTableAt(x, y);
-    if (item === 'plank') return this.placePlankAt(x, y);
-    if (item === 'chest') return this.placeChestAt(x, y);
-    if (item === 'wall') return this.placeWallAt(x, y);
-    return false;
+    if (this.stamina < 2) return false;
+    let ok = false;
+    if (item === 'bed') ok = this.placeBedAt(x, y);
+    else if (item === 'sapling') ok = this.plantSaplingAt(x, y);
+    else if (item === 'craftingTable') ok = this.placeTableAt(x, y);
+    else if (item === 'plank') ok = this.placePlankAt(x, y);
+    else if (item === 'chest') ok = this.placeChestAt(x, y);
+    else if (item === 'wall') ok = this.placeWallAt(x, y);
+    if (ok) this.spendAction(2, 1);
+    return ok;
+  }
+
+  /** Sleep in a placed bed: your stamina comes back to full, you
+   * feel a little less hungry, and the night passes — you wake at
+   * 06:00 the next morning (or the same morning if it is already
+   * past midnight but before dawn). */
+  private sleepInBed(): void {
+    this.stamina = 100;
+    this.hunger = Math.min(100, this.hunger + 20);
+    const mod = this.gameMinutes % Game.MINUTES_PER_DAY;
+    const advance = mod < 360 ? 360 - mod : 360 + Game.MINUTES_PER_DAY - mod;
+    this.gameMinutes += advance;
+    this.updateHud();
+    this.updateReadout();
   }
 
   /** Place the bed from your hand onto a tile. Returns false if you
@@ -1233,6 +1320,12 @@ class Game {
             npc.workTarget = null;
             npc.wanderTarget = null;
           }
+          // Working takes effort: 2 energy (stamina) and 1 hunger
+          // per work action, like yours. When energy runs low they
+          // rest, and when hunger runs low they eat — the needs
+          // system above already handles both.
+          npc.energy = Math.max(0, npc.energy - 2);
+          npc.hunger = Math.max(0, npc.hunger - 1);
           this.pinNpc(npc);
           this.restNpc(npc);
           return;
@@ -1397,6 +1490,8 @@ class Game {
     stack.count -= 1;
     if (stack.count <= 0) this.items.splice(this.items.indexOf(stack), 1);
     this.hunger = Math.min(100, this.hunger + Game.itemHunger(itemId));
+    // Food also restores a little stamina.
+    this.stamina = Math.min(100, this.stamina + 5);
     this.updateHud();
     return true;
   }
@@ -1408,6 +1503,8 @@ class Game {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (!World.isWater(tx, ty)) return false;
     this.thirst = Math.min(100, this.thirst + 20);
+    // Water also restores a little stamina.
+    this.stamina = Math.min(100, this.stamina + 5);
     this.updateHud();
     return true;
   }
@@ -1442,6 +1539,17 @@ class Game {
    * tree falls on the 3rd hit and only then gives you 1 log
    * (1 wood). Returns false if there is no tree there or it is
    * out of reach. */
+  /** Spend stamina and hunger on an action. Returns false (and
+   * spends nothing) when there is not enough stamina left — the
+   * action does not happen. */
+  private spendAction(staminaCost: number, hungerCost: number): boolean {
+    if (this.stamina < staminaCost) return false;
+    this.stamina = Math.max(0, this.stamina - staminaCost);
+    this.hunger = Math.max(0, this.hunger - hungerCost);
+    this.updateHud();
+    return true;
+  }
+
   /** Chop the tree at (tx, ty): 1 HP + 10 Woodcutting XP. When it
    * falls you get 1 wood, and sometimes a sapling in your bag.
    * Each hit also has a chance to drop a sapling that plants
@@ -1450,6 +1558,7 @@ class Game {
    * tree falls in 2 hits instead of 3. */
   chopAt(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
+    if (!this.spendAction(5, 2)) return false;
     const dmg = (this.hands.left?.id === 'woodAxe' || this.hands.right?.id === 'woodAxe') ? 2 : 1;
     if (!World.chopTree(tx, ty, dmg)) return false;
     this.gainSkillXp('Woodcutting', 10);
@@ -1464,9 +1573,13 @@ class Game {
   }
 
   /** Mine the boulder at (tx, ty) — 3 hits breaks it and gives 1
-   * stone, which goes into a hand if one is free, else the bag. */
+   * stone, which goes into a hand if one is free, else the bag.
+   * You can only break stone with a wooden pickaxe equipped (in
+   * either hand) — bare hands just bounce off. */
   mineAt(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
+    if (this.hands.left?.id !== 'woodPickaxe' && this.hands.right?.id !== 'woodPickaxe') return false;
+    if (!this.spendAction(5, 2)) return false;
     if (!World.mineBoulder(tx, ty)) return false;
     this.gainSkillXp('Mining', 10);
     if (World.boulderHpAt(tx, ty) <= 0) {
@@ -1940,7 +2053,7 @@ class Game {
   /** Show one overlay panel (menu / options / world map / Eve /
    * kid), hiding the others. Opening the menu re-renders its tabs;
    * opening the map centres it on the player at the default zoom. */
-  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'eve' | 'kid' | 'chest'): void {
+  private showOverlayPanel(panel: 'menu' | 'options' | 'worldmap' | 'eve' | 'kid' | 'chest' | 'devtools'): void {
     const overlay = document.getElementById('overlay');
     const menuPanel = document.getElementById('menu-panel');
     const optionsPanel = document.getElementById('options-panel');
@@ -1948,7 +2061,8 @@ class Game {
     const evePanel = document.getElementById('eve-panel');
     const kidPanel = document.getElementById('kid-panel');
     const chestPanel = document.getElementById('chest-panel');
-    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel || !kidPanel || !chestPanel) return;
+    const devtoolsPanel = document.getElementById('devtools-panel');
+    if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel || !kidPanel || !chestPanel || !devtoolsPanel) return;
     overlay.hidden = false;
     menuPanel.hidden = panel !== 'menu';
     optionsPanel.hidden = panel !== 'options';
@@ -1956,6 +2070,7 @@ class Game {
     evePanel.hidden = panel !== 'eve';
     kidPanel.hidden = panel !== 'kid';
     chestPanel.hidden = panel !== 'chest';
+    devtoolsPanel.hidden = panel !== 'devtools';
     if (panel === 'menu') {
       // The menu always opens on the Bag tab by default, so the bag
       // grid is what you see first — not whatever tab you left it on.
@@ -1991,6 +2106,8 @@ class Game {
       version: 1,
       seed: World.seed,
       tick: this.clock.tick,
+      gameMinutes: this.gameMinutes,
+      timeScale: this.timeScale,
       player: {
         name: this.name,
         tile: { ...this.tile },
@@ -2011,6 +2128,7 @@ class Game {
         goldenAppleTaken: this.goldenAppleTaken,
         hunger: this.hunger,
         thirst: this.thirst,
+        stamina: this.stamina,
         equipment: { ...this.equipment },
         runMode: this.runMode,
         showMinimap: this.showMinimap,
@@ -2138,12 +2256,12 @@ class Game {
       return `<div class="tab-row"><span>${label}</span><span class="skill-right">${v}/100<span class="mini-bar"><span class="fill ${cls}" style="width: ${pct}%"></span></span></span></div>`;
     };
     set('body',
-      bar('Hunger', this.hunger, 'hunger-fill') + bar('Thirst', this.thirst, 'thirst-fill')
+      bar('Hunger', this.hunger, 'hunger-fill') + bar('Thirst', this.thirst, 'thirst-fill') + bar('Stamina', this.stamina, 'energy-fill')
       + parts.map((p) => {
           const a = ailByPart.get(p);
           return `<div class="tab-row"><span>${p}</span><span>${a ? `<span class="warn">${esc(a)}</span>` : '<span class="muted">Healthy</span>'}</span></div>`;
         }).join('')
-      + `<div class="tab-note">Carried: ${fmtW(this.carriedWeight())} / ${this.maxCarry()}${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Hunger and thirst drain as you walk. At 0 you lose 1 HP per tick. Eat berries from bushes; drink from rivers and the sea.</div>`);
+      + `<div class="tab-note">Carried: ${fmtW(this.carriedWeight())} / ${this.maxCarry()}${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Hunger and thirst drain as you walk. At 0 you lose 1 HP per tick. Eat berries from bushes; drink from rivers and the sea. Actions cost stamina and a little hunger — too tired and the action won't happen. Food, water and sleeping in a bed bring stamina back.</div>`);
     // Logbook.
     set('logbook', this.npcs.filter((n) => n.met).length === 0
       ? '<div class="tab-note">No one met yet.<br>Explore the valley and talk to the people you find.</div>'
@@ -2242,6 +2360,7 @@ class Game {
       }
       this.hunger = typeof p.hunger === 'number' ? p.hunger : 100;
       this.thirst = typeof p.thirst === 'number' ? p.thirst : 100;
+      this.stamina = typeof p.stamina === 'number' ? p.stamina : 100;
       this.goldenAppleTaken = p.goldenAppleTaken === true;
       this.placedBeds = Array.isArray(save.placedBeds)
         ? save.placedBeds.map(([x, y]) => ({ x, y }))
@@ -2280,6 +2399,8 @@ class Game {
       this.showMinimap = p.showMinimap;
       this.showReadout = p.showReadout;
       this.clock.tick = save.tick;
+      this.gameMinutes = typeof save.gameMinutes === 'number' ? save.gameMinutes : 360;
+      this.timeScale = typeof save.timeScale === 'number' ? save.timeScale : 1;
       this.world.setWear(save.wear);
       this.world.restoreChunks(save.chunks);
       World.setTreeHp(save.trees ?? []);
@@ -2457,6 +2578,21 @@ class Game {
       thirst: () => this.thirst,
       setHunger: (n: number) => { this.hunger = Math.max(0, Math.min(100, n)); this.updateHud(); },
       setThirst: (n: number) => { this.thirst = Math.max(0, Math.min(100, n)); this.updateHud(); },
+      stamina: () => this.stamina,
+      setStamina: (n: number) => { this.stamina = Math.max(0, Math.min(100, n)); this.updateHud(); },
+      // The 24-hour clock: day, time, season, darkness, and the
+      // dev-tools time control.
+      day: () => this.day,
+      hour: () => this.hour,
+      minute: () => this.minute,
+      timeString: () => this.timeString,
+      season: () => this.season,
+      darkness: () => this.darkness,
+      gameMinutes: () => this.gameMinutes,
+      setGameMinutes: (n: number) => { this.gameMinutes = n; this.updateReadout(); },
+      timeScale: () => this.timeScale,
+      setTimeScale: (s: number) => this.setTimeScale(s),
+      sleepInBed: () => this.sleepInBed(),
       bagWeight: () => this.bagWeight(),
       carriedWeight: () => this.carriedWeight(),
       maxCarry: () => this.maxCarry(),
@@ -2575,7 +2711,7 @@ class Game {
     const worldmapPanel = document.getElementById('worldmap-panel') as HTMLElement | null;
     const evePanel = document.getElementById('eve-panel') as HTMLElement | null;
     if (!overlay || !menuPanel || !optionsPanel || !worldmapPanel || !evePanel) return;
-    const showOverlay = (panel: 'menu' | 'options' | 'worldmap' | 'eve') => this.showOverlayPanel(panel);
+    const showOverlay = (panel: 'menu' | 'options' | 'worldmap' | 'eve' | 'devtools') => this.showOverlayPanel(panel);
     const hideOverlay = () => {
       overlay.hidden = true;
     };
@@ -2643,6 +2779,17 @@ class Game {
     document.getElementById('menu-resume')?.addEventListener('click', hideOverlay);
     document.getElementById('menu-options')?.addEventListener('click', () => showOverlay('options'));
     document.getElementById('opt-back')?.addEventListener('click', () => showOverlay('menu'));
+    // Dev tools: opened from Options, it sits on the main screen
+    // (its own panel) with the time control — 1x / 5x / 100x /
+    // 1000x / Pause, like the Adventure game.
+    document.getElementById('opt-devtools')?.addEventListener('click', () => showOverlay('devtools'));
+    document.getElementById('devtools-close')?.addEventListener('click', () => showOverlay('options'));
+    document.querySelectorAll('#devtools-panel [data-timescale]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.setTimeScale(Number((b as HTMLElement).dataset.timescale));
+      });
+    });
+    this.syncDevButtons();
     document.getElementById('eve-close')?.addEventListener('click', hideOverlay);
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
     document.getElementById('eve-berry')?.addEventListener('click', () => this.giveBerryToEve());
@@ -2854,6 +3001,13 @@ class Game {
       // stored, take things out, or put things in.
       if (this.isPlacedChest(tx, ty)) {
         this.openChest(tx, ty);
+        return;
+      }
+      // A bed: tap it (within 2 tiles) to sleep in it. Sleeping
+      // restores your stamina to full and the night passes — you
+      // wake at 06:00 the next morning.
+      if (this.isPlacedBed(tx, ty)) {
+        this.sleepInBed();
         return;
       }
       // Your children get a tap first (they stand near Eve, and
@@ -3252,6 +3406,10 @@ class Game {
 
   /** ONE tick of logic: step in the held direction (running: 2 tiles/tick). */
   private onTick(): void {
+    // The clock advances with every tick — 1 game minute at 1x,
+    // more at higher time scales. (Paused time never reaches here:
+    // frame() skips the clock entirely when timeScale is 0.)
+    this.gameMinutes += this.timeScale;
     const dir = this.input.dir;
     this.steppedThisTick = false;
     let movedTiles = 0;
@@ -3377,11 +3535,15 @@ class Game {
     // Hollowvale at spawn, then Oakwood Forest, Duskmere Marsh ...
     // as you cross into new regions.
     this.readout.textContent =
-      `${World.regionNameAt(this.tile.x, this.tile.y).toUpperCase()} · tile (${this.tile.x}, ${this.tile.y})`;
+      `${World.regionNameAt(this.tile.x, this.tile.y).toUpperCase()} · Day ${this.day} ${this.timeString} · ${this.season} · tile (${this.tile.x}, ${this.tile.y})`;
+    // Keep the dev-tools time status current while it is open.
+    if (!document.getElementById('devtools-panel')?.hidden) this.syncDevButtons();
   }
 
   private frame(now: number): void {
-    this.clock.update(now, () => this.onTick());
+    // Paused time freezes the simulation: the clock does not
+    // advance and no tick fires, but the world still renders.
+    if (this.timeScale !== 0) this.clock.update(now, () => this.onTick());
     this.render();
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -3555,6 +3717,16 @@ class Game {
     // Run bob: a small hop mid-step while the sprite glides.
     const bob = this.steppedThisTick ? -Math.sin(this.clock.alpha * Math.PI) * 3 : 0;
     this.drawPlayer(ctx, p.x, p.y + bob);
+
+    // Day and night: after dark the world is washed in deep blue,
+    // deepest at midnight, fading in at dusk and out at dawn. The
+    // overlay sits over the world and everyone in it (the minimap
+    // and the UI are separate, so they stay bright).
+    const dark = this.darkness;
+    if (dark > 0) {
+      ctx.fillStyle = `rgba(8, 10, 38, ${(dark * 0.55).toFixed(3)})`;
+      ctx.fillRect(camX, camY, visW, visH);
+    }
 
     this.drawMinimap();
     // The Pickup and Talk buttons follow your position every frame

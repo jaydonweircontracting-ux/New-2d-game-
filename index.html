@@ -49,7 +49,7 @@
         color: #fff; font-size: 12px; line-height: 1.4;
         background: rgba(0, 0, 0, 0.45); padding: 4px 8px; border-radius: 6px;
         pointer-events: none; letter-spacing: 0.02em; align-self: flex-end;
-        white-space: nowrap;
+        max-width: 190px; text-align: right;
       }
       #dpad {
         position: fixed; left: max(14px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom));
@@ -173,6 +173,11 @@
         padding: 6px 2px 10px;
       }
       .panel button:disabled { opacity: 0.4; }
+      /* Dev tools: the time-control row — five small buttons side
+       * by side, the active speed highlighted. */
+      .dev-time-row { display: flex; gap: 6px; margin: 8px 0; }
+      .dev-time-row button { flex: 1; padding: 10px 0; font-size: 15px; }
+      .dev-time-row button.active { background: rgba(255, 215, 94, 0.9); color: #222; border-color: #ffd75e; }
       /* Start menu + character creator: full-screen title screens
        * shown until the game boots (body.playing hides them). */
       #start-menu, #creator {
@@ -398,8 +403,22 @@
         <button id="opt-minimap">Minimap: On</button>
         <button id="opt-readout">Tick readout: On</button>
         <button id="opt-save">Save Game</button>
+        <button id="opt-devtools">Dev Tools</button>
         <div class="tab-note" id="save-status" hidden></div>
         <button id="opt-back">Back</button>
+      </div>
+      <div id="devtools-panel" class="panel" hidden>
+        <h1>DEV TOOLS</h1>
+        <div class="tab-note">Time control — how fast the world runs. Pause freezes everything.</div>
+        <div class="dev-time-row">
+          <button id="dev-time-1" data-timescale="1">1x</button>
+          <button id="dev-time-5" data-timescale="5">5x</button>
+          <button id="dev-time-100" data-timescale="100">100x</button>
+          <button id="dev-time-1000" data-timescale="1000">1000x</button>
+          <button id="dev-time-pause" data-timescale="0">Pause</button>
+        </div>
+        <div class="tab-note" id="dev-time-status"></div>
+        <button id="devtools-close">Close</button>
       </div>
       <div id="worldmap-panel" class="panel" hidden>
         <h1>WORLD MAP</h1>

@@ -92,7 +92,8 @@ if (chestSpot) {
   await sleep(300);
 }
 
-// (3) Mine a boulder: 3 hits gives 1 stone.
+// (3) Mine a boulder: 3 hits with a wooden pickaxe equipped
+// gives 1 stone. (v74: bare hands can no longer break stone.)
 const boulder = await page.evaluate(() => {
   for (let y = 20; y < 48; y++) for (let x = 20; x < 48; x++) {
     if (window.__hv.isBoulder(x, y)) return { x, y };
@@ -102,6 +103,11 @@ const boulder = await page.evaluate(() => {
 if (!boulder) fails.push('no boulder near spawn to mine');
 else {
   const stoneBefore = await page.evaluate(() => window.__hv.countOf('stone'));
+  await page.evaluate(() => {
+    window.__hv.giveItem('wood', 3); window.__hv.giveItem('stick', 2);
+    window.__hv.craft('woodPickaxe');
+    window.__hv.equipHand('left', 'woodPickaxe');
+  });
   await page.evaluate(({ x, y }) => window.__hv.teleport(x, y + 1), boulder);
   await sleep(300);
   for (let i = 0; i < 3; i++) {
