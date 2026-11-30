@@ -55,7 +55,7 @@ export class World {
    * BOULDER_HP hits; at 0 it is gone and gives 1 stone. */
   static boulderHp = new Map<string, number>();
   static readonly BOULDER_HP = 3;
-  static TREE_HP = 3;
+  static TREE_HP = 6;
   /** Mushrooms picked, by tile — a picked mushroom is gone (the
    * world is huge, so there are always more nearby). */
   static pickedMushrooms = new Set<string>();
@@ -743,7 +743,7 @@ export class World {
           // A chopped tree is smaller (its canopy shrinks with each
           // hit) and shakes briefly right after a chop.
           const hp = World.treeHpAt(tx, ty);
-          const dmg = 1 - (World.TREE_HP - hp) * 0.12; // 1.0 / 0.88 / 0.76
+          const dmg = 1 - (World.TREE_HP - hp) * (0.36 / World.TREE_HP); // 1.0 down to 0.64 at the fall
           const shake = World.lastChop && World.lastChop.key === tx + ',' + ty && performance.now() - World.lastChop.at < 200
             ? Math.round(Math.sin(performance.now() / 25) * 2) : 0;
           px += shake;

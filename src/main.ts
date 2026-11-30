@@ -239,8 +239,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 85;
-const RECENT_UPDATE = 'Mushrooms to pick and eat, a scythe and a stone hoe to farm wheat and bake bread, a wooden water bottle and a well — and NPCs do it all on their own too.';
+const HOLLOWVALE_VERSION = 86;
+const RECENT_UPDATE = 'The hammer takes furniture back down (tap a placed thing with it selected and it returns to your bag), tapping a table no longer hands out free berries, tapping the screen with food selected eats it, trees take longer to fell, planks are a floor anything can stand on, and recipe costs read clearly.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -868,16 +868,25 @@ class Game {
   }
 
   /** Can a chest go on this tile? Same rules as a bed or table. */
+  /** Ground clutter a placed object cannot sit on — a bush, a grass
+   * tuft, a flower, or a mushroom. (A table placed on a bush used
+   * to keep giving berries when tapped, because the bush was still
+   * there underneath it.) Planks are a floor, not clutter: anything
+   * can stand on a plank. */
+  private isGroundClutter(x: number, y: number): boolean {
+    return World.isBush(x, y) || World.isTuft(x, y) || World.isFlower(x, y) || World.isMushroom(x, y);
+  }
+
   private canPlaceChestAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
+    if (this.isGroundClutter(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
     if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
-    if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
     if (this.isBuildingTile(x, y)) return false;
@@ -903,19 +912,19 @@ class Game {
     return this.placedWalls.some((w) => w.x === x && w.y === y);
   }
 
-  /** Can a wall go on this tile? Same rules as a bed or table, and
-   * it cannot go on a plank floor either — a wall is a barrier, not
-   * flooring. */
+  /** Can a wall go on this tile? Same rules as a bed or table.
+   * A wall can stand on a plank floor — planks are a floor type,
+   * and any object can be placed on top of one. */
   private canPlaceWallAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
+    if (this.isGroundClutter(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
     if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
-    if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
     if (this.isBuildingTile(x, y)) return false;
@@ -976,7 +985,8 @@ class Game {
   /** Can a building of this kind go here, with (x, y) as the
    * top-left of its footprint? Every footprint tile has to be
    * clear ground: no water, tree, boulder, sapling, person, apple,
-   * or other placed thing. */
+   * or other placed thing. Planks are a floor, not an obstacle —
+   * a building can stand on them. */
   private canPlaceBuildingAt(id: string, x: number, y: number): boolean {
     const def = buildingById(id);
     if (!def) return false;
@@ -985,11 +995,12 @@ class Game {
         const tx = x + dx, ty = y + dy;
         if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBoulder(tx, ty)) return false;
         if (World.isSapling(tx, ty)) return false;
+        if (this.isGroundClutter(tx, ty)) return false;
         if (tx === this.eve.tile.x && ty === this.eve.tile.y) return false;
         if (this.kids.some((k) => tx === k.tile.x && ty === k.tile.y)) return false;
         if (tx === this.tile.x && ty === this.tile.y) return false;
         if (!this.goldenAppleTaken && tx === Game.GOLDEN_APPLE_TILE.x && ty === Game.GOLDEN_APPLE_TILE.y) return false;
-        if (this.isPlacedBed(tx, ty) || this.isPlacedTable(tx, ty) || this.isPlacedPlank(tx, ty)) return false;
+        if (this.isPlacedBed(tx, ty) || this.isPlacedTable(tx, ty)) return false;
         if (this.isPlacedChest(tx, ty) || this.isPlacedWall(tx, ty)) return false;
         if (this.isBuildingTile(tx, ty)) return false;
       }
@@ -1213,6 +1224,7 @@ class Game {
   private canPlacePlankAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
+    if (this.isGroundClutter(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
     if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
@@ -1265,6 +1277,7 @@ class Game {
   private canPlaceBedAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
+    if (this.isGroundClutter(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
     if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
@@ -1320,6 +1333,7 @@ class Game {
   private canPlaceTableAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
+    if (this.isGroundClutter(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
     if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
@@ -2060,8 +2074,8 @@ class Game {
         } else if (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y) {
           // Arrived at the work spot: work it.
           if (job === 'wood') {
-            // One chop per tick; the tree falls on the third — or on
-            // the second, if they hold an axe you gave them (2 damage
+            // One chop per tick; the tree falls on the sixth — or on
+            // the third, if they hold an axe you gave them (2 damage
             // a chop, like yours). The wood goes into what they carry.
             const dmg = npc.tool === 'woodAxe' ? 2 : 1;
             if (World.chopTree(npc.workTarget.x, npc.workTarget.y, dmg)) {
@@ -2400,7 +2414,7 @@ class Game {
    * Each hit also has a chance to drop a sapling that plants
    * itself on a free tile near the tree and grows into a new one.
    * With a wood axe in either hand, each hit does 2 damage, so a
-   * tree falls in 2 hits instead of 3. */
+   * tree falls in 3 hits instead of 6 bare-handed. */
   chopAt(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (!this.spendAction(5, 2)) return false;
@@ -2994,17 +3008,18 @@ class Game {
     return this.placedWells.some((w) => w.x === x && w.y === y);
   }
 
-  /** Can a well go on this tile? Same rules as a chest or table. */
+  /** Can a well go on this tile? Same rules as a chest or table.
+   * A well can stand on a plank floor, like any object. */
   private canPlaceWellAt(x: number, y: number): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (World.isSapling(x, y)) return false;
+    if (this.isGroundClutter(x, y)) return false;
     if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
     if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
-    if (this.isPlacedPlank(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
     if (this.isPlacedWell(x, y)) return false;
@@ -3025,6 +3040,40 @@ class Game {
     this.placedWells.push({ x, y });
     this.renderHands();
     return true;
+  }
+
+  /** Remove the placed object on this tile with a hammer, and put
+   * it back in your inventory — a bed, a table, a chest, a wall,
+   * a well, a plank, or a building (which comes back as its
+   * blueprint). A chest spills what is inside onto the ground
+   * first, so nothing is lost. Returns false when there is
+   * nothing on the tile to remove. */
+  private removePlacedAt(tx: number, ty: number): boolean {
+    const found = this.buildingAt(tx, ty);
+    if (found) {
+      this.placedBuildings = this.placedBuildings.filter((x) => x !== found.b);
+      this.gainItem(blueprintId(found.b.id), `${found.def.name} Blueprint`, 1);
+      return true;
+    }
+    const bed = this.placedBeds.findIndex((p) => p.x === tx && p.y === ty);
+    if (bed >= 0) { this.placedBeds.splice(bed, 1); this.gainItem('bed', ITEM_DEFS.bed?.name ?? 'Bed', 1); return true; }
+    const table = this.placedTables.findIndex((p) => p.x === tx && p.y === ty);
+    if (table >= 0) { this.placedTables.splice(table, 1); this.gainItem('craftingTable', ITEM_DEFS.craftingTable?.name ?? 'Crafting Table', 1); return true; }
+    const chest = this.placedChests.findIndex((c) => c.x === tx && c.y === ty);
+    if (chest >= 0) {
+      const c = this.placedChests[chest];
+      for (const s of c.items) this.dropGroundItem(s.id, s.name, s.count, tx, ty);
+      this.placedChests.splice(chest, 1);
+      this.gainItem('chest', ITEM_DEFS.chest?.name ?? 'Chest', 1);
+      return true;
+    }
+    const wall = this.placedWalls.findIndex((p) => p.x === tx && p.y === ty);
+    if (wall >= 0) { this.placedWalls.splice(wall, 1); this.gainItem('wall', ITEM_DEFS.wall?.name ?? 'Wall', 1); return true; }
+    const well = this.placedWells.findIndex((p) => p.x === tx && p.y === ty);
+    if (well >= 0) { this.placedWells.splice(well, 1); this.gainItem('waterWell', ITEM_DEFS.waterWell?.name ?? 'Well', 1); return true; }
+    const plank = this.placedPlanks.findIndex((p) => p.x === tx && p.y === ty);
+    if (plank >= 0) { this.placedPlanks.splice(plank, 1); this.gainItem('plank', ITEM_DEFS.plank?.name ?? 'Wood Plank', 1); return true; }
+    return false;
   }
 
   /** Fill an empty wooden water bottle from a river tile or a well.
@@ -3569,7 +3618,9 @@ class Game {
       const needs = r.needs.map((need) => {
         const n = this.countOf(need.id);
         const name = ITEM_DEFS[need.id]?.name ?? need.id;
-        return `<span class="${n >= need.count ? '' : 'warn'}">${name} ${n}/${need.count}</span>`;
+        // "Wood 1 of 5" — you have 1, the recipe needs 5. (The old
+        // "Wood 1/5" read as if the bed only cost 1 wood.)
+        return `<span class="${n >= need.count ? '' : 'warn'}">${name} ${n} of ${need.count}</span>`;
       }).join(' · ');
       return `<div class="tab-row"><span>${Game.itemIcon(r.makes.id)} ${esc(r.name)} ×${r.makes.count}</span><span class="bag-equip"><button data-craft="${r.id}" ${have ? '' : 'disabled'}>Craft</button></span></div><div class="tab-note">${needs}</div>`;
     }).join('') + (nearTable
@@ -3946,6 +3997,7 @@ class Game {
       canPlaceWellAt: (x: number, y: number) => this.canPlaceWellAt(x, y),
       placeWellAt: (x: number, y: number) => this.placeWellAt(x, y),
       placedWells: () => this.placedWells.map((w) => ({ ...w })),
+      removePlacedAt: (x: number, y: number) => this.removePlacedAt(x, y),
       fillBottleAt: (x: number, y: number) => this.fillBottleAt(x, y),
       drinkBottle: () => this.drinkBottle(),
       drinkFromWell: (x: number, y: number) => this.drinkFromWell(x, y),
@@ -4474,6 +4526,15 @@ class Game {
           return;
         }
       }
+      // A hammer in the selected hand removes placed furniture:
+      // tap a bed, table, chest, wall, well, plank, or building
+      // and it comes back into your inventory. The hammer has to
+      // be selected — a hammer only sitting in a hand, or any
+      // other tool, leaves the furniture alone.
+      if (this.selectedHand) {
+        const sel = this.hands[this.selectedHand];
+        if (sel?.id === 'woodHammer' && this.removePlacedAt(tx, ty)) return;
+      }
       // A building's door: tap it (within 2 tiles) to go inside.
       if (this.isBuildingDoor(tx, ty)) {
         const at = this.buildingAt(tx, ty);
@@ -4496,6 +4557,12 @@ class Game {
         this.sleepInBed();
         return;
       }
+      // A placed table, wall, plank, or building (other than its
+      // door, handled above) is furniture, not something to gather
+      // from — a tap on one does nothing, and never falls through
+      // to the bush or tree underneath it. (A table placed on a
+      // bush used to hand out a free berry on every tap.)
+      if (this.isPlacedTable(tx, ty) || this.isPlacedWall(tx, ty) || this.isPlacedPlank(tx, ty) || this.isBuildingTile(tx, ty)) return;
       // Your children get a tap first (they stand near Eve, and
       // their radius must win over hers when the two are close).
       // The one you tapped is the one you talk to.
@@ -4583,6 +4650,13 @@ class Game {
         return;
       }
       if (World.isBush(tx, ty)) this.gatherBerry(tx, ty);
+      // Nothing else here to interact with: if the selected hand
+      // holds food (a berry, a mushroom, bread), tapping the
+      // screen eats it — so you can eat to keep your hunger up
+      // without opening the bag, and never starve while carrying
+      // food.
+      const selFood = this.selectedHand ? this.hands[this.selectedHand] : null;
+      if (selFood && Game.itemHunger(selFood.id) > 0) this.eatItem(selFood.id);
     });
 
     // Options toggles — every one wires to real state and updates its label.
