@@ -239,6 +239,17 @@
         cursor: pointer; touch-action: manipulation;
       }
       #eve-talk[hidden] { display: none; }
+      /* The Craft button: it pops up when you are near a crafting
+       * table, so the full crafting menu opens with one tap. It
+       * sits above the Talk button. */
+      #craft-btn {
+        position: fixed; left: 50%; bottom: 290px; transform: translateX(-50%);
+        z-index: 25; padding: 10px 18px; border-radius: 10px;
+        background: rgba(0, 0, 0, 0.75); color: #9fd68a;
+        border: 2px solid rgba(159, 214, 138, 0.8); font-size: 16px; font-weight: 700;
+        cursor: pointer; touch-action: manipulation;
+      }
+      #craft-btn[hidden] { display: none; }
       /* Bag equip buttons: small Left / Right buttons on an item row. */
       .bag-equip { display: flex; gap: 6px; }
       .bag-equip button {
@@ -350,7 +361,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-CemVGOCt.js"></script>
+    <script type="module" crossorigin src="./assets/index-arkqaRBI.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -451,6 +462,8 @@
         <div class="npc-needs-text" id="eve-carried-text">Carrying nothing.</div>
         <button id="eve-give-axe" hidden>Give a Wood Axe 🪓</button>
         <button id="eve-give-pickaxe" hidden>Give a Wood Pickaxe ⛏️</button>
+        <button id="eve-give-scythe" hidden>Give a Scythe 🌾</button>
+        <button id="eve-give-hoe" hidden>Give a Stone Hoe 🪏</button>
         <button id="eve-take-tool" hidden>Take back her tool</button>
         <button id="eve-close">Close</button>
       </div>
@@ -474,6 +487,8 @@
         <div class="npc-needs-text" id="kid-carried-text">Carrying nothing.</div>
         <button id="kid-give-axe" hidden>Give a Wood Axe 🪓</button>
         <button id="kid-give-pickaxe" hidden>Give a Wood Pickaxe ⛏️</button>
+        <button id="kid-give-scythe" hidden>Give a Scythe 🌾</button>
+        <button id="kid-give-hoe" hidden>Give a Stone Hoe 🪏</button>
         <button id="kid-take-tool" hidden>Take back their tool</button>
         <button id="kid-close">Close</button>
       </div>
@@ -497,6 +512,7 @@
     </div>
     <button id="apple-pickup" hidden>Pickup 🍎</button>
     <button id="eve-talk" hidden>Talk 💬</button>
+    <button id="craft-btn" hidden>Craft 🛠️</button>
     <div id="start-menu">
       <div class="panel start-panel">
         <h1>HOLLOWVALE</h1>
