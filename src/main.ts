@@ -247,8 +247,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 91;
-const RECENT_UPDATE = 'A bed costs 3 wood now, not 5 — the required number was wrong.';
+const HOLLOWVALE_VERSION = 92;
+const RECENT_UPDATE = 'Eve brings you what she gathers, stays close when she has kids, and a grown-up son looks like you while a grown-up daughter looks like Eve.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -367,13 +367,14 @@ const NPC_SEEK_RADIUS = 20;
 const NPC_HOME_RADIUS = 12;
 
 /** NPC carrying: a worker can carry NPC_MAX_CARRY weight of
- * gathered wood, berries and stone. At NPC_DEPOSIT_AT (near the
- * limit) they walk to the nearest chest and store it all, so they
- * never get stuck full mid-task. At the limit itself they walk
- * SLOW (one tile every two ticks), just like you do when
- * overencumbered. */
+ * gathered wood, berries and stone. At NPC_DEPOSIT_AT they bring
+ * what they carry to you (if you are near home) or store it in
+ * the nearest chest — so you actually see the wood they chopped
+ * instead of them hoarding it until they are nearly full. At the
+ * limit itself they walk SLOW (one tile every two ticks), just
+ * like you do when overencumbered. */
 const NPC_MAX_CARRY = 20;
-const NPC_DEPOSIT_AT = 16;
+const NPC_DEPOSIT_AT = 6;
 
 const KID_BOY_NAMES = ['Rowan', 'Ash', 'Briar', 'Juniper', 'Sage', 'Finn', 'Leo', 'Milo', 'Theo', 'Ezra'];
 const KID_GIRL_NAMES = ['Willow', 'Fern', 'Wren', 'Ivy', 'Luna', 'Maya', 'Nora', 'Ruby', 'Hazel', 'Poppy'];
@@ -1686,6 +1687,16 @@ class Game {
     return Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= NPC_HOME_RADIUS;
   }
 
+  /** How far from home an NPC will go for work. When the family
+   * has kids, they stay closer — within the wander radius — so
+   * Mom never wanders far from the children. Without kids, the
+   * full home radius. */
+  private nearHomeForWork(x: number, y: number): boolean {
+    const c = this.familyCenter();
+    const r = this.kids.length > 0 ? WANDER_RADIUS : NPC_HOME_RADIUS;
+    return Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= r;
+  }
+
   /** A random tile near the family's home (within WANDER_RADIUS
    * of it). Falls back to the home itself. */
   private pickWanderTarget(): { x: number; y: number } {
@@ -2000,18 +2011,9 @@ class Game {
     let delivering = false;
     const carrying = this.npcCarriedWeight(npc);
     if (carrying > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
-      const chestSpot = this.placedChests.length > 0 ? this.npcChestSpot(npc, self) : null;
-      if (chestSpot) {
-        if (npc.tile.x === chestSpot.spot.x && npc.tile.y === chestSpot.spot.y) {
-          this.npcDepositInto(npc, chestSpot.chest);
-          npc.wanderTarget = null;
-          this.pinNpc(npc);
-          this.restNpc(npc);
-          return;
-        }
-        npc.wanderTarget = { ...chestSpot.spot };
-        delivering = true;
-      } else if (this.nearHome(this.tile.x, this.tile.y)) {
+      if (this.nearHome(this.tile.x, this.tile.y)) {
+        // You are near home — they bring it to YOU, not a chest.
+        // They walk to a spot beside you and hand it over.
         const playerSpot = this.npcPlayerSpot(npc, self);
         if (playerSpot) {
           if (Math.max(Math.abs(npc.tile.x - this.tile.x), Math.abs(npc.tile.y - this.tile.y)) <= 1) {
@@ -2031,11 +2033,27 @@ class Game {
           return;
         }
       } else {
-        this.npcDropGround(npc);
-        npc.wanderTarget = null;
-        this.pinNpc(npc);
-        this.restNpc(npc);
-        return;
+        // You are away from home — store it in the nearest chest,
+        // or set it down on the ground near home for when you
+        // come back.
+        const chestSpot = this.placedChests.length > 0 ? this.npcChestSpot(npc, self) : null;
+        if (chestSpot) {
+          if (npc.tile.x === chestSpot.spot.x && npc.tile.y === chestSpot.spot.y) {
+            this.npcDepositInto(npc, chestSpot.chest);
+            npc.wanderTarget = null;
+            this.pinNpc(npc);
+            this.restNpc(npc);
+            return;
+          }
+          npc.wanderTarget = { ...chestSpot.spot };
+          delivering = true;
+        } else {
+          this.npcDropGround(npc);
+          npc.wanderTarget = null;
+          this.pinNpc(npc);
+          this.restNpc(npc);
+          return;
+        }
       }
     }
     // Farming: if they are on a farm job (harvest, plant, till or
@@ -2105,7 +2123,7 @@ class Game {
           : job === 'stone'
             ? this.findNearestBoulder(npc.tile.x, npc.tile.y)
             : this.findNearestBush(npc.tile.x, npc.tile.y);
-        if (res && !this.nearHome(res.x, res.y)) res = null;
+        if (res && !this.nearHomeForWork(res.x, res.y)) res = null;
         if (res) {
           npc.workTarget = { ...res };
         }
@@ -2226,7 +2244,7 @@ class Game {
             : want === 'grass'
               ? this.findNearestTuft(npc.tile.x, npc.tile.y)
               : this.findNearestBush(npc.tile.x, npc.tile.y);
-        if (res && this.nearHome(res.x, res.y)) {
+        if (res && this.nearHomeForWork(res.x, res.y)) {
           npc.autoWork = want === 'grass' ? null : want;
           npc.workTarget = { ...res };
           npc.wanderTarget = want === 'berries' || want === 'grass'
@@ -4027,6 +4045,7 @@ class Game {
       npcLastBirthTick: () => this.npcLastBirthTick,
       setNpcLastBirthTick: (n: number) => { this.npcLastBirthTick = n; },
       familyCenter: () => ({ ...this.familyCenter() }),
+      nearHomeForWork: (x: number, y: number) => this.nearHomeForWork(x, y),
       nearHome: (x: number, y: number) => this.nearHome(x, y),
       eveAutoWork: () => this.eve.autoWork ?? null,
       kidAutoWork: (i = 0) => this.kids[i]?.autoWork ?? null,
@@ -5985,6 +6004,43 @@ class Game {
     const bob = moving ? -Math.sin(a * Math.PI) * 2 : Math.sin(performance.now() / 400) * 1.5;
     const top = cy - 14 * scale + bob; // head top
     const dir = kid.facing;
+    // A grown-up child looks like their parent: a grown son uses
+    // your sprite, a grown daughter uses Eve's. Child and Teen keep
+    // the small procedural drawing below. Falls back to it until
+    // the sprite loads.
+    if (stage === 'Adult') {
+      const sprites = kid.gender === 'male' ? playerSprites() : eveSprites();
+      if (sprites) {
+        const frames = dir.y === -1 ? sprites.back : dir.x !== 0 ? sprites.side : sprites.front;
+        const frame = moving ? Math.floor(a * 6) % 6 : 0;
+        const img = frames[frame];
+        const drawH = 44;
+        const drawW = (img.width / img.height) * drawH;
+        const spriteTop = cy + 12 - drawH + bob;
+        if (dir.x !== 0 && dir.x === -1) {
+          ctx.save();
+          ctx.translate(cx, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(img, -drawW / 2, spriteTop, drawW, drawH);
+          ctx.restore();
+        } else {
+          ctx.drawImage(img, cx - drawW / 2, spriteTop, drawW, drawH);
+        }
+        // Name label.
+        ctx.font = '11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+        ctx.fillText(kid.name, cx + 1, spriteTop - 5);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(kid.name, cx, spriteTop - 6);
+        // While working, they hold the tool for the job.
+        const workTool = this.npcWorkTool(kid);
+        if (workTool) this.drawHeldTool(ctx, cx, cy, dir, workTool);
+        // In the shade of a tree, the shade falls on them too.
+        this.drawShadeOverlay(ctx, cx, cy, 22, 30);
+        return;
+      }
+    }
     const skin = '#f2c89b';
     const hair = '#e8c85a'; // golden hair, like Mom
     const tunic = '#3a8a4a'; // green tunic
