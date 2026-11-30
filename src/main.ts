@@ -208,7 +208,7 @@ interface SaveData {
   pickedMushrooms: string[];
   cutTufts: string[];
   boulders: [string, number][];
-  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; partner?: string | null }[];
+  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; partner?: string | null; mother?: string | null }[];
 }
 
 /** The build shown in the menu (top right), and the one-line note
@@ -247,8 +247,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 93;
-const RECENT_UPDATE = 'Grown kids pair up as couples now, and only a real couple has a baby of their own.';
+const HOLLOWVALE_VERSION = 94;
+const RECENT_UPDATE = 'A hungry baby cries for its mother now — she comes and feeds them, or the baby dies if no one comes.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -305,7 +305,7 @@ interface Kid {
   hunger: number;
   thirst: number;
   energy: number;
-  seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null;
+  seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null;
   /** Assigned work ('wood' = chop trees, 'berries' = gather
    * berries, 'stone' = mine boulders, null = no work, just
    * wandering). workTarget is the resource tile they are heading
@@ -337,6 +337,14 @@ interface Kid {
    * genders pair up on their own, and a pair has babies together.
    * Saved, so a couple stays a couple. */
   partner?: string | null;
+  /** The name of their mother ('Eve' for your children with Eve,
+   * the female partner's name for grandchildren). The mother comes
+   * to feed a crying baby. Saved. */
+  mother?: string | null;
+  /** Consecutive ticks at hunger 0 (a baby starving). At
+   * BABY_STARVE_TICKS the baby dies. Not saved — a reload gives
+   * them a fresh chance. */
+  starveTicks?: number;
   /** A farm job they are doing on their own ('harvest' = cut ripe
    * wheat, 'plant' = sow seeds on a patch, 'till' = turn grass
    * into a dirt patch, 'cut' = cut grass for seeds). */
@@ -364,6 +372,14 @@ const WANDER_RADIUS = 8;
 const NPC_NEED_LOW = 30;
 const NPC_REST_LOW = 20;
 const NPC_REST_UNTIL = 50;
+/** A baby (Child stage) cries when hunger drops below this. The
+ * mother hears it and comes to feed them. */
+const BABY_CRY_HUNGER = 50;
+/** A baby dies if hunger stays at 0 for this many ticks (10 game
+ * hours). The cry starts at hunger 50, which is 1500 ticks to
+ * reach 0 — so the mother has 1500 + 600 = 2100 ticks (35 game
+ * hours) from the first cry to death. Lots of time. */
+const BABY_STARVE_TICKS = 600;
 const NPC_SEEK_RADIUS = 20;
 
 /** How far from the family's home an NPC will go for work or a
@@ -731,7 +747,7 @@ class Game {
   private selectedBagItem: string | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
     hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null, carried: [], tool: null,
@@ -1555,6 +1571,7 @@ class Game {
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
       work: null, workTarget: null, carried: [], tool: null,
+      mother: 'Eve',
     };
     this.kids.push(kid);
     this.npcs.push({
@@ -1588,6 +1605,32 @@ class Game {
    * way (4 days to fully grown) and can have children of their
    * own in turn. At most one birth every 2 game days, so the
    * family grows steadily instead of all at once. */
+  /** The babies crying for this NPC as their mother — Child-stage
+   * kids whose mother is this NPC and whose hunger is below the
+   * cry threshold. Eve is the mother of your children with her;
+   * a grown daughter is the mother of her own children. */
+  private cryingBabiesFor(npc: object, self: 'eve' | 'kid'): Kid[] {
+    const name = self === 'eve' ? 'Eve' : (npc as Kid).name;
+    if (!name) return [];
+    return this.kids.filter((k) => k.mother === name && this.kidStage(k) === 'Child' && k.hunger < BABY_CRY_HUNGER);
+  }
+
+  /** A baby dies of hunger: removed from the family, and the loss
+   * is remembered in the logbook. Only happens when a baby's
+   * hunger has sat at 0 for BABY_STARVE_TICKS — the mother had
+   * 35 game hours from the first cry, so this is a real failure
+   * to feed, not a surprise. */
+  private killBaby(kid: Kid): void {
+    this.kids = this.kids.filter((k) => k !== kid);
+    this.npcs = this.npcs.filter((n) => n.name !== kid.name);
+    if (this.activeKid === kid) this.activeKid = this.kids[0] ?? null;
+    this.npcs.push({
+      id: `dead-${kid.name}-${this.clock.tick}`, name: kid.name, title: 'Died young',
+      detail: `${kid.name} died of hunger as a baby.`, favor: 0, met: true,
+    });
+    this.renderMenuTab();
+  }
+
   /** Grown kids pair up: two adults of opposite genders, neither
    * with a partner yet, become a couple. They stay a couple (the
    * partner's name is saved), and a couple has babies together —
@@ -1631,6 +1674,7 @@ class Game {
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
       work: null, workTarget: null, carried: [], tool: null,
+      mother: mother.name,
     };
     this.kids.push(kid);
     this.npcs.push({
@@ -1844,7 +1888,7 @@ class Game {
    * until their energy recovers. Thirst comes first, then hunger,
    * then rest — and an exhausted NPC (energy 0) rests no matter
    * what. */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }, self: 'eve' | 'kid'): void {
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
     if (this.clock.tick % 30 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
@@ -1872,11 +1916,59 @@ class Game {
       this.pinNpc(npc);
       return;
     }
+    // A baby starving: hunger at 0. Count the ticks. At
+    // BABY_STARVE_TICKS the baby dies — but the mother has had
+    // 35 game hours since the first cry, so this only happens
+    // when she truly could not get there.
+    const kidSelf = self === 'kid' ? (npc as Kid) : null;
+    const isBaby = kidSelf !== null && this.kidStage(kidSelf) === 'Child';
+    if (isBaby && kidSelf) {
+      if (npc.hunger <= 0) {
+        kidSelf.starveTicks = (kidSelf.starveTicks ?? 0) + 1;
+        if (kidSelf.starveTicks >= BABY_STARVE_TICKS) { this.killBaby(kidSelf); return; }
+      } else {
+        kidSelf.starveTicks = 0;
+      }
+    }
+    // A crying baby comes first. If one of this NPC's babies is
+    // crying (Child stage, hunger below BABY_CRY_HUNGER), the
+    // mother drops everything — thirst, hunger, work, wandering —
+    // and goes to feed them. Beside the baby she feeds them
+    // (hunger back to full, the cry stops). This outranks every
+    // need below, so a mother never lets her baby cry while she
+    // is off chopping wood.
+    {
+      const babies = this.cryingBabiesFor(npc, self);
+      if (babies.length > 0) {
+        // The hungriest baby first.
+        babies.sort((a, b) => a.hunger - b.hunger);
+        const baby = babies[0];
+        if (Math.max(Math.abs(npc.tile.x - baby.tile.x), Math.abs(npc.tile.y - baby.tile.y)) <= 1) {
+          baby.hunger = 100;
+          baby.starveTicks = 0;
+          npc.seekKind = null;
+          npc.wanderTarget = null;
+          this.pinNpc(npc);
+          this.restNpc(npc);
+          return;
+        }
+        npc.seekKind = 'baby';
+        npc.wanderTarget = { ...baby.tile };
+        npc.wanderPauseUntil = 0;
+        // Fall through to the step logic, which walks them to the baby.
+      } else if (npc.seekKind === 'baby') {
+        // No crying baby any more (fed by now, or grown) — stop going.
+        npc.seekKind = null;
+        npc.wanderTarget = null;
+      }
+    }
     // Thirsty: drink from a full bottle if you have one; otherwise
     // go to water and drink. A well is closer and easier than a
     // river, so it wins when one is placed. (Thirst first — you can
-    // go longer without food than without water.)
-    if (npc.thirst < NPC_NEED_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well') {
+    // go longer without food than without water.) A mother going
+    // to feed her crying baby does not stop for a drink — the baby
+    // comes first.
+    if (npc.thirst < NPC_NEED_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'baby') {
       if ((npc as { bottle?: 'empty' | 'full' | null }).bottle === 'full') {
         npc.thirst = Math.min(100, npc.thirst + 20);
         (npc as { bottle?: 'empty' | 'full' | null }).bottle = 'empty';
@@ -1902,7 +1994,7 @@ class Game {
     // have (soup 30, bread 25, berry 15, mushroom 10), real food,
     // never from thin air; otherwise go to the nearest mushroom or
     // bush, whichever is closer, and eat there.
-    if (npc.hunger < NPC_NEED_LOW && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'water' && npc.seekKind !== 'well') {
+    if (npc.hunger < NPC_NEED_LOW && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'baby') {
       const food = npc.carried
         .filter((s) => s.id === 'mushroomSoup' || s.id === 'bread' || s.id === 'berry' || s.id === 'mushroom')
         .sort((a, b) => (Game.itemHunger(b.id) ?? 0) - (Game.itemHunger(a.id) ?? 0))[0];
@@ -1913,7 +2005,10 @@ class Game {
         if (food.count === 0) npc.carried = npc.carried.filter((s) => s.id !== food.id);
         // Finishing a soup gives the bowl back, like yours does.
         if (food.id === 'mushroomSoup') this.npcAddCarried(npc, 'woodBowl', 'Wooden Bowl', 1);
-      } else {
+      } else if (!isBaby) {
+        // A baby does not go looking for food — it cries, and its
+        // mother comes to feed it (see the crying-baby check
+        // above). Only a grown NPC walks to a mushroom or a bush.
         const mushroom = this.findNearestMushroom(npc.tile.x, npc.tile.y);
         const bush = this.findNearestBush(npc.tile.x, npc.tile.y);
         const md = mushroom ? Math.max(Math.abs(mushroom.x - npc.tile.x), Math.abs(mushroom.y - npc.tile.y)) : Infinity;
@@ -1929,8 +2024,9 @@ class Game {
         }
       }
     }
-    // Tired: stop and rest (unless already going for food/water).
-    if (npc.energy < NPC_REST_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom') {
+    // Tired: stop and rest (unless already going for food/water, or
+    // going to feed a crying baby — the baby comes first).
+    if (npc.energy < NPC_REST_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'baby') {
       npc.seekKind = 'rest';
       npc.wanderTarget = null;
       this.pinNpc(npc);
@@ -1939,7 +2035,7 @@ class Game {
     // Carrying too much: walk SLOW (one tile every two ticks)
     // until you store some of it, just like the player when
     // overencumbered.
-    if (this.npcCarriedWeight(npc) >= NPC_MAX_CARRY && this.clock.tick % 2 === 0) {
+    if (this.npcCarriedWeight(npc) >= NPC_MAX_CARRY && this.clock.tick % 2 === 0 && npc.seekKind !== 'baby') {
       this.pinNpc(npc);
       this.restNpc(npc);
       return;
@@ -2043,7 +2139,9 @@ class Game {
     // the next work spot.
     let delivering = false;
     const carrying = this.npcCarriedWeight(npc);
-    if (carrying > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
+    // A mother going to feed her crying baby does not detour to
+    // deliver what she carries — the baby comes first.
+    if (npc.seekKind !== 'baby' && carrying > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
       if (this.nearHome(this.tile.x, this.tile.y)) {
         // You are near home — they bring it to YOU, not a chest.
         // They walk to a spot beside you and hand it over.
@@ -2790,7 +2888,12 @@ class Game {
 
   /** One-line needs status for an NPC: what they need most right
    * now, or that they are content. */
-  private npcNeedsText(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null }): string {
+  private npcNeedsText(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null }): string {
+    // A mother on her way to feed a crying baby.
+    if (npc.seekKind === 'baby') return 'Going to feed my crying baby. 🍼';
+    // A crying baby — hungry and too young to find food itself.
+    const asKid = npc as unknown as Kid;
+    if (typeof asKid.bornTick === 'number' && this.kidStage(asKid) === 'Child' && npc.hunger < BABY_CRY_HUNGER) return 'Crying for food — Mom needs to come feed me! 😭';
     if (npc.seekKind === 'water') return 'Thirsty — off to find water.';
     if (npc.seekKind === 'bush') return 'Hungry — off to find a berry bush.';
     if (npc.seekKind === 'rest') return 'Tired — resting a while.';
@@ -3596,7 +3699,7 @@ class Game {
       pickedMushrooms: World.pickedMushroomEntries(),
       cutTufts: World.cutTuftEntries(),
       boulders: World.boulderHpEntries(),
-      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null, partner: k.partner ?? null })),
+      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null, partner: k.partner ?? null, mother: k.mother ?? null })),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -3877,6 +3980,7 @@ class Game {
         tool: null as 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null,
         bottle: null as 'empty' | 'full' | null,
         partner: null as string | null,
+        mother: 'Eve' as string | null,
       }] : [];
       this.kids = kidRows.map((sk) => ({
         name: sk.name, gender: sk.gender === 'male' ? 'male' as const : 'female' as const,
@@ -3890,6 +3994,7 @@ class Game {
         tool: sk.tool === 'woodAxe' || sk.tool === 'woodPickaxe' || sk.tool === 'scythe' || sk.tool === 'stoneHoe' ? sk.tool : null,
         bottle: sk.bottle === 'empty' || sk.bottle === 'full' ? sk.bottle : null,
         partner: typeof sk.partner === 'string' ? sk.partner : null,
+        mother: typeof sk.mother === 'string' ? sk.mother : null,
       }));
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
@@ -4082,6 +4187,16 @@ class Game {
       // autonomous gathering / tool-making.
       npcReproduce: () => this.npcReproduce(),
       npcPairUp: () => this.npcPairUp(),
+      // A crying baby and the mother feeding it. setKidHunger(i, n)
+      // sets one kid's hunger; babyCrying(i) says whether that kid
+      // is a baby crying for food; eveSeekKind/kidSeekKind say what
+      // the mother is doing ('baby' = on her way to feed them).
+      setKidHunger: (i: number, n: number) => { const k = this.kids[i]; if (k) k.hunger = Math.max(0, Math.min(100, n)); },
+      babyCrying: (i: number) => { const k = this.kids[i]; return k ? this.kidStage(k) === 'Child' && k.hunger < BABY_CRY_HUNGER : false; },
+      eveSeekKind: () => this.eve.seekKind,
+      kidSeekKind: (i = 0) => this.kids[i]?.seekKind ?? null,
+      kidMother: (i = 0) => this.kids[i]?.mother ?? null,
+      kidStarveTicks: (i = 0) => this.kids[i]?.starveTicks ?? 0,
       npcLastBirthTick: () => this.npcLastBirthTick,
       setNpcLastBirthTick: (n: number) => { this.npcLastBirthTick = n; },
       familyCenter: () => ({ ...this.familyCenter() }),
@@ -6122,6 +6237,12 @@ class Game {
     ctx.fillText(kid.name, cx + 1, top - 5);
     ctx.fillStyle = '#fff';
     ctx.fillText(kid.name, cx, top - 6);
+    // A crying baby shows it — a cry above their head, so you can
+    // see at a glance that their mother needs to come feed them.
+    if (stage === 'Child' && kid.hunger < BABY_CRY_HUNGER) {
+      ctx.font = '13px sans-serif';
+      ctx.fillText('😭', cx, top - 20);
+    }
     // In the shade of a tree, the shade falls on them too.
     this.drawShadeOverlay(ctx, cx, cy, 22 * scale, 30 * scale);
   }
