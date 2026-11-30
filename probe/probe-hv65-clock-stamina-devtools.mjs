@@ -41,6 +41,23 @@ const sleep = (ms) => page.waitForTimeout(ms);
 await page.goto(BASE, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__hv && document.querySelector('#game'), null, { timeout: 10000 });
 await sleep(500);
+// A crafting table unlocks the full recipe list. Place one next to
+// you (wherever you are standing) and stand by it before crafting
+// anything that is not a basic recipe.
+const tableByYou = async () => {
+  await page.evaluate(() => {
+    window.__hv.giveItem('craftingTable', 1);
+    window.__hv.equipHand('left', 'craftingTable');
+    const t = window.__hv.tile();
+    for (let y = t.y - 2; y <= t.y + 2; y++) {
+      for (let x = t.x - 2; x <= t.x + 2; x++) {
+        if (window.__hv.canPlaceTableAt(x, y) && window.__hv.placeTableAt(x, y)) return;
+      }
+    }
+  });
+  await sleep(200);
+};
+
 
 // Find a boulder near spawn.
 const boulder = await page.evaluate(() => {
@@ -60,6 +77,16 @@ const mining = await page.evaluate(async (boulder) => {
   const sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
   window.__hv.teleport(boulder.x, boulder.y + 1);
   await sleep2(600);
+  // A pickaxe needs the crafting table — put one down next to you.
+  window.__hv.giveItem('craftingTable', 1);
+  window.__hv.equipHand('left', 'craftingTable');
+  const pt = window.__hv.tile();
+  let placedTable = false;
+  for (let y = pt.y - 2; y <= pt.y + 2 && !placedTable; y++) {
+    for (let x = pt.x - 2; x <= pt.x + 2; x++) {
+      if (window.__hv.canPlaceTableAt(x, y) && window.__hv.placeTableAt(x, y)) { placedTable = true; break; }
+    }
+  }
   const hp0 = window.__hv.boulderHpAt(boulder.x, boulder.y);
   const noPick = window.__hv.mineAt(boulder.x, boulder.y);
   const hpAfterNoPick = window.__hv.boulderHpAt(boulder.x, boulder.y);
@@ -145,7 +172,17 @@ const recovery = await page.evaluate(async () => {
     const drank = window.__hv.drinkAt(water.x, water.y);
     afterDrink = { drank, thirst: window.__hv.thirst(), stamina: window.__hv.stamina() };
   }
-  // Sleep: place a bed and sleep in it.
+  // Sleep: place a bed and sleep in it. A bed needs the crafting
+  // table, so put one down next to you first.
+  window.__hv.giveItem('craftingTable', 1);
+  window.__hv.equipHand('left', 'craftingTable');
+  const pt = window.__hv.tile();
+  let placedTable = false;
+  for (let y = pt.y - 2; y <= pt.y + 2 && !placedTable; y++) {
+    for (let x = pt.x - 2; x <= pt.x + 2; x++) {
+      if (window.__hv.canPlaceTableAt(x, y) && window.__hv.placeTableAt(x, y)) { placedTable = true; break; }
+    }
+  }
   window.__hv.giveItem('wood', 5);
   window.__hv.craft('bed');
   window.__hv.equipHand('right', 'bed');

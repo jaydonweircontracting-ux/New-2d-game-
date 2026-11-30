@@ -37,6 +37,23 @@ const sleep = (ms) => page.waitForTimeout(ms);
 await page.goto(BASE, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__hv && document.querySelector('#game'), null, { timeout: 10000 });
 await sleep(500);
+// A crafting table unlocks the full recipe list. Place one next to
+// you (wherever you are standing) and stand by it before crafting
+// anything that is not a basic recipe.
+const tableByYou = async () => {
+  await page.evaluate(() => {
+    window.__hv.giveItem('craftingTable', 1);
+    window.__hv.equipHand('left', 'craftingTable');
+    const t = window.__hv.tile();
+    for (let y = t.y - 2; y <= t.y + 2; y++) {
+      for (let x = t.x - 2; x <= t.x + 2; x++) {
+        if (window.__hv.canPlaceTableAt(x, y) && window.__hv.placeTableAt(x, y)) return;
+      }
+    }
+  });
+  await sleep(200);
+};
+
 
 // Find a tree near spawn.
 const tree = await page.evaluate(() => {
@@ -77,6 +94,7 @@ console.log('sticks:', JSON.stringify(sticks));
 if (!sticks.ok || sticks.sticks !== 2) fails.push('1 wood should craft into 2 sticks, got ' + JSON.stringify(sticks));
 
 // (2) The four tool recipes.
+await tableByYou();
 const tools = await page.evaluate(() => {
   const out = {};
   // Axe: 4 wood + 2 sticks.
@@ -168,6 +186,16 @@ const kids = await page.evaluate(async () => {
   window.__hv.giveItem('goldenApple', 1);
   window.__hv.giveEveGoldenApple();
   // Bed: craft + place near Eve.
+  // A bed needs the crafting table — put one down next to you.
+  window.__hv.giveItem('craftingTable', 1);
+  window.__hv.equipHand('left', 'craftingTable');
+  const pt = window.__hv.tile();
+  let placedTable = false;
+  for (let y = pt.y - 2; y <= pt.y + 2 && !placedTable; y++) {
+    for (let x = pt.x - 2; x <= pt.x + 2; x++) {
+      if (window.__hv.canPlaceTableAt(x, y) && window.__hv.placeTableAt(x, y)) { placedTable = true; break; }
+    }
+  }
   window.__hv.giveItem('wood', 5);
   window.__hv.craft('bed');
   window.__hv.equipHand('right', 'bed');

@@ -37,6 +37,23 @@ const sleep = (ms) => page.waitForTimeout(ms);
 await page.goto(BASE, { waitUntil: 'load' });
 await page.waitForFunction(() => window.__hv && document.querySelector('#game'), null, { timeout: 10000 });
 await sleep(500);
+// A crafting table unlocks the full recipe list. Place one next to
+// you (wherever you are standing) and stand by it before crafting
+// anything that is not a basic recipe.
+const tableByYou = async () => {
+  await page.evaluate(() => {
+    window.__hv.giveItem('craftingTable', 1);
+    window.__hv.equipHand('left', 'craftingTable');
+    const t = window.__hv.tile();
+    for (let y = t.y - 2; y <= t.y + 2; y++) {
+      for (let x = t.x - 2; x <= t.x + 2; x++) {
+        if (window.__hv.canPlaceTableAt(x, y) && window.__hv.placeTableAt(x, y)) return;
+      }
+    }
+  });
+  await sleep(200);
+};
+
 
 // (1) Eve starts with no tool, even when assigned wood work.
 const start = await page.evaluate(() => {
@@ -48,6 +65,7 @@ if (start.tool !== null) fails.push('Eve should start with no tool, got ' + star
 if (start.work !== 'wood') fails.push('assigning wood work should set her work, got ' + start.work);
 
 // (2) Giving her a Wood Axe takes it from you and sets eveTool.
+await tableByYou();
 const giveAxe = await page.evaluate(() => {
   window.__hv.giveItem('wood', 4); window.__hv.giveItem('stick', 2);
   window.__hv.craft('woodAxe');

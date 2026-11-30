@@ -127,6 +127,11 @@ for (const o of BUILDING_OBJECTS) {
   RECIPES.push({ id: o.id, name: o.name, needs, makes: { id: o.id, count: 1 } });
 }
 
+/** The recipes you can craft anywhere (basic crafting, always shown
+ * in the menu). Everything else needs a crafting table nearby —
+ * you cannot see or craft it until you stand at one. */
+const BASIC_RECIPES = new Set(['wall', 'plank', 'stick', 'craftingTable']);
+
 interface SaveData {
   version: 1;
   seed: number;
@@ -208,8 +213,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 81;
-const RECENT_UPDATE = 'Buildings are in the Crafting menu — craft a blueprint, place the building, and walk in its door to its own interior. All the village buildings and objects are craftable now.';
+const HOLLOWVALE_VERSION = 82;
+const RECENT_UPDATE = 'Most recipes need a crafting table now — the menu only shows walls, planks, sticks and the table itself until you stand at one.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -762,6 +767,10 @@ class Game {
   private craft(recipeId: string): boolean {
     const r = RECIPES.find((x) => x.id === recipeId);
     if (!r) return false;
+    // Most recipes need a crafting table nearby — only the basic
+    // ones (walls, planks, sticks, and the table itself) craft
+    // anywhere. The rest cannot be made out in the field.
+    if (!BASIC_RECIPES.has(recipeId) && !this.nearCraftingTable()) return false;
     for (const need of r.needs) {
       if (this.countOf(need.id) < need.count) return false;
     }
@@ -1194,6 +1203,13 @@ class Game {
   /** Is there a crafting table on this tile? */
   private isPlacedTable(x: number, y: number): boolean {
     return this.placedTables.some((t) => t.x === x && t.y === y);
+  }
+
+  /** Are you standing near a placed crafting table (within 2
+   * tiles)? The table unlocks the full recipe list — beds, chests,
+   * tools, blueprints, and every object. */
+  private nearCraftingTable(): boolean {
+    return this.placedTables.some((t) => Math.max(Math.abs(t.x - this.tile.x), Math.abs(t.y - this.tile.y)) <= 2);
   }
 
   /** Can a crafting table go on this tile? Same rules as a bed. */
@@ -2887,10 +2903,17 @@ class Game {
           const pct = (n.favor / NPC_FAVOR_MAX) * 100;
           return `<div class="log-entry"><div class="tab-row"><span>${esc(n.name)} <span class="muted">· ${esc(n.title)}</span></span><span class="skill-right">Favor ${n.favor}/${NPC_FAVOR_MAX}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span></span></div><div class="log-detail">${esc(n.detail)}</div></div>`;
         }).join(''));
-    // Crafting: real recipes from real materials. A bed takes 5 wood
-    // and goes into your bag. The Craft button is disabled until you
-    // have enough of every ingredient.
-    set('crafting', RECIPES.map((r) => {
+    // Crafting: basic recipes (walls, planks, sticks, and the
+    // table itself) are always here. The rest — beds, chests,
+    // tools, blueprints, objects — only appear when you stand near
+    // a placed crafting table. Basic first, then the table list.
+    // The Craft button is disabled until you have enough of every
+    // ingredient.
+    const nearTable = this.nearCraftingTable();
+    const visibleRecipes = RECIPES
+      .filter((r) => BASIC_RECIPES.has(r.id) || nearTable)
+      .sort((a, b) => Number(BASIC_RECIPES.has(b.id)) - Number(BASIC_RECIPES.has(a.id)));
+    set('crafting', visibleRecipes.map((r) => {
       const have = r.needs.every((need) => this.countOf(need.id) >= need.count);
       const needs = r.needs.map((need) => {
         const n = this.countOf(need.id);
@@ -2898,7 +2921,9 @@ class Game {
         return `<span class="${n >= need.count ? '' : 'warn'}">${name} ${n}/${need.count}</span>`;
       }).join(' · ');
       return `<div class="tab-row"><span>${Game.itemIcon(r.makes.id)} ${esc(r.name)} ×${r.makes.count}</span><span class="bag-equip"><button data-craft="${r.id}" ${have ? '' : 'disabled'}>Craft</button></span></div><div class="tab-note">${needs}</div>`;
-    }).join('') + '<div class="tab-note">Chop trees for wood, then craft here.</div>');
+    }).join('') + (nearTable
+      ? '<div class="tab-note">At the crafting table — the full list is open.</div>'
+      : '<div class="tab-note">Stand near a crafting table to see more recipes.</div>') + '<div class="tab-note">Chop trees for wood, then craft here.</div>');
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
@@ -3235,6 +3260,8 @@ class Game {
       interiorSize: (id: string) => { const def = buildingById(id); return def ? this.interiorSize(def) : null; },
       enterBuildingAt: (x: number, y: number) => { const at = this.buildingAt(x, y); return at ? this.enterBuilding(at.b) : false; },
       exitBuilding: () => this.exitBuilding(),
+      nearCraftingTable: () => this.nearCraftingTable(),
+      basicRecipes: () => RECIPES.filter((r) => BASIC_RECIPES.has(r.id)).map((r) => r.id),
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,

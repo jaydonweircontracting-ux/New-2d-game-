@@ -30,6 +30,23 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 await page.goto(GAME_URL, { waitUntil: 'domcontentloaded' });
 await page.waitForFunction(() => window.__hv && window.__hv.tick, null, { timeout: 15000 });
 await sleep(500);
+// A crafting table unlocks the full recipe list. Place one next to
+// you (wherever you are standing) and stand by it before crafting
+// anything that is not a basic recipe.
+const tableByYou = async () => {
+  await page.evaluate(() => {
+    window.__hv.giveItem('craftingTable', 1);
+    window.__hv.equipHand('left', 'craftingTable');
+    const t = window.__hv.tile();
+    for (let y = t.y - 2; y <= t.y + 2; y++) {
+      for (let x = t.x - 2; x <= t.x + 2; x++) {
+        if (window.__hv.canPlaceTableAt(x, y) && window.__hv.placeTableAt(x, y)) return;
+      }
+    }
+  });
+  await sleep(200);
+};
+
 
 // (1) The crafting menu has all 10 building blueprints and the
 // object recipes (10 buildings + 88 objects + the old recipes).
@@ -42,6 +59,7 @@ if (!blueprints.some((r) => r.id === 'cottageBlueprint')) fails.push('cottageBlu
 if (objects.length !== 6) fails.push(`the 6 sample object recipes should exist, got ${objects.length}`);
 
 // (2) Craft a cottage blueprint: 20 wood + 5 stone.
+await tableByYou();
 const craft = await page.evaluate(() => {
   window.__hv.giveItem('wood', 30);
   window.__hv.giveItem('stone', 10);
