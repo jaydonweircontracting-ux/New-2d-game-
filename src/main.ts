@@ -247,8 +247,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 89;
-const RECENT_UPDATE = 'Stamina comes back on its own now — rest about 30 seconds and you are full again, so you can never get stuck unable to chop a tree.';
+const HOLLOWVALE_VERSION = 90;
+const RECENT_UPDATE = 'Spending the night with Eve now shows the night scene full screen, with a close button to dismiss it. The baby is still born as before.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -1558,7 +1558,22 @@ class Game {
     });
     setText('eve-greeting', `The night passes... and a baby is born. Meet ${name}, our child.`);
     this.renderMenuTab();
+    // The night scene: the image you sent, full screen, with a
+    // close button. It shows every time you spend the night.
+    this.showEveNightScene();
     return true;
+  }
+
+  /** Show the night scene with Eve (the image, full screen). */
+  private showEveNightScene(): void {
+    const el = document.getElementById('eve-night-scene');
+    if (el) el.hidden = false;
+  }
+
+  /** Hide the night scene with Eve. */
+  private hideEveNightScene(): void {
+    const el = document.getElementById('eve-night-scene');
+    if (el) el.hidden = true;
   }
 
   /** Two grown children have a baby: when a grown son and a grown
@@ -4002,6 +4017,9 @@ class Game {
       setKidBornTick: (i: number, tick: number) => { const k = this.kids[i]; if (k) k.bornTick = tick; },
       setKidGender: (i: number, g: 'male' | 'female') => { const k = this.kids[i]; if (k) k.gender = g; },
       spendNightWithEve: () => this.spendNightWithEve(),
+      showEveNightScene: () => this.showEveNightScene(),
+      hideEveNightScene: () => this.hideEveNightScene(),
+      eveNightSceneVisible: () => { const el = document.getElementById('eve-night-scene'); return el ? !el.hidden : false },
       talkToKid: (i = 0) => { const k = this.kids[i]; return k ? this.talkToKid(k) : false; },
       // Grown children having children, the family home, and
       // autonomous gathering / tool-making.
@@ -4285,6 +4303,7 @@ class Game {
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
     document.getElementById('eve-berry')?.addEventListener('click', () => this.giveBerryToEve());
     document.getElementById('eve-night')?.addEventListener('click', () => this.spendNightWithEve());
+    document.getElementById('eve-night-close')?.addEventListener('click', () => this.hideEveNightScene());
     // Work assignment: give Eve or your child a job, or stop it so
     // they go back to their regular behavior.
     document.getElementById('eve-work-wood')?.addEventListener('click', () => this.assignWork('eve', 'wood'));
