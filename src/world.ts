@@ -41,6 +41,10 @@ export class World {
     // ...and any saplings or trees grown from them.
     World.saplings.clear();
     World.plantedTrees.clear();
+    // ...and any picked mushrooms.
+    World.pickedMushrooms.clear();
+    // ...and any grass tufts cut with a scythe.
+    World.cutTufts.clear();
   }
 
   /** Chopped trees: remaining HP per tree tile, keyed "tx,ty".
@@ -52,6 +56,9 @@ export class World {
   static boulderHp = new Map<string, number>();
   static readonly BOULDER_HP = 3;
   static TREE_HP = 3;
+  /** Mushrooms picked, by tile — a picked mushroom is gone (the
+   * world is huge, so there are always more nearby). */
+  static pickedMushrooms = new Set<string>();
   /** The last chop (tile + time), for the shake animation. */
   static lastChop: { key: string; at: number } | null = null;
 
@@ -195,6 +202,28 @@ export class World {
     for (const [k, v] of entries) {
       if (typeof k === 'string' && typeof v === 'number' && v >= 0 && v < World.BOULDER_HP) World.boulderHp.set(k, v);
     }
+  }
+
+  /** Picked-mushroom entries (for saving). */
+  static pickedMushroomEntries(): string[] {
+    return [...World.pickedMushrooms];
+  }
+
+  /** Restore picked-mushroom state from a save. */
+  static setPickedMushrooms(entries: string[]): void {
+    World.pickedMushrooms.clear();
+    for (const k of entries) if (typeof k === 'string') World.pickedMushrooms.add(k);
+  }
+
+  /** Cut-tuft entries (for saving). */
+  static cutTuftEntries(): string[] {
+    return [...World.cutTufts];
+  }
+
+  /** Restore cut-tuft state from a save. */
+  static setCutTufts(entries: string[]): void {
+    World.cutTufts.clear();
+    for (const k of entries) if (typeof k === 'string') World.cutTufts.add(k);
   }
 
   /** 0..2π phase derived from the seed (0 when the seed is 0, so the
@@ -535,6 +564,7 @@ export class World {
 
   static isTuft(tx: number, ty: number): boolean {
     if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBush(tx, ty)) return false;
+    if (World.cutTufts.has(tx + ',' + ty)) return false;
     const biome = World.regionBiomeAt(tx, ty);
     return World.hash(tx + 2111, ty + 1709) < (biome === 'marsh' ? 0.25 : biome === 'dry' ? 0.05 : 0.15);
   }
@@ -562,6 +592,36 @@ export class World {
     const biome = World.regionBiomeAt(tx, ty);
     return World.hash(tx + 4201, ty + 3901) < (biome === 'marsh' ? 0.08 : biome === 'dry' ? 0.02 : 0.05);
   }
+
+  /** Wild mushrooms: an easy food to find when starting — they grow
+   * in damp shade (forest and marsh most, a few in a meadow, almost
+   * none in a dry wastes). Walkable, like a flower; tap one to pick
+   * it. A picked mushroom is gone. */
+  static isMushroom(tx: number, ty: number): boolean {
+    if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBush(tx, ty) || World.isTuft(tx, ty) || World.isBoulder(tx, ty) || World.isRock(tx, ty) || World.isFlower(tx, ty)) return false;
+    if (World.pickedMushrooms.has(tx + ',' + ty)) return false;
+    const biome = World.regionBiomeAt(tx, ty);
+    return World.hash(tx + 5101, ty + 4701) < (biome === 'forest' ? 0.05 : biome === 'marsh' ? 0.04 : biome === 'dry' ? 0.01 : 0.03);
+  }
+
+  /** Pick the mushroom on this tile. Returns false if there is
+   * none there. */
+  static pickMushroom(tx: number, ty: number): boolean {
+    if (!World.isMushroom(tx, ty)) return false;
+    World.pickedMushrooms.add(tx + ',' + ty);
+    return true;
+  }
+
+  /** Cut a grass tuft away (the scythe clears it). Returns false
+   * if there is no tuft there. */
+  static cutTuft(tx: number, ty: number): boolean {
+    if (!World.isTuft(tx, ty)) return false;
+    World.cutTufts.add(tx + ',' + ty);
+    return true;
+  }
+
+  /** Grass tufts cut away with a scythe, by tile. */
+  static cutTufts = new Set<string>();
 
   /** A flower's colour, picked by hash: red, yellow, white or purple. */
   static flowerColor(tx: number, ty: number): string {
@@ -813,6 +873,21 @@ export class World {
           ctx.fillStyle = 'hsl(50, 90%, 60%)';
           ctx.beginPath();
           ctx.arc(bx, by - 2, 1, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (World.isMushroom(tx, ty)) {
+          // Wild mushroom: a short cream stem and a brown cap with
+          // a lighter spot — an easy food to spot and pick.
+          const bx = px + 10 + Math.floor(World.hash(tx + 600, ty) * 12);
+          const by = py + 16 + Math.floor(World.hash(tx, ty + 600) * 8);
+          ctx.fillStyle = 'hsl(40, 30%, 85%)';
+          ctx.fillRect(bx - 1, by, 3, 7);
+          ctx.fillStyle = 'hsl(25, 55%, 38%)';
+          ctx.beginPath();
+          ctx.arc(bx, by, 6, Math.PI, 0);
+          ctx.fill();
+          ctx.fillStyle = 'hsl(40, 60%, 80%)';
+          ctx.beginPath();
+          ctx.arc(bx - 2, by - 2, 1.5, 0, Math.PI * 2);
           ctx.fill();
         } else if (World.isTuft(tx, ty)) {
           ctx.strokeStyle = 'hsl(95, 55%, 48%)';

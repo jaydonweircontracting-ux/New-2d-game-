@@ -57,6 +57,11 @@ interface ItemStack {
 const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number }> = {
   wood: { name: 'Wood', weight: 2 },
   berry: { name: 'Berry', weight: 0.1, hunger: 15 },
+  mushroom: { name: 'Mushroom', weight: 0.1, hunger: 10 },
+  grassSeed: { name: 'Grass Seed', weight: 0.1 },
+  wheatSeed: { name: 'Wheat Seed', weight: 0.1 },
+  wheat: { name: 'Wheat', weight: 0.5 },
+  bread: { name: 'Bread', weight: 0.5, hunger: 25 },
   goldenApple: { name: 'Golden Apple', weight: 0.5 },
   bed: { name: 'Bed', weight: 5 },
   sapling: { name: 'Sapling', weight: 0.5 },
@@ -70,6 +75,11 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   woodSword: { name: 'Wood Sword', weight: 2 },
   woodPickaxe: { name: 'Wood Pickaxe', weight: 2 },
   woodHammer: { name: 'Wood Hammer', weight: 2 },
+  scythe: { name: 'Scythe', weight: 2 },
+  stoneHoe: { name: 'Stone Hoe', weight: 2 },
+  waterBottle: { name: 'Wooden Water Bottle', weight: 0.5 },
+  waterBottleFull: { name: 'Wooden Water Bottle (Full)', weight: 1 },
+  waterWell: { name: 'Well', weight: 8 },
 };
 
 // Buildings and objects (Pixel Village Pack, see buildings.ts):
@@ -105,6 +115,17 @@ const RECIPES: { id: string; name: string; needs: { id: string; count: number }[
   { id: 'woodSword', name: 'Wood Sword', needs: [{ id: 'wood', count: 3 }, { id: 'stick', count: 1 }], makes: { id: 'woodSword', count: 1 } },
   { id: 'woodPickaxe', name: 'Wood Pickaxe', needs: [{ id: 'wood', count: 3 }, { id: 'stick', count: 2 }], makes: { id: 'woodPickaxe', count: 1 } },
   { id: 'woodHammer', name: 'Wood Hammer', needs: [{ id: 'wood', count: 2 }, { id: 'stick', count: 3 }], makes: { id: 'woodHammer', count: 1 } },
+  // A scythe cuts grass (for seeds) and harvests ripe wheat — 3
+  // sticks and 3 stone. A stone hoe tills grass into a dirt patch
+  // for planting — 2 stone and 3 sticks. A wooden water bottle
+  // holds river water to drink — 2 wood. Bread is baked at a
+  // crafting table — 3 wheat makes 1 loaf. A well is a stone-lined
+  // water source you place near home — 10 stone and 5 wood.
+  { id: 'scythe', name: 'Scythe', needs: [{ id: 'stick', count: 3 }, { id: 'stone', count: 3 }], makes: { id: 'scythe', count: 1 } },
+  { id: 'stoneHoe', name: 'Stone Hoe', needs: [{ id: 'stone', count: 2 }, { id: 'stick', count: 3 }], makes: { id: 'stoneHoe', count: 1 } },
+  { id: 'waterBottle', name: 'Wooden Water Bottle', needs: [{ id: 'wood', count: 2 }], makes: { id: 'waterBottle', count: 1 } },
+  { id: 'bread', name: 'Bread', needs: [{ id: 'wheat', count: 3 }], makes: { id: 'bread', count: 1 } },
+  { id: 'waterWell', name: 'Well', needs: [{ id: 'stone', count: 10 }, { id: 'wood', count: 5 }], makes: { id: 'waterWell', count: 1 } },
 ];
 
 // Building blueprints: crafting one gives the blueprint item,
@@ -130,7 +151,7 @@ for (const o of BUILDING_OBJECTS) {
 /** The recipes you can craft anywhere (basic crafting, always shown
  * in the menu). Everything else needs a crafting table nearby —
  * you cannot see or craft it until you stand at one. */
-const BASIC_RECIPES = new Set(['wall', 'plank', 'stick', 'craftingTable']);
+const BASIC_RECIPES = new Set(['wall', 'plank', 'stick', 'craftingTable', 'waterBottle']);
 
 interface SaveData {
   version: 1;
@@ -152,7 +173,7 @@ interface SaveData {
     skills: { name: string; level: number; xp: number }[];
     items: ItemStack[];
     hands: { left: ItemStack | null; right: ItemStack | null };
-    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | null };
+    eve: { tile: Vec; facing: Dir; favor: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null };
     goldenAppleTaken: boolean;
     hunger: number;
     thirst: number;
@@ -174,15 +195,19 @@ interface SaveData {
   placedWalls: [number, number][];
   placedBuildings: { id: string; x: number; y: number }[];
   groundItems: { id: string; name: string; count: number; x: number; y: number }[];
+  dirtPatches: { x: number; y: number; crop: { plantedTick: number } | null }[];
+  placedWells: [number, number][];
+  pickedMushrooms: string[];
+  cutTufts: string[];
   boulders: [string, number][];
-  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | null }[];
+  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null }[];
 }
 
 /** The build shown in the menu (top right), and the one-line note
  * describing the most recent update. Bump both every release. */
 /** The four wooden tools — the items that show in a hand when
  * selected, and that Eve / your child hold while working. */
-const TOOL_IDS = new Set(['woodAxe', 'woodSword', 'woodPickaxe', 'woodHammer']);
+const TOOL_IDS = new Set(['woodAxe', 'woodSword', 'woodPickaxe', 'woodHammer', 'scythe', 'stoneHoe']);
 
 /** Cached icon images for the tools, so the world can draw one in
  * a hand. Loads lazily from the same paths the Bag uses. */
@@ -214,8 +239,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 84;
-const RECENT_UPDATE = 'NPCs keep what they gather in their own inventory and bring it to you, store it in a chest, or set it down near home — and a crafting table can stand on a plank floor.';
+const HOLLOWVALE_VERSION = 85;
+const RECENT_UPDATE = 'Mushrooms to pick and eat, a scythe and a stone hoe to farm wheat and bake bread, a wooden water bottle and a well — and NPCs do it all on their own too.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -272,7 +297,7 @@ interface Kid {
   hunger: number;
   thirst: number;
   energy: number;
-  seekKind: 'water' | 'bush' | 'rest' | null;
+  seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null;
   /** Assigned work ('wood' = chop trees, 'berries' = gather
    * berries, 'stone' = mine boulders, null = no work, just
    * wandering). workTarget is the resource tile they are heading
@@ -294,13 +319,25 @@ interface Kid {
    * not have. You give it to them from your own inventory, and you
    * can take it back. With an axe they chop twice as fast; with a
    * pickaxe they mine twice as fast. */
-  tool: 'woodAxe' | 'woodPickaxe' | null;
+  tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null;
+  /** A wooden water bottle they made ('empty' or 'full'), or null
+   * when they have none. They fill it at a river or a well and
+   * drink from it when they are thirsty. */
+  bottle?: 'empty' | 'full' | null;
+  /** A farm job they are doing on their own ('harvest' = cut ripe
+   * wheat, 'plant' = sow seeds on a patch, 'till' = turn grass
+   * into a dirt patch, 'cut' = cut grass for seeds). */
+  farmJob?: 'harvest' | 'plant' | 'till' | 'cut';
 }
 
 /** Ticks per growth stage (2880 ticks = 2 game days at 1 tick =
  * 1 game minute). Child 0–2879, Teen 2880–5759, Adult 5760+ —
  * a child takes 4 game days to fully grow. */
 const KID_GROW_TICKS = 2880;
+
+/** Ticks for wheat to grow from a planted seed to ripe (2880 ticks
+ * = 2 game days, like one kid growth stage). */
+const WHEAT_GROW_TICKS = 2880;
 
 /** The starting area Eve and your child wander in (8 tiles around
  * the spawn). They stay inside it, so they are always nearby. */
@@ -626,6 +663,15 @@ class Game {
    * else dropped in the world. Each is a pile on one tile; walking
    * onto it (or tapping it) picks it up. They save with the game. */
   private groundItems: { id: string; name: string; count: number; x: number; y: number }[] = [];
+  /** Tilled dirt patches: grass a hoe turned into lumpy brown soil.
+   * A patch can hold one wheat crop, planted from a wheat seed; the
+   * wheat grows over 2 days and turns yellow when it is ripe. They
+   * save with the game. */
+  private dirtPatches: { x: number; y: number; crop: { plantedTick: number } | null }[] = [];
+  /** Wells placed in the world (tile coords). A well is a stone
+   * water source: tap it to drink, or to fill a wooden water
+   * bottle. They save with the game. */
+  private placedWells: { x: number; y: number }[] = [];
   /** The building whose interior you are inside right now (its id
    * and footprint top-left), or null when you are outside. */
   private insideBuilding: { id: string; x: number; y: number } | null = null;
@@ -651,6 +697,11 @@ class Game {
   private placingItem: string | null = null;
   private placeTarget: { x: number; y: number } | null = null;
   private placeHoldTimer: number | null = null;
+  /** Hold-to-till: while the finger is held down with a stone hoe
+   * in hand, the tile under it highlights yellow until release,
+   * when it becomes a dirt patch. */
+  private tillingTile: { x: number; y: number } | null = null;
+  private tillHoldTimer: number | null = null;
   /** Bag contents — stacks of real items (wood from chopping trees). */
   private items: ItemStack[] = [];
   /** What each hand holds — two slots, like a hotbar with two slots.
@@ -666,7 +717,7 @@ class Game {
   private selectedBagItem: string | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | null } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
     hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null, carried: [], tool: null,
@@ -1048,6 +1099,26 @@ class Game {
     return best;
   }
 
+  /** The nearest well to a tile, or null if no well is placed. */
+  private nearestWell(x: number, y: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestDist = Infinity;
+    for (const w of this.placedWells) {
+      const d = Math.abs(w.x - x) + Math.abs(w.y - y);
+      if (d < bestDist) { bestDist = d; best = w; }
+    }
+    return best;
+  }
+
+  /** A walkable tile beside a well to stand on while drinking. */
+  private wellSideTile(well: { x: number; y: number }, self: 'eve' | 'kid'): { x: number; y: number } | null {
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const x = well.x + dx, y = well.y + dy;
+      if (this.isWalkableForNpc(x, y, self)) return { x, y };
+    }
+    return null;
+  }
+
   /** Move a stack of an item into a chest. */
   private storeInChest(chest: { items: ItemStack[] }, id: string, name: string, n: number): void {
     if (n <= 0) return;
@@ -1218,6 +1289,31 @@ class Game {
     return this.placedTables.some((t) => Math.max(Math.abs(t.x - this.tile.x), Math.abs(t.y - this.tile.y)) <= 2);
   }
 
+  /** Is there a crafting table within 2 tiles of this tile (for an
+   * NPC — the same range you use)? */
+  private nearCraftingTableAt(x: number, y: number): boolean {
+    return this.placedTables.some((t) => Math.max(Math.abs(t.x - x), Math.abs(t.y - y)) <= 2);
+  }
+
+  /** A grass tile near a point that an NPC can till into a dirt
+   * patch (and stand beside — the tile itself is walkable, so the
+   * NPC tills the tile they are standing on when they arrive). */
+  private findTillSpot(x: number, y: number, self: 'eve' | 'kid'): Vec | null {
+    for (let r = 0; r <= NPC_HOME_RADIUS; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const tx = x + dx, ty = y + dy;
+          if (!this.canTillAt(tx, ty)) continue;
+          if (!this.isWalkableForNpc(tx, ty, self)) continue;
+          if (!this.nearHome(tx, ty)) continue;
+          return { x: tx, y: ty };
+        }
+      }
+    }
+    return null;
+  }
+
   /** Can a crafting table go on this tile? Same rules as a bed —
    * and (v84) it can stand on a placed wood plank floor, like a
    * bed does. */
@@ -1242,7 +1338,7 @@ class Game {
    * for use, and placing takes from the hand you selected. With no
    * hand selected it is the first hand holding a placeable. */
   private heldPlaceableHand(): { hand: 'left' | 'right'; item: string } | null {
-    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall' || isBlueprintId(id);
+    const isPlaceable = (id?: string) => id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall' || id === 'waterWell' || isBlueprintId(id);
     if (this.selectedHand) {
       const id = this.hands[this.selectedHand]?.id;
       if (isPlaceable(id)) return { hand: this.selectedHand, item: id as string };
@@ -1262,6 +1358,7 @@ class Game {
     if (item === 'plank') return this.canPlacePlankAt(x, y);
     if (item === 'chest') return this.canPlaceChestAt(x, y);
     if (item === 'wall') return this.canPlaceWallAt(x, y);
+    if (item === 'waterWell') return this.canPlaceWellAt(x, y);
     if (isBlueprintId(item)) {
       const def = buildingForBlueprint(item);
       return def ? this.canPlaceBuildingAt(def.id, x, y) : false;
@@ -1295,6 +1392,7 @@ class Game {
     else if (item === 'plank') ok = this.placePlankAt(x, y);
     else if (item === 'chest') ok = this.placeChestAt(x, y);
     else if (item === 'wall') ok = this.placeWallAt(x, y);
+    else if (item === 'waterWell') ok = this.placeWellAt(x, y);
     else if (isBlueprintId(item)) ok = this.placeBuildingAt(item, x, y);
     if (ok) this.spendAction(2, 1);
     return ok;
@@ -1522,6 +1620,7 @@ class Game {
     if (this.isPlacedTable(x, y)) return false;
     if (this.isPlacedChest(x, y)) return false;
     if (this.isPlacedWall(x, y)) return false;
+    if (this.isPlacedWell(x, y)) return false;
     if (this.isBuildingTile(x, y)) return false;
     if (x === this.tile.x && y === this.tile.y) return false;
     if (self === 'eve') {
@@ -1664,7 +1763,7 @@ class Game {
    * until their energy recovers. Thirst comes first, then hunger,
    * then rest — and an exhausted NPC (energy 0) rests no matter
    * what. */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | null }, self: 'eve' | 'kid'): void {
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
     if (this.clock.tick % 12 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
@@ -1692,28 +1791,61 @@ class Game {
       this.pinNpc(npc);
       return;
     }
-    // Thirsty: go to water and drink. (Thirst first — you can go
-    // longer without food than without water.)
-    if (npc.thirst < NPC_NEED_LOW && npc.seekKind !== 'water') {
-      const water = this.findNearestWater(npc.tile.x, npc.tile.y);
-      const side = water ? this.waterSideTile(water, self) : null;
-      if (side) {
-        npc.seekKind = 'water';
-        npc.wanderTarget = side;
-        npc.wanderPauseUntil = 0;
+    // Thirsty: drink from a full bottle if you have one; otherwise
+    // go to water and drink. A well is closer and easier than a
+    // river, so it wins when one is placed. (Thirst first — you can
+    // go longer without food than without water.)
+    if (npc.thirst < NPC_NEED_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well') {
+      if ((npc as { bottle?: 'empty' | 'full' | null }).bottle === 'full') {
+        npc.thirst = Math.min(100, npc.thirst + 20);
+        (npc as { bottle?: 'empty' | 'full' | null }).bottle = 'empty';
+      } else {
+        const well = this.nearestWell(npc.tile.x, npc.tile.y);
+        const wellSide = well ? this.wellSideTile(well, self) : null;
+        if (wellSide) {
+          npc.seekKind = 'well';
+          npc.wanderTarget = wellSide;
+          npc.wanderPauseUntil = 0;
+        } else {
+          const water = this.findNearestWater(npc.tile.x, npc.tile.y);
+          const side = water ? this.waterSideTile(water, self) : null;
+          if (side) {
+            npc.seekKind = 'water';
+            npc.wanderTarget = side;
+            npc.wanderPauseUntil = 0;
+          }
+        }
       }
     }
-    // Hungry: go to a bush and eat a berry.
-    if (npc.hunger < NPC_NEED_LOW && npc.seekKind !== 'bush' && npc.seekKind !== 'water') {
-      const bush = this.findNearestBush(npc.tile.x, npc.tile.y);
-      if (bush) {
-        npc.seekKind = 'bush';
-        npc.wanderTarget = { ...bush };
-        npc.wanderPauseUntil = 0;
+    // Hungry: eat what you are carrying first (a mushroom, a berry
+    // or bread — real food, never from thin air); otherwise go to
+    // the nearest mushroom or bush, whichever is closer, and eat
+    // there.
+    if (npc.hunger < NPC_NEED_LOW && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'water' && npc.seekKind !== 'well') {
+      const food = npc.carried.find((s) => s.id === 'mushroom' || s.id === 'berry' || s.id === 'bread');
+      if (food) {
+        const gain = food.id === 'mushroom' ? 10 : food.id === 'berry' ? 15 : 25;
+        npc.hunger = Math.min(100, npc.hunger + gain);
+        food.count -= 1;
+        if (food.count === 0) npc.carried = npc.carried.filter((s) => s.id !== food.id);
+      } else {
+        const mushroom = this.findNearestMushroom(npc.tile.x, npc.tile.y);
+        const bush = this.findNearestBush(npc.tile.x, npc.tile.y);
+        const md = mushroom ? Math.max(Math.abs(mushroom.x - npc.tile.x), Math.abs(mushroom.y - npc.tile.y)) : Infinity;
+        const bd = bush ? Math.max(Math.abs(bush.x - npc.tile.x), Math.abs(bush.y - npc.tile.y)) : Infinity;
+        if (mushroom && md <= bd) {
+          npc.seekKind = 'mushroom';
+          npc.wanderTarget = { ...mushroom };
+          npc.wanderPauseUntil = 0;
+        } else if (bush) {
+          npc.seekKind = 'bush';
+          npc.wanderTarget = { ...bush };
+          npc.wanderPauseUntil = 0;
+        }
       }
     }
     // Tired: stop and rest (unless already going for food/water).
-    if (npc.energy < NPC_REST_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'bush') {
+    if (npc.energy < NPC_REST_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom') {
       npc.seekKind = 'rest';
       npc.wanderTarget = null;
       this.pinNpc(npc);
@@ -1733,6 +1865,63 @@ class Game {
     // This runs before storing, so the wood goes to the axe
     // instead of into a chest.
     this.npcMaybeMakeTool(npc);
+    // A water bottle: an NPC with 2 spare wood makes one, so they
+    // can carry water and drink without walking to the river.
+    // Only on an explicit work assignment — an idle or
+    // auto-gathering NPC delivers whatever they carry, and that
+    // wood is for the chest or the player, not for a bottle.
+    if (npc.work) this.npcMaybeMakeBottle(npc as { carried: ItemStack[]; bottle?: 'empty' | 'full' | null });
+    // Baking bread: an NPC carrying 3 wheat who is standing near a
+    // crafting table bakes a loaf (it goes into what they carry,
+    // like everything else they make).
+    {
+      const wheat = npc.carried.find((s) => s.id === 'wheat');
+      if (wheat && wheat.count >= 3 && this.nearCraftingTableAt(npc.tile.x, npc.tile.y)) {
+        wheat.count -= 3;
+        if (wheat.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'wheat');
+        this.npcAddCarried(npc, 'bread', 'Bread', 1);
+      }
+    }
+    // Farming on their own: an idle NPC (no assignment, no pressing
+    // need, and no farm job already) who knows the work tends the
+    // wheat — harvest what is ripe, plant seeds on an empty patch,
+    // or till a fresh patch near home when they have a hoe (or can
+    // make one from what they carry). They stay near home, like
+    // everything else.
+    if (!npc.work && !npc.autoWork && !npc.seekKind && !(npc as { farmJob?: 'harvest' | 'plant' | 'till' }).farmJob) {
+      const ripe = this.findNearestDirtPatch(npc.tile.x, npc.tile.y, true);
+      if (ripe && this.nearHome(ripe.x, ripe.y)) {
+        if (npc.tool !== 'scythe' && !this.npcCraftTool(npc, 'scythe')) {
+          // No scythe and no materials to make one — leave it.
+        } else {
+          npc.wanderTarget = { x: ripe.x, y: ripe.y };
+          npc.wanderPauseUntil = 0;
+          npc.workTarget = { x: ripe.x, y: ripe.y };
+          npc.autoWork = null;
+          (npc as { farmJob?: 'harvest' | 'plant' | 'till' }).farmJob = 'harvest';
+        }
+      } else {
+        const seeds = npc.carried.find((s) => s.id === 'wheatSeed');
+        const empty = this.findNearestDirtPatch(npc.tile.x, npc.tile.y, false);
+        if (seeds && seeds.count > 0 && empty && this.nearHome(empty.x, empty.y)) {
+          npc.wanderTarget = { x: empty.x, y: empty.y };
+          npc.wanderPauseUntil = 0;
+          npc.workTarget = { x: empty.x, y: empty.y };
+          (npc as { farmJob?: 'harvest' | 'plant' | 'till' }).farmJob = 'plant';
+        } else if (seeds && seeds.count > 0) {
+          // No empty patch: till a fresh one near home, if they
+          // have a hoe or can make one.
+          const home = this.familyCenter();
+          const spot = this.findTillSpot(home.x, home.y, self);
+          if (spot && (npc.tool === 'stoneHoe' || this.npcCraftTool(npc, 'stoneHoe'))) {
+            npc.wanderTarget = { x: spot.x, y: spot.y };
+            npc.wanderPauseUntil = 0;
+            npc.workTarget = { x: spot.x, y: spot.y };
+            (npc as { farmJob?: 'harvest' | 'plant' | 'till' }).farmJob = 'till';
+          }
+        }
+      }
+    }
     // Delivering: when what they carry gets near the weight limit,
     // they take it where it belongs — and they do the same when
     // their work ends and they are carrying anything — so they
@@ -1784,6 +1973,56 @@ class Game {
         this.restNpc(npc);
         return;
       }
+    }
+    // Farming: if they are on a farm job (harvest, plant, till or
+    // cut) and have arrived at the patch, do the job. The wheat
+    // goes into what they carry; a tilled patch gets a seed planted
+    // on it right away when they have one; cutting grass gives
+    // grass seeds and wheat seeds.
+    const farmJob = (npc as { farmJob?: 'harvest' | 'plant' | 'till' | 'cut' }).farmJob;
+    if (farmJob && !npc.seekKind && !delivering && npc.workTarget) {
+      if (npc.tile.x === npc.workTarget.x && npc.tile.y === npc.workTarget.y) {
+        if (farmJob === 'harvest') {
+          const patch = this.dirtPatchAt(npc.workTarget.x, npc.workTarget.y);
+          if (patch && this.wheatStageAt(patch) === 2) {
+            patch.crop = null;
+            this.npcGather(npc, 'wheat', 'Wheat', 2);
+          }
+        } else if (farmJob === 'plant') {
+          const patch = this.dirtPatchAt(npc.workTarget.x, npc.workTarget.y);
+          const seeds = npc.carried.find((s) => s.id === 'wheatSeed');
+          if (patch && !patch.crop && seeds && seeds.count > 0) {
+            seeds.count -= 1;
+            if (seeds.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'wheatSeed');
+            patch.crop = { plantedTick: this.clock.tick };
+          }
+        } else if (farmJob === 'cut') {
+          if (World.cutTuft(npc.workTarget.x, npc.workTarget.y)) {
+            this.npcGather(npc, 'grassSeed', 'Grass Seed', 1);
+            this.npcGather(npc, 'wheatSeed', 'Wheat Seed', 1);
+          }
+        } else {
+          if (this.tillAt(npc.workTarget.x, npc.workTarget.y)) {
+            const seeds = npc.carried.find((s) => s.id === 'wheatSeed');
+            const patch = this.dirtPatchAt(npc.workTarget.x, npc.workTarget.y);
+            if (patch && seeds && seeds.count > 0) {
+              seeds.count -= 1;
+              if (seeds.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'wheatSeed');
+              patch.crop = { plantedTick: this.clock.tick };
+            }
+          }
+        }
+        (npc as { farmJob?: 'harvest' | 'plant' | 'till' | 'cut' }).farmJob = undefined;
+        npc.workTarget = null;
+        npc.wanderTarget = null;
+        npc.energy = Math.max(0, npc.energy - 2);
+        npc.hunger = Math.max(0, npc.hunger - 1);
+        this.pinNpc(npc);
+        this.restNpc(npc);
+        return;
+      }
+      // Not there yet: fall through to the step logic, which walks
+      // them toward wanderTarget (the patch).
     }
     // Work: if they have an assigned job — or a job they chose
     // themselves — and no pressing need, go to the nearest
@@ -1885,36 +2124,56 @@ class Game {
     if (!npc.wanderTarget || (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y)) {
       if (npc.seekKind === 'water') {
         npc.thirst = Math.min(100, npc.thirst + 20); // a drink
+        // Fill an empty bottle while you are at the water, so you
+        // can drink again later without coming back.
+        if ((npc as { bottle?: 'empty' | 'full' | null }).bottle === 'empty') (npc as { bottle?: 'empty' | 'full' | null }).bottle = 'full';
+        npc.seekKind = null;
+      } else if (npc.seekKind === 'well') {
+        npc.thirst = Math.min(100, npc.thirst + 20); // a drink from the well
+        if ((npc as { bottle?: 'empty' | 'full' | null }).bottle === 'empty') (npc as { bottle?: 'empty' | 'full' | null }).bottle = 'full';
         npc.seekKind = null;
       } else if (npc.seekKind === 'bush') {
         npc.hunger = Math.min(100, npc.hunger + 15); // a berry
+        npc.seekKind = null;
+      } else if (npc.seekKind === 'mushroom') {
+        // Eat the mushroom on this tile — real food from the
+        // world, not from thin air.
+        if (World.pickMushroom(npc.tile.x, npc.tile.y)) npc.hunger = Math.min(100, npc.hunger + 10);
         npc.seekKind = null;
       }
       // Wanting to gather: an idle NPC (no assignment, no pressing
       // need) sometimes heads out for one nearby resource, then
       // comes straight back to the family. Without a tool they
       // want wood, to make an axe with; otherwise they take
-      // whatever is closest — wood, stone or berries. Only
-      // resources near home count, so they never wander off.
+      // whatever is closest — wood, stone or berries. With a
+      // scythe and no wheat seeds, they cut grass for seeds
+      // instead. Only resources near home count, so they never
+      // wander off.
       if (!npc.work && !npc.autoWork && !npc.seekKind && Math.random() < 0.5) {
-        const want: 'wood' | 'stone' | 'berries' = !npc.tool
-          ? 'wood'
+        const hasSeeds = npc.carried.some((s) => s.id === 'wheatSeed');
+        const wantGrass = npc.tool === 'scythe' && !hasSeeds;
+        const want: 'wood' | 'stone' | 'berries' | 'grass' = wantGrass ? 'grass'
+          : !npc.tool ? 'wood'
           : (['wood', 'stone', 'berries'] as const)[Math.floor(Math.random() * 3)];
         const res = want === 'wood'
           ? this.findNearestTree(npc.tile.x, npc.tile.y)
           : want === 'stone'
             ? this.findNearestBoulder(npc.tile.x, npc.tile.y)
-            : this.findNearestBush(npc.tile.x, npc.tile.y);
+            : want === 'grass'
+              ? this.findNearestTuft(npc.tile.x, npc.tile.y)
+              : this.findNearestBush(npc.tile.x, npc.tile.y);
         if (res && this.nearHome(res.x, res.y)) {
-          npc.autoWork = want;
+          npc.autoWork = want === 'grass' ? null : want;
           npc.workTarget = { ...res };
-          npc.wanderTarget = want === 'berries'
+          npc.wanderTarget = want === 'berries' || want === 'grass'
             ? { ...res }
             : this.treeSideTile(res, self);
           if (!npc.wanderTarget) {
             npc.autoWork = null;
             npc.workTarget = null;
           } else {
+            // Cutting grass is a farm job, not a work assignment.
+            if (want === 'grass') (npc as { farmJob?: 'harvest' | 'plant' | 'till' | 'cut' }).farmJob = 'cut';
             npc.wanderPauseUntil = 0;
             this.pinNpc(npc);
             this.restNpc(npc);
@@ -2061,10 +2320,20 @@ class Game {
    * Returns false if it is not in the bag or is not food. */
   eatItem(itemId: string): boolean {
     if (Game.itemHunger(itemId) <= 0) return false;
+    // Eat from the bag first, then a hand — food you just picked
+    // up lands in a hand (gainItem fills a hand first), so it has
+    // to be eatable from there too.
     const stack = this.items.find((s) => s.id === itemId);
-    if (!stack || stack.count <= 0) return false;
-    stack.count -= 1;
-    if (stack.count <= 0) this.items.splice(this.items.indexOf(stack), 1);
+    if (stack && stack.count > 0) {
+      stack.count -= 1;
+      if (stack.count <= 0) this.items.splice(this.items.indexOf(stack), 1);
+    } else {
+      const hand = this.hands.left?.id === itemId ? 'left' : this.hands.right?.id === itemId ? 'right' : null;
+      if (!hand) return false;
+      this.hands[hand]!.count -= 1;
+      if (this.hands[hand]!.count <= 0) this.hands[hand] = null;
+      this.renderHands();
+    }
     this.hunger = Math.min(100, this.hunger + Game.itemHunger(itemId));
     // Food also restores a little stamina.
     this.stamina = Math.min(100, this.stamina + 5);
@@ -2274,6 +2543,18 @@ class Game {
     if (btn.hidden === near) btn.hidden = !near;
   }
 
+  /** The Craft button: it pops up while you are near a crafting
+   * table (within 2 tiles — the same range the full crafting menu
+   * opens at), so the full menu is one tap away. It hides while a
+   * menu or dialogue panel is open. */
+  private syncCraftButton(): void {
+    const btn = document.getElementById('craft-btn') as HTMLButtonElement | null;
+    if (!btn) return;
+    const overlayOpen = !(document.getElementById('overlay') as HTMLElement | null)?.hidden;
+    const near = !overlayOpen && this.nearCraftingTable();
+    if (btn.hidden === near) btn.hidden = !near;
+  }
+
   /** Give Eve the golden apple (from your bag or a hand). Her favor
    * maxes to 10. Returns false if you do not have one. */
   giveEveGoldenApple(): boolean {
@@ -2381,7 +2662,7 @@ class Game {
 
   /** One-line needs status for an NPC: what they need most right
    * now, or that they are content. */
-  private npcNeedsText(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'rest' | null }): string {
+  private npcNeedsText(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | null }): string {
     if (npc.seekKind === 'water') return 'Thirsty — off to find water.';
     if (npc.seekKind === 'bush') return 'Hungry — off to find a berry bush.';
     if (npc.seekKind === 'rest') return 'Tired — resting a while.';
@@ -2418,7 +2699,7 @@ class Game {
    * fast. Returns true if they made one. They do not make one
    * when they are already carrying enough to store (at the
    * deposit threshold) — storing comes first then. */
-  private npcMaybeMakeTool(npc: { carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | null }): boolean {
+  private npcMaybeMakeTool(npc: { carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }): boolean {
     if (npc.tool) return false;
     if (this.npcCarriedWeight(npc) >= NPC_DEPOSIT_AT) return false;
     const wood = npc.carried.find((s) => s.id === 'wood');
@@ -2426,6 +2707,70 @@ class Game {
     wood.count -= 5;
     if (wood.count === 0) npc.carried = npc.carried.filter((s) => s.id !== 'wood');
     npc.tool = 'woodAxe';
+    return true;
+  }
+
+  /** Take `n` of an item out of what an NPC is carrying. Returns
+   * false if they do not have that many. */
+  private npcTakeCarried(npc: { carried: ItemStack[] }, id: string, n: number): boolean {
+    const stack = npc.carried.find((s) => s.id === id);
+    if (!stack || stack.count < n) return false;
+    stack.count -= n;
+    if (stack.count === 0) npc.carried = npc.carried.filter((s) => s.id !== id);
+    return true;
+  }
+
+  /** Take `n` sticks out of what an NPC is carrying, cutting wood
+   * into sticks (1 wood = 2 sticks) when they are short. Returns
+   * false if they cannot make that many. */
+  private npcTakeSticks(npc: { carried: ItemStack[] }, n: number): boolean {
+    let have = npc.carried.find((s) => s.id === 'stick')?.count ?? 0;
+    if (have >= n) return this.npcTakeCarried(npc, 'stick', n);
+    const need = n - have;
+    const woodNeeded = Math.ceil(need / 2);
+    const wood = npc.carried.find((s) => s.id === 'wood');
+    if (!wood || wood.count < woodNeeded) return false;
+    if (have > 0) this.npcTakeCarried(npc, 'stick', have);
+    this.npcTakeCarried(npc, 'wood', woodNeeded);
+    return true;
+  }
+
+  /** An NPC crafts a specific tool from what they are carrying and
+   * holds it — the old tool, if any, goes back into what they
+   * carry (so it is not lost, and gets delivered like the rest).
+   * Returns false if they do not have the materials. */
+  private npcCraftTool(npc: { carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }, tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe'): boolean {
+    if (npc.tool === tool) return true;
+    const needs = tool === 'woodAxe' ? { wood: 4, stick: 2 }
+      : tool === 'woodPickaxe' ? { wood: 3, stick: 2 }
+      : tool === 'scythe' ? { stone: 3, stick: 3 }
+      : { stone: 2, stick: 3 };
+    // Check materials first (so a half-made tool never happens).
+    const wood = npc.carried.find((s) => s.id === 'wood')?.count ?? 0;
+    const sticks = npc.carried.find((s) => s.id === 'stick')?.count ?? 0;
+    const stone = npc.carried.find((s) => s.id === 'stone')?.count ?? 0;
+    const stickNeed = needs.stick;
+    const woodForSticks = Math.max(0, Math.ceil((stickNeed - sticks) / 2));
+    const woodNeed = (needs.wood ?? 0) + woodForSticks;
+    if (wood < woodNeed || stone < (needs.stone ?? 0)) return false;
+    if (needs.wood) this.npcTakeCarried(npc, 'wood', needs.wood);
+    if (needs.stone) this.npcTakeCarried(npc, 'stone', needs.stone);
+    this.npcTakeSticks(npc, stickNeed);
+    if (npc.tool) this.npcAddCarried(npc, npc.tool, ITEM_DEFS[npc.tool]?.name ?? npc.tool, 1);
+    npc.tool = tool;
+    return true;
+  }
+
+  /** An NPC makes a wooden water bottle from 2 carried wood, if
+   * they do not already have one. Returns true if they made one. */
+  private npcMaybeMakeBottle(npc: { carried: ItemStack[]; bottle?: 'empty' | 'full' | null }): boolean {
+    if (npc.bottle) return false;
+    // A full load goes to the chest first — a bottle is made from
+    // spare wood, never by eating into a load that is about to be
+    // delivered (same guard as the tool-maker).
+    if (this.npcCarriedWeight(npc) >= NPC_DEPOSIT_AT) return false;
+    if (!this.npcTakeCarried(npc, 'wood', 2)) return false;
+    npc.bottle = 'empty';
     return true;
   }
 
@@ -2518,6 +2863,208 @@ class Game {
     return 'Carrying: ' + npc.carried.map((s) => `${s.count} ${s.name}`).join(', ') + '.';
   }
 
+  // ---- Farming: mushrooms, grass, dirt patches, wheat, water ----
+
+  /** The dirt patch on this tile, if any. */
+  private dirtPatchAt(x: number, y: number): { x: number; y: number; crop: { plantedTick: number } | null } | null {
+    return this.dirtPatches.find((d) => d.x === x && d.y === y) ?? null;
+  }
+
+  /** Can this grass tile be tilled into a dirt patch? It must be
+   * plain grass (not water, tree, boulder, bush, tuft, flower,
+   * mushroom, or already a patch, bed, table, chest, wall, plank,
+   * well or building) and nobody may be standing on it. */
+  private canTillAt(x: number, y: number): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y) || World.isBush(x, y) || World.isTuft(x, y) || World.isFlower(x, y) || World.isMushroom(x, y)) return false;
+    if (this.dirtPatchAt(x, y) || this.isPlacedBed(x, y) || this.isPlacedTable(x, y) || this.isPlacedChest(x, y) || this.isPlacedWall(x, y) || this.isPlacedPlank(x, y) || this.isPlacedWell(x, y) || this.isBuildingTile(x, y)) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+    if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
+    return true;
+  }
+
+  /** Till this grass tile into a lumpy brown dirt patch. Returns
+   * false if it cannot be tilled. */
+  private tillAt(x: number, y: number): boolean {
+    if (!this.canTillAt(x, y)) return false;
+    this.dirtPatches.push({ x, y, crop: null });
+    return true;
+  }
+
+  /** Growth stage of the wheat on a dirt patch: 0 = a small green
+   * sprout, 1 = growing tall, 2 = ripe and yellow. Null when there
+   * is no crop. */
+  private wheatStageAt(patch: { crop: { plantedTick: number } | null }): 0 | 1 | 2 | null {
+    if (!patch.crop) return null;
+    const age = this.clock.tick - patch.crop.plantedTick;
+    if (age < WHEAT_GROW_TICKS / 2) return 0;
+    if (age < WHEAT_GROW_TICKS) return 1;
+    return 2;
+  }
+
+  /** Plant a wheat seed on an empty dirt patch. Consumes one wheat
+   * seed from your bag or hands. Returns false if there is no
+   * empty patch or no seed. */
+  private plantWheatAt(x: number, y: number): boolean {
+    const patch = this.dirtPatchAt(x, y);
+    if (!patch || patch.crop) return false;
+    if (!this.takeItem('wheatSeed', 1)) return false;
+    patch.crop = { plantedTick: this.clock.tick };
+    return true;
+  }
+
+  /** Harvest the ripe wheat on a dirt patch with a scythe: 2 wheat,
+   * and the patch is empty again for the next planting. Returns
+   * false if the wheat is not ripe yet. */
+  private harvestWheatAt(x: number, y: number): boolean {
+    const patch = this.dirtPatchAt(x, y);
+    if (!patch || this.wheatStageAt(patch) !== 2) return false;
+    patch.crop = null;
+    this.gainItem('wheat', 'Wheat', 2);
+    return true;
+  }
+
+  /** Cut a grass tuft with a scythe: the tuft disappears and you
+   * get 1 grass seed and 1 wheat seed. Returns false if there is
+   * no tuft there. */
+  private cutGrassAt(x: number, y: number): boolean {
+    if (!World.cutTuft(x, y)) return false;
+    this.gainItem('grassSeed', 'Grass Seed', 1);
+    this.gainItem('wheatSeed', 'Wheat Seed', 1);
+    return true;
+  }
+
+  /** Pick the mushroom on this tile. Returns false if there is
+   * none there. */
+  private gatherMushroom(x: number, y: number): boolean {
+    if (!World.pickMushroom(x, y)) return false;
+    this.gainItem('mushroom', 'Mushroom', 1);
+    return true;
+  }
+
+  /** The nearest mushroom to a tile, within the given range
+   * (Chebyshev). Null if there is none. */
+  private findNearestMushroom(x: number, y: number, range = 20): Vec | null {
+    let best: Vec | null = null;
+    let bestD = Infinity;
+    for (let dy = -range; dy <= range; dy++) {
+      for (let dx = -range; dx <= range; dx++) {
+        const tx = x + dx, ty = y + dy;
+        if (!World.isMushroom(tx, ty)) continue;
+        const d = Math.max(Math.abs(dx), Math.abs(dy));
+        if (d < bestD) { bestD = d; best = { x: tx, y: ty }; }
+      }
+    }
+    return best;
+  }
+
+  /** The nearest grass tuft to a tile, within the given range. */
+  private findNearestTuft(x: number, y: number, range = 20): Vec | null {
+    let best: Vec | null = null;
+    let bestD = Infinity;
+    for (let dy = -range; dy <= range; dy++) {
+      for (let dx = -range; dx <= range; dx++) {
+        const tx = x + dx, ty = y + dy;
+        if (!World.isTuft(tx, ty)) continue;
+        const d = Math.max(Math.abs(dx), Math.abs(dy));
+        if (d < bestD) { bestD = d; best = { x: tx, y: ty }; }
+      }
+    }
+    return best;
+  }
+
+  /** The nearest dirt patch to a tile that is empty (no crop), or
+   * ripe (ready to harvest), within the given range. */
+  private findNearestDirtPatch(x: number, y: number, ripe: boolean, range = 20): { x: number; y: number; crop: { plantedTick: number } | null } | null {
+    let best: { x: number; y: number; crop: { plantedTick: number } | null } | null = null;
+    let bestD = Infinity;
+    for (const d of this.dirtPatches) {
+      const isRipe = this.wheatStageAt(d) === 2;
+      if (ripe !== isRipe) continue;
+      if (!ripe && d.crop) continue;
+      const dist = Math.max(Math.abs(d.x - x), Math.abs(d.y - y));
+      if (dist <= range && dist < bestD) { bestD = dist; best = d; }
+    }
+    return best;
+  }
+
+  /** Is there a well on this tile? */
+  private isPlacedWell(x: number, y: number): boolean {
+    return this.placedWells.some((w) => w.x === x && w.y === y);
+  }
+
+  /** Can a well go on this tile? Same rules as a chest or table. */
+  private canPlaceWellAt(x: number, y: number): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (World.isSapling(x, y)) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (!this.goldenAppleTaken && x === Game.GOLDEN_APPLE_TILE.x && y === Game.GOLDEN_APPLE_TILE.y) return false;
+    if (this.isPlacedBed(x, y)) return false;
+    if (this.isPlacedTable(x, y)) return false;
+    if (this.isPlacedPlank(x, y)) return false;
+    if (this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y)) return false;
+    if (this.isPlacedWell(x, y)) return false;
+    if (this.dirtPatchAt(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
+    return true;
+  }
+
+  /** Place a well on this tile (from a hand holding one). */
+  private placeWellAt(x: number, y: number): boolean {
+    const h = this.heldPlaceableHand();
+    if (!h || h.item !== 'waterWell') return false;
+    if (!this.canPlaceWellAt(x, y)) return false;
+    const stack = this.hands[h.hand];
+    if (!stack) return false;
+    stack.count -= 1;
+    if (stack.count === 0) this.hands[h.hand] = null;
+    this.placedWells.push({ x, y });
+    this.renderHands();
+    return true;
+  }
+
+  /** Fill an empty wooden water bottle from a river tile or a well.
+   * The bottle must be in a hand; it becomes a full bottle. */
+  private fillBottleAt(x: number, y: number): boolean {
+    const isWaterHere = World.isWater(x, y) || this.isPlacedWell(x, y);
+    if (!isWaterHere) return false;
+    for (const hand of ['left', 'right'] as const) {
+      if (this.hands[hand]?.id === 'waterBottle') {
+        this.hands[hand] = { id: 'waterBottleFull', name: 'Wooden Water Bottle (Full)', count: this.hands[hand]!.count };
+        this.renderHands();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Drink from a full wooden water bottle in a hand: +20 thirst,
+   * and the bottle is empty again. */
+  private drinkBottle(): boolean {
+    for (const hand of ['left', 'right'] as const) {
+      if (this.hands[hand]?.id === 'waterBottleFull') {
+        this.thirst = Math.min(100, this.thirst + 20);
+        this.hands[hand] = { id: 'waterBottle', name: 'Wooden Water Bottle', count: this.hands[hand]!.count };
+        this.renderHands();
+        this.updateHud();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Drink straight from a well: +20 thirst. */
+  private drinkFromWell(x: number, y: number): boolean {
+    if (!this.isPlacedWell(x, y)) return false;
+    this.thirst = Math.min(100, this.thirst + 20);
+    this.updateHud();
+    return true;
+  }
+
   /** Assign work to Eve or your child: 'wood' (chop the nearest
    * tree, the log goes to you) or 'berries' (gather from the
    * nearest bush, the berry goes to you). They keep the assignment
@@ -2551,7 +3098,7 @@ class Game {
    * with it (an axe fells a tree in 2 chops, a pickaxe breaks a
    * boulder in 2 hits). If they already hold a tool, it comes back
    * to you first. Returns false if you do not have that tool. */
-  giveTool(who: 'eve' | 'kid', tool: 'woodAxe' | 'woodPickaxe'): boolean {
+  giveTool(who: 'eve' | 'kid', tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe'): boolean {
     const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
     if (!npc) return false;
     if (this.countOf(tool) < 1) return false;
@@ -2619,6 +3166,8 @@ class Game {
     setTextById('eve-tool-text', this.npcToolText(this.eve, 'She'));
     setHidden('eve-give-axe', this.eve.tool === 'woodAxe' || this.countOf('woodAxe') < 1);
     setHidden('eve-give-pickaxe', this.eve.tool === 'woodPickaxe' || this.countOf('woodPickaxe') < 1);
+    setHidden('eve-give-scythe', this.eve.tool === 'scythe' || this.countOf('scythe') < 1);
+    setHidden('eve-give-hoe', this.eve.tool === 'stoneHoe' || this.countOf('stoneHoe') < 1);
     setHidden('eve-take-tool', !this.eve.tool);
     const kid = this.activeKid ?? this.kids[0];
     if (kid) {
@@ -2627,6 +3176,8 @@ class Game {
       setTextById('kid-tool-text', this.npcToolText(kid, 'They'));
       setHidden('kid-give-axe', kid.tool === 'woodAxe' || this.countOf('woodAxe') < 1);
       setHidden('kid-give-pickaxe', kid.tool === 'woodPickaxe' || this.countOf('woodPickaxe') < 1);
+      setHidden('kid-give-scythe', kid.tool === 'scythe' || this.countOf('scythe') < 1);
+      setHidden('kid-give-hoe', kid.tool === 'stoneHoe' || this.countOf('stoneHoe') < 1);
       setHidden('kid-take-tool', !kid.tool);
       // Growth: which stage they are in, and how far through it.
       const stage = this.kidStage(kid) ?? 'Child';
@@ -2642,10 +3193,10 @@ class Game {
 
   /** What an NPC holds, in words: "She holds a Wood Axe." or
    * "They hold no tool." */
-  private npcToolText(npc: { tool: 'woodAxe' | 'woodPickaxe' | null }, pronoun: 'She' | 'They'): string {
+  private npcToolText(npc: { tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }, pronoun: 'She' | 'They'): string {
     if (!npc.tool) return `${pronoun} hold${pronoun === 'She' ? 's' : ''} no tool.`;
-    const name = npc.tool === 'woodAxe' ? 'a Wood Axe' : 'a Wood Pickaxe';
-    const verb = npc.tool === 'woodAxe' ? 'chops twice as fast' : 'mines twice as fast';
+    const name = npc.tool === 'woodAxe' ? 'a Wood Axe' : npc.tool === 'woodPickaxe' ? 'a Wood Pickaxe' : npc.tool === 'scythe' ? 'a Scythe' : 'a Stone Hoe';
+    const verb = npc.tool === 'woodAxe' ? 'chops twice as fast' : npc.tool === 'woodPickaxe' ? 'mines twice as fast' : npc.tool === 'scythe' ? 'cuts grass and harvests wheat' : 'tills the soil';
     return `${pronoun} hold${pronoun === 'She' ? 's' : ''} ${name} — ${pronoun === 'She' ? 'she' : 'they'} ${verb}.`;
   }
 
@@ -2851,7 +3402,7 @@ class Game {
           left: this.hands.left ? { ...this.hands.left } : null,
           right: this.hands.right ? { ...this.hands.right } : null,
         },
-        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor, hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy, work: this.eve.work, tool: this.eve.tool },
+        eve: { tile: { ...this.eve.tile }, facing: { ...this.eve.facing }, favor: this.eve.favor, hunger: this.eve.hunger, thirst: this.eve.thirst, energy: this.eve.energy, work: this.eve.work, tool: this.eve.tool, bottle: this.eve.bottle ?? null },
         goldenAppleTaken: this.goldenAppleTaken,
         hunger: this.hunger,
         thirst: this.thirst,
@@ -2873,8 +3424,12 @@ class Game {
       placedWalls: this.placedWalls.map((w) => [w.x, w.y] as [number, number]),
       placedBuildings: this.placedBuildings.map((b) => ({ id: b.id, x: b.x, y: b.y })),
       groundItems: this.groundItems.map((g) => ({ id: g.id, name: g.name, count: g.count, x: g.x, y: g.y })),
+      dirtPatches: this.dirtPatches.map((d) => ({ x: d.x, y: d.y, crop: d.crop ? { plantedTick: d.crop.plantedTick } : null })),
+      placedWells: this.placedWells.map((w) => [w.x, w.y] as [number, number]),
+      pickedMushrooms: World.pickedMushroomEntries(),
+      cutTufts: World.cutTuftEntries(),
       boulders: World.boulderHpEntries(),
-      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool })),
+      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null })),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -3092,7 +3647,8 @@ class Game {
         this.eve.energy = typeof p.eve.energy === 'number' ? p.eve.energy : 100;
         this.eve.seekKind = null;
         this.eve.work = p.eve.work === 'wood' || p.eve.work === 'berries' || p.eve.work === 'stone' ? p.eve.work : null;
-        this.eve.tool = p.eve.tool === 'woodAxe' || p.eve.tool === 'woodPickaxe' ? p.eve.tool : null;
+        this.eve.tool = p.eve.tool === 'woodAxe' || p.eve.tool === 'woodPickaxe' || p.eve.tool === 'scythe' || p.eve.tool === 'stoneHoe' ? p.eve.tool : null;
+        this.eve.bottle = p.eve.bottle === 'empty' || p.eve.bottle === 'full' ? p.eve.bottle : null;
         this.eve.workTarget = null;
         this.eve.carried = [];
       } else {
@@ -3123,6 +3679,14 @@ class Game {
       this.groundItems = Array.isArray(save.groundItems)
         ? save.groundItems.filter((g) => ITEM_DEFS[g.id]).map((g) => ({ id: g.id, name: g.name, count: g.count, x: g.x, y: g.y }))
         : [];
+      this.dirtPatches = Array.isArray(save.dirtPatches)
+        ? save.dirtPatches.map((d) => ({ x: d.x, y: d.y, crop: d.crop ? { plantedTick: d.crop.plantedTick } : null }))
+        : [];
+      this.placedWells = Array.isArray(save.placedWells)
+        ? save.placedWells.map(([x, y]) => ({ x, y }))
+        : [];
+      if (Array.isArray(save.pickedMushrooms)) World.setPickedMushrooms(save.pickedMushrooms);
+      if (Array.isArray(save.cutTufts)) World.setCutTufts(save.cutTufts);
       // If the save was made while inside a building, the stored
       // tile is its door — step out to the tile just south of it
       // instead of standing in the doorway (which would re-enter).
@@ -3141,7 +3705,8 @@ class Game {
       const kidRows = Array.isArray(save.kids) ? save.kids : oldKid ? [{
         name: oldKid.name, gender: 'female' as const, tile: oldKid.tile, bornTick: oldKid.bornTick,
         hunger: oldKid.hunger, thirst: oldKid.thirst, energy: oldKid.energy, work: oldKid.work,
-        tool: null as 'woodAxe' | 'woodPickaxe' | null,
+        tool: null as 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null,
+        bottle: null as 'empty' | 'full' | null,
       }] : [];
       this.kids = kidRows.map((sk) => ({
         name: sk.name, gender: sk.gender === 'male' ? 'male' as const : 'female' as const,
@@ -3152,7 +3717,8 @@ class Game {
         energy: sk.energy ?? 100, seekKind: null,
         work: sk.work === 'wood' || sk.work === 'berries' || sk.work === 'stone' ? sk.work : null,
         workTarget: null, carried: [],
-        tool: sk.tool === 'woodAxe' || sk.tool === 'woodPickaxe' ? sk.tool : null,
+        tool: sk.tool === 'woodAxe' || sk.tool === 'woodPickaxe' || sk.tool === 'scythe' || sk.tool === 'stoneHoe' ? sk.tool : null,
+        bottle: sk.bottle === 'empty' || sk.bottle === 'full' ? sk.bottle : null,
       }));
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
@@ -3365,6 +3931,29 @@ class Game {
       groundItemAt: (x: number, y: number) => this.groundItemAt(x, y),
       pickUpGroundItem: (x: number, y: number) => this.pickUpGroundItem(x, y),
       dropGroundItem: (id: string, name: string, n: number, x: number, y: number) => this.dropGroundItem(id, name, n, x, y),
+      // Farming (v85): mushrooms, grass, dirt patches, wheat, wells, water.
+      isMushroom: (x: number, y: number) => World.isMushroom(x, y),
+      gatherMushroom: (x: number, y: number) => this.gatherMushroom(x, y),
+      findNearestMushroom: (x: number, y: number) => this.findNearestMushroom(x, y),
+      cutGrassAt: (x: number, y: number) => this.cutGrassAt(x, y),
+      canTillAt: (x: number, y: number) => this.canTillAt(x, y),
+      tillAt: (x: number, y: number) => this.tillAt(x, y),
+      dirtPatches: () => this.dirtPatches.map((d) => ({ x: d.x, y: d.y, crop: d.crop ? { ...d.crop } : null, stage: this.wheatStageAt(d) })),
+      dirtPatchAt: (x: number, y: number) => { const d = this.dirtPatchAt(x, y); return d ? { x: d.x, y: d.y, crop: d.crop ? { ...d.crop } : null, stage: this.wheatStageAt(d) } : null; },
+      plantWheatAt: (x: number, y: number) => this.plantWheatAt(x, y),
+      harvestWheatAt: (x: number, y: number) => this.harvestWheatAt(x, y),
+      isPlacedWell: (x: number, y: number) => this.isPlacedWell(x, y),
+      canPlaceWellAt: (x: number, y: number) => this.canPlaceWellAt(x, y),
+      placeWellAt: (x: number, y: number) => this.placeWellAt(x, y),
+      placedWells: () => this.placedWells.map((w) => ({ ...w })),
+      fillBottleAt: (x: number, y: number) => this.fillBottleAt(x, y),
+      drinkBottle: () => this.drinkBottle(),
+      drinkFromWell: (x: number, y: number) => this.drinkFromWell(x, y),
+      nearCraftingTableAt: (x: number, y: number) => this.nearCraftingTableAt(x, y),
+      npcCraftTool: (who: 'eve' | 'kid', tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe') => this.npcCraftTool(who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]), tool),
+      npcMaybeMakeBottle: (who: 'eve' | 'kid') => this.npcMaybeMakeBottle(who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0])),
+      eveBottle: () => this.eve.bottle ?? null,
+      kidBottle: (i = 0) => this.kids[i]?.bottle ?? null,
       npcDropGround: (who: 'eve' | 'kid' = 'eve') => this.npcDropGround(who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0])),
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
@@ -3438,7 +4027,7 @@ class Game {
       // The tool an NPC actually carries — null until you give them one.
       eveTool: () => this.eve.tool,
       kidTool: () => (this.activeKid ?? this.kids[0])?.tool ?? null,
-      giveTool: (who: 'eve' | 'kid', tool: 'woodAxe' | 'woodPickaxe') => this.giveTool(who, tool),
+      giveTool: (who: 'eve' | 'kid', tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe') => this.giveTool(who, tool),
       takeTool: (who: 'eve' | 'kid') => this.takeTool(who),
       placedChests: () => this.placedChests.map((c) => ({ x: c.x, y: c.y, items: c.items.map((s) => ({ ...s })) })),
       isPlacedChest: (x: number, y: number) => this.isPlacedChest(x, y),
@@ -3604,6 +4193,8 @@ class Game {
     // Give Eve a tool — she only holds (and shows) one you gave her.
     document.getElementById('eve-give-axe')?.addEventListener('click', () => this.giveTool('eve', 'woodAxe'));
     document.getElementById('eve-give-pickaxe')?.addEventListener('click', () => this.giveTool('eve', 'woodPickaxe'));
+    document.getElementById('eve-give-scythe')?.addEventListener('click', () => this.giveTool('eve', 'scythe'));
+    document.getElementById('eve-give-hoe')?.addEventListener('click', () => this.giveTool('eve', 'stoneHoe'));
     document.getElementById('eve-take-tool')?.addEventListener('click', () => this.takeTool('eve'));
     document.getElementById('kid-close')?.addEventListener('click', () => { this.activeKid = null; hideOverlay(); });
     document.getElementById('kid-berry')?.addEventListener('click', () => this.giveBerryToKid());
@@ -3614,11 +4205,27 @@ class Game {
     // Give your child a tool — they only hold (and show) one you gave them.
     document.getElementById('kid-give-axe')?.addEventListener('click', () => this.giveTool('kid', 'woodAxe'));
     document.getElementById('kid-give-pickaxe')?.addEventListener('click', () => this.giveTool('kid', 'woodPickaxe'));
+    document.getElementById('kid-give-scythe')?.addEventListener('click', () => this.giveTool('kid', 'scythe'));
+    document.getElementById('kid-give-hoe')?.addEventListener('click', () => this.giveTool('kid', 'stoneHoe'));
     document.getElementById('kid-take-tool')?.addEventListener('click', () => this.takeTool('kid'));
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
     document.getElementById('eve-talk')?.addEventListener('click', () => this.talkToEve());
+    // The Craft button opens the menu straight onto the Crafting
+    // tab — the full recipe list is there because you are standing
+    // by a table.
+    document.getElementById('craft-btn')?.addEventListener('click', () => {
+      this.showOverlayPanel('menu');
+      this.menuTab = 'crafting';
+      document.querySelectorAll<HTMLButtonElement>('#menu-tabs button').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === 'crafting');
+      });
+      document.querySelectorAll<HTMLElement>('#menu-tab-content > div').forEach((d) => {
+        d.hidden = d.getAttribute('data-content') !== 'crafting';
+      });
+      this.renderMenuTab();
+    });
     // Hand slots beside the D-pad: tapping one SELECTS that hand
     // for use — it highlights yellow and the item stays in the
     // slot (tapping never unequips it). A selected hand is the one
@@ -3654,7 +4261,13 @@ class Game {
           return;
         }
         const id = stack.id;
-        const isPlaceable = id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall';
+        const isPlaceable = id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall' || id === 'waterWell';
+        // A full wooden water bottle: tapping the hand drinks from
+        // it (+20 thirst) and leaves an empty bottle behind.
+        if (id === 'waterBottleFull') {
+          this.drinkBottle();
+          return;
+        }
         if (this.selectedHand !== hand) {
           this.selectedHand = hand;
           this.renderHands();
@@ -3751,20 +4364,36 @@ class Game {
     };
     this.canvas.addEventListener('pointerdown', (e) => {
       const held = this.heldPlaceableHand();
-      if (!held) return;
-      this.placeTarget = tileAt(e);
-      this.placeHoldTimer = window.setTimeout(() => {
-        this.placeHoldTimer = null;
-        this.placingItem = held.item;
-      }, 250);
+      if (held) {
+        this.placeTarget = tileAt(e);
+        this.placeHoldTimer = window.setTimeout(() => {
+          this.placeHoldTimer = null;
+          this.placingItem = held.item;
+        }, 250);
+        return;
+      }
+      // Hold-to-till: a stone hoe in a hand, held down on grass.
+      // After 250ms the tile under the finger is selected (it
+      // highlights yellow) until you let go, when it is tilled.
+      const hoeHand = this.selectedHand ?? (this.hands.left?.id === 'stoneHoe' ? 'left' : this.hands.right?.id === 'stoneHoe' ? 'right' : null);
+      if (hoeHand && this.hands[hoeHand]?.id === 'stoneHoe') {
+        const t = tileAt(e);
+        this.tillHoldTimer = window.setTimeout(() => {
+          this.tillHoldTimer = null;
+          this.tillingTile = t;
+        }, 250);
+      }
     });
     this.canvas.addEventListener('pointermove', (e) => {
       if (this.placingItem) this.placeTarget = tileAt(e);
+      if (this.tillingTile) this.tillingTile = tileAt(e);
     });
     this.canvas.addEventListener('pointercancel', () => {
       if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
       this.placingItem = null;
       this.placeTarget = null;
+      if (this.tillHoldTimer !== null) { window.clearTimeout(this.tillHoldTimer); this.tillHoldTimer = null; }
+      this.tillingTile = null;
     });
     // Tap to interact. This listens for pointerup (not click): on a
     // real phone a tap's click is flaky (iOS sometimes swallows it),
@@ -3777,6 +4406,17 @@ class Game {
     // open her dialogue instead.
     this.canvas.addEventListener('pointerup', (e) => {
       if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
+      if (this.tillHoldTimer !== null) { window.clearTimeout(this.tillHoldTimer); this.tillHoldTimer = null; }
+      // Letting go after a hold with a hoe tills the tile it was
+      // held on — the grass turns into a lumpy brown dirt patch.
+      // A quick tap never sets tillingTile (the 250ms timer never
+      // fires), so a tap falls through to the normal interactions.
+      if (this.tillingTile) {
+        const t = this.tillingTile;
+        this.tillingTile = null;
+        this.tillAt(t.x, t.y);
+        return;
+      }
       // Inside a building: a tap on the exit door leaves. The
       // interior has its own zoom and camera (see renderInterior),
       // so the tap is converted with those, not the overworld's.
@@ -3828,7 +4468,7 @@ class Game {
       // talk to Eve or chop a tree while a bed is selected.
       if (this.selectedHand) {
         const sel = this.hands[this.selectedHand];
-        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank' || sel.id === 'chest' || sel.id === 'wall' || isBlueprintId(sel.id))
+        if (sel && (sel.id === 'bed' || sel.id === 'sapling' || sel.id === 'craftingTable' || sel.id === 'plank' || sel.id === 'chest' || sel.id === 'wall' || sel.id === 'waterWell' || isBlueprintId(sel.id))
           && this.canPlaceItemAt(sel.id, tx, ty)) {
           this.placeItemAt(sel.id, tx, ty);
           return;
@@ -3886,9 +4526,62 @@ class Game {
           return;
         }
       }
+      // A wild mushroom: tap it (within 2 tiles) to pick it — an
+      // easy food to find when starting.
+      if (World.isMushroom(tx, ty)) {
+        const d = Math.max(Math.abs(this.tile.x - tx), Math.abs(this.tile.y - ty));
+        if (d <= 2) {
+          this.gatherMushroom(tx, ty);
+          return;
+        }
+      }
+      // A well: tap it (within 2 tiles) to drink from it, or — with
+      // an empty wooden water bottle in a hand — to fill the bottle.
+      if (this.isPlacedWell(tx, ty)) {
+        const d = Math.max(Math.abs(this.tile.x - tx), Math.abs(this.tile.y - ty));
+        if (d <= 2) {
+          if (!this.fillBottleAt(tx, ty)) this.drinkFromWell(tx, ty);
+          return;
+        }
+      }
+      // A dirt patch: tap it (within 2 tiles) with wheat seeds in a
+      // hand to plant wheat, or with a scythe in a hand to harvest
+      // the wheat when it is ripe and yellow.
+      const patch = this.dirtPatchAt(tx, ty);
+      if (patch) {
+        const d = Math.max(Math.abs(this.tile.x - tx), Math.abs(this.tile.y - ty));
+        if (d <= 2) {
+          const sel = this.selectedHand ? this.hands[this.selectedHand] : null;
+          if (this.wheatStageAt(patch) === 2 && (sel?.id === 'scythe' || this.hands.left?.id === 'scythe' || this.hands.right?.id === 'scythe')) {
+            this.harvestWheatAt(tx, ty);
+            return;
+          }
+          if (!patch.crop && (sel?.id === 'wheatSeed' || this.hands.left?.id === 'wheatSeed' || this.hands.right?.id === 'wheatSeed')) {
+            this.plantWheatAt(tx, ty);
+            return;
+          }
+        }
+      }
+      // Grass, with a scythe in a hand: tap a tuft (within 2 tiles)
+      // to cut it — the grass disappears and you get grass seeds
+      // and wheat seeds.
+      if (World.isTuft(tx, ty)) {
+        const d = Math.max(Math.abs(this.tile.x - tx), Math.abs(this.tile.y - ty));
+        const sel = this.selectedHand ? this.hands[this.selectedHand] : null;
+        if (d <= 2 && (sel?.id === 'scythe' || this.hands.left?.id === 'scythe' || this.hands.right?.id === 'scythe')) {
+          this.cutGrassAt(tx, ty);
+          return;
+        }
+      }
       if (World.isTree(tx, ty)) { this.chopAt(tx, ty); return; }
       if (World.isBoulder(tx, ty)) { this.mineAt(tx, ty); return; }
-      if (World.isWater(tx, ty)) { this.drinkAt(tx, ty); return; }
+      if (World.isWater(tx, ty)) {
+        // With an empty wooden water bottle in a hand, tapping the
+        // river fills the bottle instead of drinking straight from
+        // it — so you can carry water with you.
+        if (!this.fillBottleAt(tx, ty)) this.drinkAt(tx, ty);
+        return;
+      }
       if (World.isBush(tx, ty)) this.gatherBerry(tx, ty);
     });
 
@@ -4136,6 +4829,22 @@ class Game {
       ctx.fillStyle = '#6e3b1f';
       ctx.fillRect(wx, wy, MINIMAP_SCALE, MINIMAP_SCALE);
     }
+    // Wells (blue squares) and tilled dirt patches (brown squares —
+    // yellow when the wheat on them is ripe).
+    for (const w of this.placedWells) {
+      const wx = (w.x - x0) * MINIMAP_SCALE;
+      const wy = (w.y - y0) * MINIMAP_SCALE;
+      if (wx < 0 || wx >= MINIMAP_PX || wy < 0 || wy >= MINIMAP_PX) continue;
+      ctx.fillStyle = '#2a5aaa';
+      ctx.fillRect(wx, wy, MINIMAP_SCALE, MINIMAP_SCALE);
+    }
+    for (const d of this.dirtPatches) {
+      const dx = (d.x - x0) * MINIMAP_SCALE;
+      const dy = (d.y - y0) * MINIMAP_SCALE;
+      if (dx < 0 || dx >= MINIMAP_PX || dy < 0 || dy >= MINIMAP_PX) continue;
+      ctx.fillStyle = this.wheatStageAt(d) === 2 ? '#e8b923' : '#6b4a2a';
+      ctx.fillRect(dx, dy, MINIMAP_SCALE, MINIMAP_SCALE);
+    }
     // Placed buildings (brown rectangles over their footprint,
     // with a dark door square on the south-centre tile).
     for (const b of this.placedBuildings) {
@@ -4340,6 +5049,8 @@ class Game {
         if (this.isPlacedTable(nx, ny)) break;
         // A placed chest blocks too.
         if (this.isPlacedChest(nx, ny)) break;
+        // A placed well blocks too.
+        if (this.isPlacedWell(nx, ny)) break;
         // A placed wood wall blocks too — it is a barrier.
         if (this.isPlacedWall(nx, ny)) break;
         // A building blocks too — every footprint tile except its
@@ -4679,6 +5390,81 @@ class Game {
       }
     }
 
+    // Tilled dirt patches: lumpy brown soil, drawn on the ground.
+    // A planted patch grows wheat: a small green sprout, then tall
+    // green stalks, then ripe and yellow when it is ready to cut.
+    for (const d of this.dirtPatches) {
+      const dx = d.x * TILE, dy = d.y * TILE;
+      if (dx < camX - TILE || dx > camX + visW + TILE || dy < camY - TILE || dy > camY + visH + TILE) continue;
+      ctx.fillStyle = '#6b4a2a';
+      ctx.fillRect(dx + 1, dy + 1, 30, 30);
+      ctx.fillStyle = '#8a5a35';
+      ctx.fillRect(dx + 3, dy + 4, 8, 5);
+      ctx.fillRect(dx + 18, dy + 8, 9, 5);
+      ctx.fillRect(dx + 8, dy + 18, 10, 5);
+      ctx.fillRect(dx + 20, dy + 22, 7, 4);
+      ctx.fillStyle = '#4a2f18';
+      ctx.fillRect(dx + 5, dy + 12, 6, 4);
+      ctx.fillRect(dx + 16, dy + 3, 7, 4);
+      const stage = this.wheatStageAt(d);
+      if (stage !== null) {
+        const cx = dx + 16, base = dy + 26;
+        if (stage === 0) {
+          ctx.strokeStyle = 'hsl(110, 50%, 35%)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(cx - 4, base); ctx.lineTo(cx - 5, base - 8);
+          ctx.moveTo(cx + 4, base); ctx.lineTo(cx + 5, base - 8);
+          ctx.moveTo(cx, base); ctx.lineTo(cx, base - 10);
+          ctx.stroke();
+        } else if (stage === 1) {
+          ctx.strokeStyle = 'hsl(100, 55%, 32%)';
+          ctx.lineWidth = 2;
+          for (const off of [-8, -3, 2, 7]) {
+            ctx.beginPath();
+            ctx.moveTo(cx + off, base);
+            ctx.lineTo(cx + off + 1, base - 18);
+            ctx.stroke();
+          }
+        } else {
+          ctx.strokeStyle = 'hsl(45, 70%, 45%)';
+          ctx.lineWidth = 2;
+          for (const off of [-8, -3, 2, 7]) {
+            ctx.beginPath();
+            ctx.moveTo(cx + off, base);
+            ctx.lineTo(cx + off + 1, base - 20);
+            ctx.stroke();
+            ctx.fillStyle = 'hsl(48, 85%, 55%)';
+            ctx.beginPath();
+            ctx.arc(cx + off + 1, base - 22, 3, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    // Wells: a stone ring with a little roof, drawn on the ground.
+    for (const w of this.placedWells) {
+      const wx = w.x * TILE, wy = w.y * TILE;
+      if (wx < camX - TILE || wx > camX + visW + TILE || wy < camY - TILE || wy > camY + visH + TILE) continue;
+      ctx.fillStyle = '#8a8a8a';
+      ctx.fillRect(wx + 6, wy + 14, 20, 12);
+      ctx.fillStyle = '#5a5a5a';
+      ctx.fillRect(wx + 6, wy + 14, 20, 3);
+      ctx.fillStyle = '#2a4a6a';
+      ctx.fillRect(wx + 10, wy + 18, 12, 6);
+      ctx.fillStyle = '#6b4a2a';
+      ctx.fillRect(wx + 7, wy + 4, 3, 12);
+      ctx.fillRect(wx + 22, wy + 4, 3, 12);
+      ctx.fillStyle = '#a83232';
+      ctx.beginPath();
+      ctx.moveTo(wx + 4, wy + 8);
+      ctx.lineTo(wx + 16, wy + 1);
+      ctx.lineTo(wx + 28, wy + 8);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     // Placed wood planks: a wooden floor on the ground. Drawn before
     // the furniture so beds and tables sit on top of it. Three
     // horizontal boards with darker seams between them.
@@ -4818,6 +5604,19 @@ class Game {
       }
     }
 
+    // Hold-to-till: while the finger is held down with a stone hoe,
+    // the tile under it highlights yellow (or red, if it cannot be
+    // tilled) until release, when it becomes a dirt patch.
+    if (this.tillingTile) {
+      const hx = this.tillingTile.x * TILE, hy = this.tillingTile.y * TILE;
+      const ok = this.canTillAt(this.tillingTile.x, this.tillingTile.y);
+      ctx.fillStyle = ok ? 'rgba(255, 215, 94, 0.35)' : 'rgba(200, 60, 60, 0.35)';
+      ctx.strokeStyle = ok ? '#ffd75e' : '#c83c3c';
+      ctx.lineWidth = 2;
+      ctx.fillRect(hx, hy, TILE, TILE);
+      ctx.strokeRect(hx + 1, hy + 1, TILE - 2, TILE - 2);
+    }
+
     // Eve (your companion), drawn before you so you stay on top if
     // you share a tile. She glides like you do, and bobs gently
     // when she stands still (idle animation).
@@ -4841,10 +5640,12 @@ class Game {
     }
 
     this.drawMinimap();
-    // The Pickup and Talk buttons follow your position every frame
-    // (so they appear the moment you step or teleport into range).
+    // The Pickup, Talk and Craft buttons follow your position every
+    // frame (so they appear the moment you step or teleport into
+    // range).
     this.syncApplePickupButton();
     this.syncEveTalkButton();
+    this.syncCraftButton();
   }
 
   /** Eve — a blocky companion with long golden hair and a rose dress,
@@ -4857,7 +5658,7 @@ class Game {
    * have given her one. (The old version returned a tool from the
    * work assignment, so she looked like she owned an axe she had
    * never been given.) */
-  private npcWorkTool(npc: { tool: 'woodAxe' | 'woodPickaxe' | null }): string | null {
+  private npcWorkTool(npc: { tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }): string | null {
     return npc.tool;
   }
 

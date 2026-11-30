@@ -164,6 +164,16 @@ export const ITEM_ICON_SRC: Record<string, string> = {
   woodSword: `${BASE}icons-50/16px/sword-forest.png`,
   woodPickaxe: `${BASE}icons/copper_pickaxe.png`,
   woodHammer: 'assets/tools/hammer.png',
+  mushroom: `${BASE}icons-50/16px/herb-mushroom.png`,
+  grassSeed: 'assets/tools/grass-seed.png',
+  wheatSeed: 'assets/tools/wheat-seed.png',
+  wheat: 'assets/tools/wheat.png',
+  bread: `${BASE}icons-50/16px/food-bread.png`,
+  scythe: 'assets/tools/scythe.png',
+  stoneHoe: 'assets/tools/stone-hoe.png',
+  waterBottle: `${BASE}icons-50/16px/potion-empty.png`,
+  waterBottleFull: `${BASE}icons-50/16px/potion-blue.png`,
+  waterWell: `${BASE}decor/well.png`,
 };
 
 // Building blueprints and craftable objects use their own art as

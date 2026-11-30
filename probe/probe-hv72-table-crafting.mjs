@@ -48,8 +48,8 @@ const shownRecipes = () => page.evaluate(() =>
 // (1) The basic set is exactly walls, planks, sticks, and the table.
 const basic = await page.evaluate(() => window.__hv.basicRecipes());
 console.log('basic recipes:', JSON.stringify(basic));
-if (JSON.stringify([...basic].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall'])) {
-  fails.push(`basic crafting should be exactly wall/plank/stick/craftingTable, got ${JSON.stringify(basic)}`);
+if (JSON.stringify([...basic].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle'])) {
+  fails.push(`basic crafting should be exactly wall/plank/stick/craftingTable/waterBottle, got ${JSON.stringify(basic)}`);
 }
 
 // (2) Away from any table: a bed will not craft, but a wall will.
@@ -72,8 +72,8 @@ await openCrafting();
 const shownAway = await shownRecipes();
 console.log('recipes shown away from a table:', JSON.stringify(shownAway));
 await closeMenu();
-if (JSON.stringify([...shownAway].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall'])) {
-  fails.push(`the Crafting tab away from a table should show only the basic four, got ${JSON.stringify(shownAway)}`);
+if (JSON.stringify([...shownAway].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle'])) {
+  fails.push(`the Crafting tab away from a table should show only the basic five, got ${JSON.stringify(shownAway)}`);
 }
 
 // (4) Place a crafting table and stand by it: the full list opens.
@@ -126,7 +126,7 @@ await openCrafting();
 const shownAwayAgain = await shownRecipes();
 await closeMenu();
 console.log('recipes shown after walking away:', JSON.stringify(shownAwayAgain));
-if (JSON.stringify([...shownAwayAgain].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall'])) {
+if (JSON.stringify([...shownAwayAgain].sort()) !== JSON.stringify(['craftingTable', 'plank', 'stick', 'wall', 'waterBottle'])) {
   fails.push('walking away from the table should hide the table recipes again');
 }
 
