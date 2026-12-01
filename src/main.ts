@@ -251,8 +251,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 103;
-const RECENT_UPDATE = 'Wild flowers are off the world map — they were already off the minimap, but the world map still drew them as red and yellow dots, which read as markers. The map is clean grass now (roads, water, settlements still show). The flowers still grow in the field. Also, every panel now fits the screen and scrolls to its bottom, so the Give panel\'s Cancel button is always reachable, even with a full bag on a short screen.';
+const HOLLOWVALE_VERSION = 104;
+const RECENT_UPDATE = 'A mushroom you drop stays where you put it — walking onto it no longer picks it back up. You pick it up the normal way: tap the L or R hand button (an empty hand, or one that already has a mushroom) while you are on or by it, and it goes into that hand. Wood, stone and other piles still pick up when you walk onto them, as before.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -4395,6 +4395,54 @@ class Game {
     return null;
   }
 
+  /** A mushroom pile you dropped, near the player (own tile
+   * first, out to 2 tiles). A dropped mushroom is a ground pile,
+   * not a wild one, so the hand button has to look for it too. */
+  private mushroomPileNearPlayer(): { id: string; name: string; count: number; x: number; y: number } | null {
+    for (let r = 0; r <= 2; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const pile = this.groundItemAt(this.tile.x + dx, this.tile.y + dy);
+          if (pile && pile.id === 'mushroom') return pile;
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Pick up a mushroom near the player into a hand — a wild
+   * one first, then a pile you dropped. One tap, one pickup. */
+  private pickUpMushroomNear(hand: 'left' | 'right'): boolean {
+    const near = this.mushroomNearPlayer();
+    if (near && this.gatherMushroom(near.x, near.y, hand)) return true;
+    const pile = this.mushroomPileNearPlayer();
+    if (pile && this.gatherMushroomPile(pile, hand)) return true;
+    return false;
+  }
+
+  /** Pick up a dropped mushroom pile into a hand — it stacks
+   * onto mushrooms already there, or fills an empty hand. One
+   * tap takes the whole pile. */
+  private gatherMushroomPile(pile: { id: string; name: string; count: number; x: number; y: number }, intoHand: 'left' | 'right'): boolean {
+    let hand: 'left' | 'right' | null = null;
+    if (this.hands[intoHand]?.id === 'mushroom') hand = intoHand;
+    else if (!this.hands[intoHand]) hand = intoHand;
+    if (!hand) {
+      if (this.hands.left?.id === 'mushroom') hand = 'left';
+      else if (this.hands.right?.id === 'mushroom') hand = 'right';
+      else if (!this.hands.left) hand = 'left';
+      else if (!this.hands.right) hand = 'right';
+    }
+    if (!hand) return false;
+    const cur = this.hands[hand];
+    if (cur?.id === 'mushroom') cur.count += pile.count;
+    else this.hands[hand] = { id: 'mushroom', name: 'Mushroom', count: pile.count };
+    this.groundItems = this.groundItems.filter((g) => g !== pile);
+    this.renderHands();
+    return true;
+  }
+
   /** The nearest mushroom to a tile, within the given range
    * (Chebyshev). Null if there is none. */
   private findNearestMushroom(x: number, y: number, range = 20): Vec | null {
@@ -5914,8 +5962,7 @@ class Game {
           // first: if you are standing on (or right by) a mushroom,
           // tapping the empty hand picks it up into that hand —
           // that is the tap you meant.
-          const near = this.mushroomNearPlayer();
-          if (near && this.gatherMushroom(near.x, near.y, hand)) {
+          if (this.pickUpMushroomNear(hand)) {
             this.selectedHand = hand;
             this.renderHands();
             return;
@@ -5933,8 +5980,7 @@ class Game {
         // gather a handful by tapping the button. It also selects
         // the hand, so you can still eat from it after.
         if (id === 'mushroom') {
-          const near = this.mushroomNearPlayer();
-          if (near && this.gatherMushroom(near.x, near.y, hand)) {
+          if (this.pickUpMushroomNear(hand)) {
             this.selectedHand = hand;
             this.renderHands();
             return;
@@ -6929,8 +6975,14 @@ class Game {
       const at = this.buildingAt(this.tile.x, this.tile.y);
       if (at) this.enterBuilding(at.b);
     }
-    // Walking onto a pile lying on the ground picks it up.
-    if (!this.insideBuilding) this.pickUpGroundItem(this.tile.x, this.tile.y);
+    // Walking onto a pile lying on the ground picks it up —
+    // except a mushroom you placed. A dropped mushroom stays
+    // where you put it until you pick it up by tapping a hand
+    // button, the same as a wild one.
+    if (!this.insideBuilding) {
+      const pile = this.groundItemAt(this.tile.x, this.tile.y);
+      if (pile && pile.id !== 'mushroom') this.pickUpGroundItem(this.tile.x, this.tile.y);
+    }
     // Constant walking speed: the next tick lands exactly when this
     // step's glide finishes, so the player moves at one speed from
     // the very first step. A tile takes 300ms at Run speed (2 tiles
