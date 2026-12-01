@@ -251,8 +251,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 100;
-const RECENT_UPDATE = 'Towns, cities and roads: Dev Tools has Skip 10 / 100 / 1000 years. Skipping jumps the clock and grows every settlement — hamlet to village to town to city — with real cottages built at each tier, new settlements splitting off, and dirt roads joining them all. Home grows too. The world map shows every settlement (name, tier, population) and the road network. The towns are real places with houses and roads; the individual townsfolk are not simulated one by one.';
+const HOLLOWVALE_VERSION = 101;
+const RECENT_UPDATE = 'Mushrooms pick up from the hand slots too — stand on (or right by) a mushroom and tap an empty L or R hand and it goes straight into that hand. And thought bubbles are wider, so Eve\'s "Nice day ☀️" no longer clips out of the bubble (iOS under-measures emoji).';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -4002,7 +4002,12 @@ class Game {
   private drawThoughtBubble(ctx: CanvasRenderingContext2D, cx: number, top: number, text: string, warn: boolean): void {
     ctx.font = '11px sans-serif';
     ctx.textAlign = 'center';
-    const w = Math.ceil(ctx.measureText(text).width) + 14;
+    // The bubble is sized from the measured text — but iOS
+    // under-measures emoji (a sun or a mushroom renders wider
+    // than measureText says), so the padding is generous: 11px
+    // a side plus a few extra for the emoji, or the tail of the
+    // thought clips out of the bubble.
+    const w = Math.ceil(ctx.measureText(text).width) + 26;
     const h = 18;
     const x = cx - w / 2;
     const y = top - 46;
@@ -4342,12 +4347,14 @@ class Game {
    * hand. Tap a mushroom with a free hand and it goes into that
    * hand; with both hands full it stays where it is. Returns
    * false if there is no mushroom there, or no empty hand. */
-  private gatherMushroom(x: number, y: number): boolean {
+  private gatherMushroom(x: number, y: number, intoHand?: 'left' | 'right'): boolean {
     if (!World.isMushroom(x, y)) return false;
-    // An empty hand takes it first (your rule). Both hands full
-    // and it goes in the bag instead of refusing — a tap should
-    // pick it up, not silently do nothing.
-    const hand = (!this.hands.left ? 'left' : !this.hands.right ? 'right' : null) as 'left' | 'right' | null;
+    // An empty hand takes it first (your rule). Tapping a hand
+    // slot names the hand — the mushroom goes there when it is
+    // empty. Both hands full and it goes in the bag instead of
+    // refusing — a tap should pick it up, not silently do nothing.
+    const hand = (intoHand && !this.hands[intoHand] ? intoHand
+      : !this.hands.left ? 'left' : !this.hands.right ? 'right' : null) as 'left' | 'right' | null;
     if (!World.pickMushroom(x, y)) return false;
     if (hand) {
       this.hands[hand] = { id: 'mushroom', name: 'Mushroom', count: 1 };
@@ -4357,6 +4364,22 @@ class Game {
       this.showToast('Mushroom went to your bag — both hands were full.', false);
     }
     return true;
+  }
+
+  /** The nearest mushroom to the player (own tile first, then
+   * the ring around it, out to 2 tiles — the same reach as
+   * tapping one on the canvas). Null when there is none near. */
+  private mushroomNearPlayer(): { x: number; y: number } | null {
+    for (let r = 0; r <= 2; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = this.tile.x + dx, y = this.tile.y + dy;
+          if (World.isMushroom(x, y)) return { x, y };
+        }
+      }
+    }
+    return null;
   }
 
   /** The nearest mushroom to a tile, within the given range
@@ -5874,7 +5897,16 @@ class Game {
         if (!stack) {
           // An empty hand still swings at the tree in front — you
           // do not need to be holding wood to chop a tree. Bare
-          // hands work, the same as tapping the tree itself.
+          // hands work, the same as tapping the tree itself. But
+          // first: if you are standing on (or right by) a mushroom,
+          // tapping the empty hand picks it up into that hand —
+          // that is the tap you meant.
+          const near = this.mushroomNearPlayer();
+          if (near && this.gatherMushroom(near.x, near.y, hand)) {
+            this.selectedHand = hand;
+            this.renderHands();
+            return;
+          }
           this.selectedHand = null;
           this.renderHands();
           this.attackTreeInFront();
