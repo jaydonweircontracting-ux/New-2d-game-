@@ -248,8 +248,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 95;
-const RECENT_UPDATE = 'Kids stay near Mom instead of working, grown kids can take jobs, families split off to found settlements and trade, hunger drains slower and a full belly heals you.';
+const HOLLOWVALE_VERSION = 96;
+const RECENT_UPDATE = 'Walking around home no longer exhausts anyone, resting brings energy back to 80%, and mushrooms have no Pickup button — tap one with an empty hand and it goes into that hand.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -416,7 +416,7 @@ const WANDER_RADIUS = 8;
  * NPC_SEEK_RADIUS tiles. */
 const NPC_NEED_LOW = 30;
 const NPC_REST_LOW = 20;
-const NPC_REST_UNTIL = 50;
+const NPC_REST_UNTIL = 80;
 /** A baby (Child stage) cries when hunger drops below this. The
  * mother hears it and comes to feed them. */
 const BABY_CRY_HUNGER = 50;
@@ -2958,8 +2958,11 @@ class Game {
       // Advance the walk cycle one frame per step (Eve has sprite
       // frames; the kid's walkFrame is undefined and skips this).
       if (npc.walkFrame !== undefined) npc.walkFrame = (npc.walkFrame + 1) % 6;
-      // Walking costs energy.
-      npc.energy = Math.max(0, npc.energy - 1);
+      // Walking around home costs no energy — wandering, fetching
+      // water or food, going to feed a crying baby. A mother
+      // should not come home from feeding her baby exhausted.
+      // Real exertion still tires them: work actions cost 2 and
+      // long journeys cost 1 a step (see the journey step).
       return;
     }
     // Both ways blocked: give up on this spot and pick a new one.
@@ -3301,20 +3304,6 @@ class Game {
     const a = Game.GOLDEN_APPLE_TILE;
     const near = !overlayOpen && !this.goldenAppleTaken
       && this.tile.x === a.x && this.tile.y === a.y;
-    if (btn.hidden === near) btn.hidden = !near;
-  }
-
-  /** The Mushroom pickup button: it pops up only while you are
-   * standing ON a wild mushroom tile. It hides while a menu or
-   * dialogue panel is open, so it never sits on top of a button.
-   * Tapping the mushroom itself also picks it up (within 2 tiles),
-   * with an empty hand or a full one — the mushroom goes into a
-   * hand first, then the bag. */
-  private syncMushroomPickupButton(): void {
-    const btn = document.getElementById('mushroom-pickup') as HTMLButtonElement | null;
-    if (!btn) return;
-    const overlayOpen = !(document.getElementById('overlay') as HTMLElement | null)?.hidden;
-    const near = !overlayOpen && World.isMushroom(this.tile.x, this.tile.y);
     if (btn.hidden === near) btn.hidden = !near;
   }
 
@@ -3713,11 +3702,17 @@ class Game {
     return true;
   }
 
-  /** Pick the mushroom on this tile. Returns false if there is
-   * none there. */
+  /** Pick the mushroom on this tile — but only into an empty
+   * hand. Tap a mushroom with a free hand and it goes into that
+   * hand; with both hands full it stays where it is. Returns
+   * false if there is no mushroom there, or no empty hand. */
   private gatherMushroom(x: number, y: number): boolean {
+    if (!World.isMushroom(x, y)) return false;
+    const hand = (!this.hands.left ? 'left' : !this.hands.right ? 'right' : null) as 'left' | 'right' | null;
+    if (!hand) return false;
     if (!World.pickMushroom(x, y)) return false;
-    this.gainItem('mushroom', 'Mushroom', 1);
+    this.hands[hand] = { id: 'mushroom', name: 'Mushroom', count: 1 };
+    this.renderHands();
     return true;
   }
 
@@ -5090,11 +5085,6 @@ class Game {
     document.getElementById('apple-pickup')?.addEventListener('click', () => {
       if (this.pickUpGoldenApple()) this.syncApplePickupButton();
     });
-    // The mushroom Pickup button: one tap picks the mushroom you
-    // are standing on into a hand (or the bag).
-    document.getElementById('mushroom-pickup')?.addEventListener('click', () => {
-      if (this.gatherMushroom(this.tile.x, this.tile.y)) this.syncMushroomPickupButton();
-    });
     document.getElementById('eve-talk')?.addEventListener('click', () => this.talkToEve());
     // Hand slots beside the D-pad: tapping one SELECTS that hand
     // for use — it highlights yellow and the item stays in the
@@ -5420,8 +5410,8 @@ class Game {
           return;
         }
       }
-      // A wild mushroom: tap it (within 2 tiles) to pick it — an
-      // easy food to find when starting.
+      // A wild mushroom: tap it (within 2 tiles) with an empty
+      // hand and it goes into that hand. No button — just tap it.
       if (World.isMushroom(tx, ty)) {
         const d = Math.max(Math.abs(this.tile.x - tx), Math.abs(this.tile.y - ty));
         if (d <= 2) {
@@ -6071,10 +6061,9 @@ class Game {
     if (this.clock.tick % 60 === 0) { this.npcPairUp(); this.npcReproduce(); this.checkSettlements(); }
     // The golden apple does NOT auto-pickup: walking onto its tile
     // only shows the Pickup button (and tapping the apple picks it
-    // up). The same for a wild mushroom — standing on one shows
-    // its Pickup button.
+    // up). A wild mushroom has no button — tap it with an empty
+    // hand and it goes into that hand.
     this.syncApplePickupButton();
-    this.syncMushroomPickupButton();
     // Readout updates every tick so the tick number never goes stale
     // while the player stands still or is blocked at an edge.
     this.updateReadout();
@@ -6574,11 +6563,9 @@ class Game {
     }
 
     this.drawMinimap();
-    // The Pickup, Mushroom pickup and Talk buttons follow your
-    // position every frame (so they appear the moment you step or
-    // teleport into range).
+    // The Pickup and Talk buttons follow your position every frame
+    // (so they appear the moment you step or teleport into range).
     this.syncApplePickupButton();
-    this.syncMushroomPickupButton();
     this.syncEveTalkButton();
   }
 
