@@ -208,7 +208,8 @@ interface SaveData {
   pickedMushrooms: string[];
   cutTufts: string[];
   boulders: [string, number][];
-  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; partner?: string | null; mother?: string | null }[];
+  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; partner?: string | null; mother?: string | null; gen?: number; settlement?: string | null }[];
+  settlements?: { id: string; name: string; x: number; y: number; foundedTick: number }[];
 }
 
 /** The build shown in the menu (top right), and the one-line note
@@ -247,8 +248,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 94;
-const RECENT_UPDATE = 'A hungry baby cries for its mother now — she comes and feeds them, or the baby dies if no one comes.';
+const HOLLOWVALE_VERSION = 95;
+const RECENT_UPDATE = 'Kids stay near Mom instead of working, grown kids can take jobs, families split off to found settlements and trade, hunger drains slower and a full belly heals you.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -286,6 +287,34 @@ interface Npc {
  * 10 hearts with a bed placed. Grows from Child to Teen to Adult
  * as the in-game ticks pass (one stage per KID_GROW_TICKS). Walks
  * the starting area like Eve does. */
+/** A settlement founded when a grown couple leaves home to start
+ * a new tribe: a named place with a centre tile, where its people
+ * live, gather, build houses, and trade with home. */
+interface Settlement {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  foundedTick: number;
+}
+
+/** Names for new settlements, in order — the first unused one is
+ * taken when a couple founds a place of their own. */
+const SETTLEMENT_NAMES = ['Emberfield', 'Stonehollow', 'Millbrook', 'Thornwick', 'Foxglove', 'Barrowgate', 'Willowmere', 'Copperton', 'Ashford', 'Bramblewick'];
+
+/** How far from home a new settlement is founded (30–45 tiles),
+ * how close two settlements may sit (20 tiles), and how many
+ * founded settlements there can be at most. */
+const SETTLEMENT_FOUND_MIN_DIST = 30;
+const SETTLEMENT_FOUND_MAX_DIST = 45;
+const SETTLEMENT_MIN_SEPARATION = 20;
+const SETTLEMENT_MAX_COUNT = 4;
+
+/** How long between a settlement split (4 game days) and between
+ * trade trips (1 game day), in ticks. */
+const SETTLEMENT_SPLIT_COOLDOWN_TICKS = 5760;
+const TRADE_EVERY_TICKS = 1440;
+
 interface Kid {
   name: string;
   /** 'male' or 'female' — picked at random when the baby is born. */
@@ -345,10 +374,26 @@ interface Kid {
    * BABY_STARVE_TICKS the baby dies. Not saved — a reload gives
    * them a fresh chance. */
   starveTicks?: number;
+  /** The top edge of the figure as last drawn (for the idle-still
+   * probe) — transient, never saved. */
+  lastDrawTop?: number;
   /** A farm job they are doing on their own ('harvest' = cut ripe
    * wheat, 'plant' = sow seeds on a patch, 'till' = turn grass
    * into a dirt patch, 'cut' = cut grass for seeds). */
   farmJob?: 'harvest' | 'plant' | 'till' | 'cut';
+  /** Which generation they are (1 = your child with Eve, 2 = a
+   * grandchild, 3 = a great-grandchild...). After two generations
+   * a grown couple may leave and found a new settlement. Saved. */
+  gen: number;
+  /** The settlement they live in (an id from `settlements`), or
+   * null for the home family at Hollowvale. Saved. */
+  settlement?: string | null;
+  /** A long journey they are on ('found' = leaving to found a new
+   * settlement, 'trade' = carrying goods to another settlement,
+   * 'return' = walking back home after a delivery). The path is
+   * tiles to follow, one per tick. Transient — a reload drops
+   * the journey and they just wander. */
+  journey?: { path: { x: number; y: number }[]; i: number; kind: 'found' | 'trade' | 'return'; dest: { x: number; y: number }; destSettlement?: string | null } | null;
 }
 
 /** Ticks per growth stage (2880 ticks = 2 game days at 1 tick =
@@ -376,9 +421,10 @@ const NPC_REST_UNTIL = 50;
  * mother hears it and comes to feed them. */
 const BABY_CRY_HUNGER = 50;
 /** A baby dies if hunger stays at 0 for this many ticks (10 game
- * hours). The cry starts at hunger 50, which is 1500 ticks to
- * reach 0 — so the mother has 1500 + 600 = 2100 ticks (35 game
- * hours) from the first cry to death. Lots of time. */
+ * hours). The cry starts at hunger 50, which is 3000 ticks to
+ * reach 0 at the slow drain — so the mother has 3000 + 600 =
+ * 3600 ticks (60 game hours) from the first cry to death. Lots
+ * of time. */
 const BABY_STARVE_TICKS = 600;
 const NPC_SEEK_RADIUS = 20;
 
@@ -717,6 +763,20 @@ class Game {
    * grows steadily instead of all at once (a birth at most once
    * every 2 game days). */
   private npcLastBirthTick = 0;
+  /** Settlements founded when a grown couple leaves home (a new
+   * tribe): each is a place with a name and a centre tile, where
+   * its people live, gather and build. Home itself (Hollowvale)
+   * is not in this list — it is the family centre. Saved. */
+  private settlements: Settlement[] = [];
+  /** The tick a couple last left to found a settlement, so splits
+   * are paced (one at most every 4 game days). Transient. */
+  private lastSplitTick = -1000000;
+  /** The tick the last trade trip started, so traders go about
+   * once a game day. Transient. */
+  private lastTradeTick = -1000000;
+  /** Which way the last trade went ('out' = home to a settlement,
+   * 'in' = a settlement to home) — trips alternate. Transient. */
+  private lastTradeDir: 'out' | 'in' = 'in';
   /** The child whose dialogue panel is open right now (set when you
    * tap a child to talk). The panel's needs, growth and work
    * buttons all act on this child. */
@@ -747,6 +807,9 @@ class Game {
   private selectedBagItem: string | null = null;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
+  /** The top edge of Eve's figure as last drawn (for the
+   * idle-still probe) — transient, never saved. */
+  private eveLastDrawTop = 0;
   private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
@@ -1152,10 +1215,10 @@ class Game {
   }
 
   /** A walkable tile beside a well to stand on while drinking. */
-  private wellSideTile(well: { x: number; y: number }, self: 'eve' | 'kid'): { x: number; y: number } | null {
+  private wellSideTile(well: { x: number; y: number }, self: 'eve' | 'kid', npc?: { tile: Vec }): { x: number; y: number } | null {
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
       const x = well.x + dx, y = well.y + dy;
-      if (this.isWalkableForNpc(x, y, self)) return { x, y };
+      if (this.isWalkableForNpc(x, y, self, npc)) return { x, y };
     }
     return null;
   }
@@ -1341,14 +1404,14 @@ class Game {
   /** A grass tile near a point that an NPC can till into a dirt
    * patch (and stand beside — the tile itself is walkable, so the
    * NPC tills the tile they are standing on when they arrive). */
-  private findTillSpot(x: number, y: number, self: 'eve' | 'kid'): Vec | null {
+  private findTillSpot(x: number, y: number, self: 'eve' | 'kid', npc?: { tile: Vec }): Vec | null {
     for (let r = 0; r <= NPC_HOME_RADIUS; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
           const tx = x + dx, ty = y + dy;
           if (!this.canTillAt(tx, ty)) continue;
-          if (!this.isWalkableForNpc(tx, ty, self)) continue;
+          if (!this.isWalkableForNpc(tx, ty, self, npc)) continue;
           if (!this.nearHome(tx, ty)) continue;
           return { x: tx, y: ty };
         }
@@ -1571,7 +1634,7 @@ class Game {
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
       work: null, workTarget: null, carried: [], tool: null,
-      mother: 'Eve',
+      mother: 'Eve', gen: 1,
     };
     this.kids.push(kid);
     this.npcs.push({
@@ -1674,7 +1737,8 @@ class Game {
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
       work: null, workTarget: null, carried: [], tool: null,
-      mother: mother.name,
+      mother: mother.name, gen: (mother.gen ?? 1) + 1,
+      settlement: father.settlement ?? null,
     };
     this.kids.push(kid);
     this.npcs.push({
@@ -1684,6 +1748,357 @@ class Game {
     });
     this.npcLastBirthTick = this.clock.tick;
     this.renderMenuTab();
+  }
+
+  /** Land an NPC can walk on a long trip: no water, trees,
+   * boulders, or placed furniture and buildings — and no person
+   * standing there. People move, but a path routed straight
+   * through someone standing still would wait behind them
+   * forever; the pathfinder goes around instead. */
+  private isPathable(x: number, y: number): boolean {
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (this.isPlacedBed(x, y) || this.isPlacedTable(x, y) || this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y) || this.isPlacedWell(x, y)) return false;
+    if (this.isBuildingTile(x, y)) return false;
+    if (x === this.tile.x && y === this.tile.y) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+    return true;
+  }
+
+  /** A walkable path from one tile to another, as a list of tiles
+   * to step on (the start tile excluded, the destination
+   * included), or null when no way through exists. Breadth-first
+   * search over walkable land, capped so a trip across the map
+   * cannot run away. Founders and traders follow it one tile a
+   * tick — that is how a road gets worn between two places. */
+  private findPath(from: { x: number; y: number }, to: { x: number; y: number }, maxNodes = 20000): { x: number; y: number }[] | null {
+    const key = (x: number, y: number): string => x + ',' + y;
+    const prev = new Map<string, { x: number; y: number }>();
+    const seen = new Set<string>([key(from.x, from.y)]);
+    const queue: { x: number; y: number }[] = [{ ...from }];
+    let head = 0;
+    while (head < queue.length && queue.length <= maxNodes) {
+      const cur = queue[head++];
+      if (cur.x === to.x && cur.y === to.y) {
+        const path: { x: number; y: number }[] = [];
+        let c: { x: number; y: number } | undefined = cur;
+        while (c && !(c.x === from.x && c.y === from.y)) {
+          path.push({ ...c });
+          c = prev.get(key(c.x, c.y));
+        }
+        path.reverse();
+        return path;
+      }
+      for (const d of [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }]) {
+        const nx = cur.x + d.x, ny = cur.y + d.y;
+        const k = key(nx, ny);
+        if (seen.has(k)) continue;
+        // The destination itself is always reachable — a founder
+        // can arrive at the site even if their partner, who got
+        // there first, is already standing on it.
+        if ((nx !== to.x || ny !== to.y) && !this.isPathable(nx, ny)) continue;
+        seen.add(k);
+        prev.set(k, { ...cur });
+        queue.push({ x: nx, y: ny });
+      }
+    }
+    return null;
+  }
+
+  /** A place for a new settlement: free land 30–45 tiles from
+   * home, far from any other settlement, and reachable on foot
+   * (a path exists). Tries a few directions; null when none
+   * works out. */
+  private findSettlementSite(): { x: number; y: number } | null {
+    const home = this.familyCenter();
+    for (let tries = 0; tries < 24; tries++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = SETTLEMENT_FOUND_MIN_DIST + Math.random() * (SETTLEMENT_FOUND_MAX_DIST - SETTLEMENT_FOUND_MIN_DIST);
+      const x = Math.round(home.x + Math.cos(angle) * dist);
+      const y = Math.round(home.y + Math.sin(angle) * dist);
+      if (!this.isPathable(x, y)) continue;
+      if (this.settlements.some((s) => Math.max(Math.abs(s.x - x), Math.abs(s.y - y)) < SETTLEMENT_MIN_SEPARATION)) continue;
+      if (Math.max(Math.abs(x - home.x), Math.abs(y - home.y)) < SETTLEMENT_MIN_SEPARATION) continue;
+      const path = this.findPath(home, { x, y });
+      if (!path || path.length < 10) continue;
+      return { x, y };
+    }
+    return null;
+  }
+
+  /** Settlements, trade and splitting — checked once an hour
+   * (every 60 ticks), alongside pairing and births. A grown
+   * grandchild couple (generation 2 or later) may leave home and
+   * found a new settlement; settlers with enough carried wood
+   * and stone build more houses there; and traders carry goods
+   * between home and each settlement about once a game day. */
+  private checkSettlements(): void {
+    // A new tribe splits off: after two generations, when a grown
+    // grandchild couple exists and home still has enough adults
+    // to spare them, the couple leaves to found a settlement of
+    // their own. They take no babies with them (a crying baby
+    // left behind would starve), and splits are paced.
+    if (this.settlements.length < SETTLEMENT_MAX_COUNT
+      && this.clock.tick - this.lastSplitTick >= SETTLEMENT_SPLIT_COOLDOWN_TICKS) {
+      const adults = this.kids.filter((k) => this.kidStage(k) === 'Adult' && !k.settlement && !k.journey);
+      if (adults.length >= 4) {
+        for (const father of adults) {
+          if (father.gender !== 'male' || (father.gen ?? 1) < 2 || !father.partner) continue;
+          const mother = adults.find((k) => k.name === father.partner && k.gender === 'female' && k.partner === father.name && (k.gen ?? 1) >= 2);
+          if (!mother) continue;
+          // No crying-age babies: a mother who leaves cannot feed
+          // a baby she left behind.
+          if (this.kids.some((k) => k.mother === mother.name && this.kidStage(k) === 'Child')) continue;
+          const site = this.findSettlementSite();
+          if (!site) continue;
+          const fatherPath = this.findPath(father.tile, site);
+          const motherPath = this.findPath(mother.tile, site);
+          if (!fatherPath || fatherPath.length < 10 || !motherPath || motherPath.length < 10) continue;
+          father.work = null;
+          father.workTarget = null;
+          father.autoWork = null;
+          father.wanderTarget = null;
+          father.journey = { path: fatherPath, i: 0, kind: 'found', dest: { ...site } };
+          mother.work = null;
+          mother.workTarget = null;
+          mother.autoWork = null;
+          mother.wanderTarget = null;
+          mother.journey = { path: motherPath, i: 0, kind: 'found', dest: { ...site } };
+          this.lastSplitTick = this.clock.tick;
+          this.npcs.push({
+            id: `split-${father.name}-${this.clock.tick}`, name: `${father.name} & ${mother.name}`,
+            title: 'Left to found a settlement',
+            detail: `${father.name} and ${mother.name} set out from Hollowvale to build a new home of their own.`,
+            favor: 5, met: true,
+          });
+          this.renderMenuTab();
+          break;
+        }
+      }
+    }
+    // Settlers build: a settler carrying enough wood and stone
+    // puts up another house near their settlement centre.
+    for (const s of this.settlements) {
+      const buildings = this.placedBuildings.filter((b) => Math.max(Math.abs(b.x - s.x), Math.abs(b.y - s.y)) <= NPC_HOME_RADIUS).length;
+      if (buildings >= 3) continue;
+      const builder = this.kids.find((k) => k.settlement === s.id && !k.journey
+        && (k.carried.find((c) => c.id === 'wood')?.count ?? 0) >= 20
+        && (k.carried.find((c) => c.id === 'stone')?.count ?? 0) >= 5);
+      if (!builder) continue;
+      const spot = this.findBuildingSpot(s);
+      if (!spot) continue;
+      const wood = builder.carried.find((c) => c.id === 'wood')!;
+      const stone = builder.carried.find((c) => c.id === 'stone')!;
+      wood.count -= 20;
+      stone.count -= 5;
+      if (wood.count === 0) builder.carried = builder.carried.filter((c) => c.id !== 'wood');
+      if (stone.count === 0) builder.carried = builder.carried.filter((c) => c.id !== 'stone');
+      this.placedBuildings.push({ id: 'cottage', x: spot.x, y: spot.y });
+      this.renderMenuTab();
+    }
+    // Trade: about once a game day, a trader carries goods
+    // between home and a settlement — and the trips wear a road
+    // between the two places. Direction alternates.
+    if (this.settlements.length > 0 && this.clock.tick - this.lastTradeTick >= TRADE_EVERY_TICKS) {
+      this.startTrade();
+    }
+  }
+
+  /** A free spot for a cottage near a settlement centre (the
+   * whole 4x3 footprint has to fit). */
+  private findBuildingSpot(s: Settlement): { x: number; y: number } | null {
+    for (let r = 2; r <= NPC_HOME_RADIUS; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = s.x + dx, y = s.y + dy;
+          if (this.canPlaceBuildingAt('cottage', x, y)) return { x, y };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Take up to n wood for a trade from what an NPC carries and
+   * from the wood stored near a place (ground piles, then
+   * chests). The trader ends up carrying what was taken. Settlers
+   * deliver what they gather the moment they are idle, so by the
+   * time a trade is due the wood is sitting in piles at their
+   * settlement — the trade moves those stored goods, not wood
+   * they happen to still be holding. Returns how much was taken. */
+  private takeTradeWood(npc: { carried: ItemStack[] }, centre: { x: number; y: number }, n: number): number {
+    let taken = Math.min(n, npc.carried.find((c) => c.id === 'wood')?.count ?? 0);
+    let need = n - taken;
+    for (const g of this.groundItems) {
+      if (need <= 0) break;
+      if (g.id !== 'wood') continue;
+      if (Math.max(Math.abs(g.x - centre.x), Math.abs(g.y - centre.y)) > NPC_HOME_RADIUS) continue;
+      const take = Math.min(need, g.count);
+      g.count -= take;
+      need -= take;
+    }
+    this.groundItems = this.groundItems.filter((g) => g.count > 0);
+    for (const c of this.placedChests) {
+      if (need <= 0) break;
+      if (Math.max(Math.abs(c.x - centre.x), Math.abs(c.y - centre.y)) > NPC_HOME_RADIUS) continue;
+      const stack = c.items.find((i) => i.id === 'wood');
+      if (!stack) continue;
+      const take = Math.min(need, stack.count);
+      stack.count -= take;
+      need -= take;
+      c.items = c.items.filter((i) => i.count > 0);
+    }
+    const fromStored = n - taken - need;
+    if (fromStored > 0) this.npcAddCarried(npc, 'wood', 'Wood', fromStored);
+    return taken + fromStored;
+  }
+
+  /** A walkable tile near a place to walk to — the place itself
+   * when it is free, else the nearest free tile beside it. A
+   * journey's destination must be somewhere the traveller can
+   * actually stand: the family centre is the bed tile, and no
+   * one can step onto a bed. */
+  private walkableDestNear(centre: { x: number; y: number }): { x: number; y: number } {
+    return this.findFreeTileNear(centre) ?? { ...centre };
+  }
+
+  /** Start one trade trip: a settler (or Eve, for the way out)
+   * carries 3 wood to the other place, then walks back. Only one
+   * trip runs at a time. */
+  private startTrade(): void {
+    // Only one trade trip at a time — but a couple still walking
+    // out to found a settlement does not block a trade (they are
+    // not the trader, and the trader is chosen journey-free).
+    if (this.kids.some((k) => k.journey?.kind === 'trade' || k.journey?.kind === 'return')) return;
+    const s = this.settlements[Math.floor(Math.random() * this.settlements.length)];
+    if (!s) return;
+    const home = this.familyCenter();
+    if (this.lastTradeDir === 'in') {
+      // A settler brings wood home.
+      const trader = this.kids.find((k) => k.settlement === s.id && this.kidStage(k) === 'Adult' && !k.journey);
+      if (!trader) return;
+      if (this.takeTradeWood(trader, { x: s.x, y: s.y }, 3) < 3) return;
+      const dest = this.walkableDestNear(home);
+      const path = this.findPath(trader.tile, dest);
+      if (!path || path.length < 5) return;
+      trader.journey = { path, i: 0, kind: 'trade', dest: { ...dest }, destSettlement: null };
+      this.lastTradeTick = this.clock.tick;
+      this.lastTradeDir = 'out';
+    } else {
+      // Eve stays with the family — a grown kid at home carries
+      // the wood out to the settlement instead.
+      const trader = this.kids.find((k) => !k.settlement && this.kidStage(k) === 'Adult' && !k.journey);
+      if (!trader) return;
+      if (this.takeTradeWood(trader, { ...home }, 3) < 3) return;
+      const dest = this.walkableDestNear({ x: s.x, y: s.y });
+      const path = this.findPath(trader.tile, dest);
+      if (!path || path.length < 5) return;
+      trader.journey = { path, i: 0, kind: 'trade', dest: { ...dest }, destSettlement: s.id };
+      this.lastTradeTick = this.clock.tick;
+      this.lastTradeDir = 'in';
+    }
+  }
+
+  /** A traveller arrived at the end of their journey. */
+  private arriveJourney(kid: Kid): void {
+    const j = kid.journey;
+    kid.journey = null;
+    kid.wanderTarget = null;
+    if (!j) return;
+    if (j.kind === 'found') {
+      // Found the settlement — if the partner got here first it
+      // already exists; otherwise this arrival founds it.
+      let s = this.settlements.find((st) => Math.max(Math.abs(st.x - j.dest.x), Math.abs(st.y - j.dest.y)) <= 2);
+      if (!s) {
+        const name = SETTLEMENT_NAMES.find((n) => !this.settlements.some((st) => st.name === n)) ?? `Settlement ${this.settlements.length + 1}`;
+        s = { id: `s${this.settlements.length + 1}-${this.clock.tick}`, name, x: j.dest.x, y: j.dest.y, foundedTick: this.clock.tick };
+        this.settlements.push(s);
+        // The first buildings: a bed and a table to live by, and
+        // a cottage to live in. Each tries a few nearby spots, so
+        // a flower or a bush on the first one does not stop it.
+        // They start one tile out from the site centre — the
+        // centre itself is where the founders arrive, and a bed
+        // there would strand the second founder a tile away.
+        for (let r = 1; r <= 3; r++) {
+          let placed = false;
+          for (let dy = -r; dy <= r && !placed; dy++) {
+            for (let dx = -r; dx <= r && !placed; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+              const at = { x: j.dest.x + dx, y: j.dest.y + dy };
+              if (this.canPlaceBedAt(at.x, at.y)) { this.placedBeds.push({ ...at }); placed = true; }
+            }
+          }
+          if (placed) break;
+        }
+        for (let r = 1; r <= 3; r++) {
+          let placed = false;
+          for (let dy = -r; dy <= r && !placed; dy++) {
+            for (let dx = -r; dx <= r && !placed; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+              const at = { x: j.dest.x + dx, y: j.dest.y + dy };
+              if (this.canPlaceTableAt(at.x, at.y)) { this.placedTables.push({ ...at }); placed = true; }
+            }
+          }
+          if (placed) break;
+        }
+        const spot = this.findBuildingSpot(s);
+        if (spot) this.placedBuildings.push({ id: 'cottage', x: spot.x, y: spot.y });
+        this.npcs.push({
+          id: `founded-${s.id}`, name: s.name, title: 'Settlement founded',
+          detail: `${kid.name} founded ${s.name}, a new home ${Math.max(Math.abs(s.x - this.familyCenter().x), Math.abs(s.y - this.familyCenter().y))} tiles from Hollowvale.`,
+          favor: 5, met: true,
+        });
+      }
+      kid.settlement = s.id;
+      // The partner belongs here too, whether they have arrived
+      // yet or are still on the road.
+      if (kid.partner) {
+        const partner = this.kids.find((k) => k.name === kid.partner);
+        if (partner) partner.settlement = s.id;
+      }
+      this.renderMenuTab();
+      return;
+    }
+    if (j.kind === 'trade') {
+      // Deliver the wood: into a chest near the destination, or
+      // set it down on the ground there. Then walk back home.
+      const destHome = j.destSettlement
+        ? this.settlements.find((st) => st.id === j.destSettlement)
+        : null;
+      const centre = destHome ? { x: destHome.x, y: destHome.y } : { ...this.familyCenter() };
+      const woodIdx = kid.carried.findIndex((c) => c.id === 'wood');
+      if (woodIdx >= 0) {
+        const stack = kid.carried[woodIdx];
+        const give = Math.min(3, stack.count);
+        stack.count -= give;
+        if (stack.count === 0) kid.carried.splice(woodIdx, 1);
+        const chest = this.placedChests
+          .filter((c) => Math.max(Math.abs(c.x - centre.x), Math.abs(c.y - centre.y)) <= NPC_HOME_RADIUS)
+          .sort((a, b) => (Math.abs(a.x - centre.x) + Math.abs(a.y - centre.y)) - (Math.abs(b.x - centre.x) + Math.abs(b.y - centre.y)))[0];
+        if (chest) {
+          const inChest = chest.items.find((i) => i.id === 'wood');
+          if (inChest) inChest.count += give;
+          else chest.items.push({ id: 'wood', name: 'Wood', count: give });
+        } else {
+          this.groundItems.push({ id: 'wood', name: 'Wood', count: give, x: centre.x, y: centre.y });
+        }
+      }
+      // Walk back: home is the family centre for a settler, or
+      // their own settlement for a home trader — to a walkable
+      // tile beside it, never onto the bed itself.
+      const back = kid.settlement
+        ? this.settlements.find((st) => st.id === kid.settlement)
+        : null;
+      const backCentre = back ? { x: back.x, y: back.y } : { ...this.familyCenter() };
+      const backTo = this.walkableDestNear(backCentre);
+      const path = this.findPath(kid.tile, backTo);
+      if (path && path.length > 0) {
+        kid.journey = { path, i: 0, kind: 'return', dest: { ...backTo } };
+      }
+      return;
+    }
+    // 'return': back where they belong. Nothing more to do.
   }
 
   /** Talk to one of your children (within 2 tiles): opens their
@@ -1729,7 +2144,12 @@ class Game {
 
   /** Can an NPC step onto this tile? Not water, a tree, a boulder
    * or a placed bed, and never onto you or the other NPC. */
-  private isWalkableForNpc(x: number, y: number, self: 'eve' | 'kid'): boolean {
+  /** Is this a tile an NPC can stand on? Water, trees, boulders,
+   * furniture and buildings block, and so does another person —
+   * but never the NPC itself. (A kid standing on the tree's side
+   * tile must still count as standing on it, or the side tile
+   * flips away the moment they arrive and they can never chop.) */
+  private isWalkableForNpc(x: number, y: number, self: 'eve' | 'kid', npc?: { tile: Vec }): boolean {
     if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
     if (this.isPlacedBed(x, y)) return false;
     if (this.isPlacedTable(x, y)) return false;
@@ -1742,9 +2162,8 @@ class Game {
       if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
     } else {
       if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
-    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
       // A child never steps onto another child's tile.
-      if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+      if (this.kids.some((k) => k !== npc && x === k.tile.x && y === k.tile.y)) return false;
     }
     return true;
   }
@@ -1774,14 +2193,68 @@ class Game {
     return Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= r;
   }
 
-  /** A random tile near the family's home (within WANDER_RADIUS
-   * of it). Falls back to the home itself. */
-  private pickWanderTarget(): { x: number; y: number } {
-    const c = this.familyCenter();
+  /** A kid's mother, as an NPC: Eve for your children with her,
+   * or the grown daughter who is the mother of a grandchild.
+   * Null when the mother cannot be found (she left, or the save
+   * predates mothers). */
+  private motherOf(kid: Kid): { tile: Vec } | null {
+    if (!kid.mother) return null;
+    if (kid.mother === 'Eve') return this.eve;
+    return this.kids.find((k) => k.name === kid.mother) ?? null;
+  }
+
+  /** Who is allowed to work: Eve always, and a grown kid (an
+   * Adult). Young kids do not work — they wander around their
+   * mother instead. */
+  private npcCanWork(npc: object, self: 'eve' | 'kid'): boolean {
+    if (self === 'eve') return true;
+    return this.kidStage(npc as Kid) === 'Adult';
+  }
+
+  /** Where an NPC lives: a settler's own settlement centre, or
+   * the family's home (first bed, or spawn) for everyone else. */
+  private homeCenterFor(npc: object, self: 'eve' | 'kid'): { x: number; y: number } {
+    if (self === 'kid') {
+      const kid = npc as Kid;
+      if (kid.settlement) {
+        const s = this.settlements.find((st) => st.id === kid.settlement);
+        if (s) return { x: s.x, y: s.y };
+      }
+    }
+    return this.familyCenter();
+  }
+
+  /** How far from their own home an NPC will go for work — the
+   * same radius as nearHomeForWork, but around their own
+   * settlement when they live in one. */
+  private nearHomeForWorkFor(npc: object, self: 'eve' | 'kid', x: number, y: number): boolean {
+    const c = this.homeCenterFor(npc, self);
+    const r = this.kids.length > 0 ? WANDER_RADIUS : NPC_HOME_RADIUS;
+    return Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= r;
+  }
+
+  /** A random tile for an NPC to wander to. Eve wanders around
+   * the family home; a kid wanders around their mother (or their
+   * settlement centre, when they live in one) — close by, so the
+   * young ones are never far from Mom. Falls back to the home
+   * itself. */
+  private pickWanderTarget(npc?: object, self: 'eve' | 'kid' = 'eve'): { x: number; y: number } {
+    let c = this.familyCenter();
+    let r = WANDER_RADIUS;
+    if (self === 'kid' && npc) {
+      const kid = npc as Kid;
+      if (kid.settlement) {
+        const s = this.settlements.find((st) => st.id === kid.settlement);
+        if (s) { c = { x: s.x, y: s.y }; r = 5; }
+      } else {
+        const mom = this.motherOf(kid);
+        if (mom) { c = { ...mom.tile }; r = 5; }
+      }
+    }
     for (let tries = 0; tries < 12; tries++) {
-      const x = c.x + Math.floor(Math.random() * (WANDER_RADIUS * 2 + 1)) - WANDER_RADIUS;
-      const y = c.y + Math.floor(Math.random() * (WANDER_RADIUS * 2 + 1)) - WANDER_RADIUS;
-      if (Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= WANDER_RADIUS) return { x, y };
+      const x = c.x + Math.floor(Math.random() * (r * 2 + 1)) - r;
+      const y = c.y + Math.floor(Math.random() * (r * 2 + 1)) - r;
+      if (Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= r) return { x, y };
     }
     return { ...c };
   }
@@ -1818,41 +2291,30 @@ class Game {
     return best;
   }
 
-  /** The nearest tree to (x, y) within NPC_SEEK_RADIUS, or null if
-   * there is none nearby. (For assigning wood-chopping work.) */
-  private findNearestTree(x: number, y: number): { x: number; y: number } | null {
-    let best: { x: number; y: number } | null = null;
-    let bestDist = Infinity;
-    for (let dy = -NPC_SEEK_RADIUS; dy <= NPC_SEEK_RADIUS; dy++) {
-      for (let dx = -NPC_SEEK_RADIUS; dx <= NPC_SEEK_RADIUS; dx++) {
-        const tx = x + dx, ty = y + dy;
-        if (!World.isTree(tx, ty)) continue;
-        const d = Math.abs(dx) + Math.abs(dy);
-        if (d < bestDist) { bestDist = d; best = { x: tx, y: ty }; }
-      }
-    }
-    return best;
-  }
-
   /** A walkable tile next to a tree (an NPC cannot stand on a tree,
    * so it chops from beside it). */
-  private treeSideTile(tree: { x: number; y: number }, self: 'eve' | 'kid'): { x: number; y: number } | null {
+  private treeSideTile(tree: { x: number; y: number }, self: 'eve' | 'kid', npc?: { tile: Vec }): { x: number; y: number } | null {
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
       const x = tree.x + dx, y = tree.y + dy;
-      if (this.isWalkableForNpc(x, y, self)) return { x, y };
+      if (this.isWalkableForNpc(x, y, self, npc)) return { x, y };
     }
     return null;
   }
 
-  /** The nearest boulder to (x, y) within NPC_SEEK_RADIUS, or null
-   * if there is none nearby. (For assigning stone-mining work.) */
-  private findNearestBoulder(x: number, y: number): { x: number; y: number } | null {
+  /** The nearest resource of a kind to (x, y) that also lies
+   * within `radius` of `home`. Work only takes resources near
+   * home — and the nearest tree overall is often outside that
+   * circle, so picking it first and then rejecting it leaves a
+   * worker with no job at all. Filtering during the search takes
+   * the next-nearest tree inside the circle instead. */
+  private findNearestNearHome(x: number, y: number, home: { x: number; y: number }, radius: number, isRes: (tx: number, ty: number) => boolean): { x: number; y: number } | null {
     let best: { x: number; y: number } | null = null;
     let bestDist = Infinity;
     for (let dy = -NPC_SEEK_RADIUS; dy <= NPC_SEEK_RADIUS; dy++) {
       for (let dx = -NPC_SEEK_RADIUS; dx <= NPC_SEEK_RADIUS; dx++) {
         const tx = x + dx, ty = y + dy;
-        if (!World.isBoulder(tx, ty)) continue;
+        if (Math.max(Math.abs(tx - home.x), Math.abs(ty - home.y)) > radius) continue;
+        if (!isRes(tx, ty)) continue;
         const d = Math.abs(dx) + Math.abs(dy);
         if (d < bestDist) { bestDist = d; best = { x: tx, y: ty }; }
       }
@@ -1860,12 +2322,21 @@ class Game {
     return best;
   }
 
+  /** Is this tile near this NPC's own home (within
+   * NPC_HOME_RADIUS of their settlement centre)? Farm patches
+   * and deliveries are judged against where they live, not
+   * against the family's first bed. */
+  private nearHomeFor(npc: object, self: 'eve' | 'kid', x: number, y: number): boolean {
+    const c = this.homeCenterFor(npc, self);
+    return Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= NPC_HOME_RADIUS;
+  }
+
   /** A walkable tile next to a water tile (an NPC cannot stand on
    * water, so it drinks from beside it). */
-  private waterSideTile(water: { x: number; y: number }, self: 'eve' | 'kid'): { x: number; y: number } | null {
+  private waterSideTile(water: { x: number; y: number }, self: 'eve' | 'kid', npc?: { tile: Vec }): { x: number; y: number } | null {
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
       const x = water.x + dx, y = water.y + dy;
-      if (this.isWalkableForNpc(x, y, self)) return { x, y };
+      if (this.isWalkableForNpc(x, y, self, npc)) return { x, y };
     }
     return null;
   }
@@ -1890,7 +2361,7 @@ class Game {
    * what. */
   private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
-    if (this.clock.tick % 30 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
+    if (this.clock.tick % 60 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
     // Do not walk away mid-conversation. (The overlay's hidden flag
     // is the real indicator a panel is showing: hideOverlayPanel
@@ -1962,6 +2433,61 @@ class Game {
         npc.wanderTarget = null;
       }
     }
+    // Young kids do not work: if one somehow still has a job (an
+    // old save, from before the rule), drop it — they wander
+    // around Mom instead.
+    if (self === 'kid' && !this.npcCanWork(npc, self) && npc.work) {
+      npc.work = null;
+      npc.workTarget = null;
+    }
+    // A long journey (founding a settlement, or carrying goods to
+    // trade): one tile along the path per tick, wearing a dirt
+    // road behind them. This outranks thirst, hunger and work —
+    // a traveller is going somewhere — but a crying baby still
+    // outranks it (the baby block above set seekKind, and the
+    // step logic below walks to the baby instead).
+    if (self === 'kid' && (npc as Kid).journey && npc.seekKind !== 'baby') {
+      const kid = npc as Kid;
+      const j = kid.journey!;
+      const next = j.path[j.i];
+      if (!next) {
+        this.arriveJourney(kid);
+        return;
+      }
+      if (npc.tile.x === next.x && npc.tile.y === next.y) {
+        j.i += 1;
+        if (j.i >= j.path.length) { this.arriveJourney(kid); return; }
+        this.pinNpc(npc);
+        this.restNpc(npc);
+        return;
+      }
+      if (this.isWalkableForNpc(next.x, next.y, self, npc)
+        && Math.max(Math.abs(next.x - npc.tile.x), Math.abs(next.y - npc.tile.y)) <= 1) {
+        npc.prevTile = { ...npc.lastRenderTile };
+        npc.facing = { x: Math.sign(next.x - npc.tile.x), y: Math.sign(next.y - npc.tile.y) };
+        npc.tile = { x: next.x, y: next.y };
+        if (npc.walkFrame !== undefined) npc.walkFrame = (npc.walkFrame + 1) % 6;
+        // Foot traffic: the road between settlements is worn by
+        // the travellers who walk it.
+        this.world.addWear(next.x, next.y);
+        npc.energy = Math.max(0, npc.energy - 1);
+        j.i += 1;
+        if (j.i >= j.path.length) this.arriveJourney(kid);
+        return;
+      }
+      // The path is blocked (a tree grew, a building went up) —
+      // find a new way there, or give up the journey.
+      const p = this.findPath(npc.tile, j.dest);
+      if (p && p.length > 0) {
+        j.path = p;
+        j.i = 0;
+      } else {
+        kid.journey = null;
+      }
+      this.pinNpc(npc);
+      this.restNpc(npc);
+      return;
+    }
     // Thirsty: drink from a full bottle if you have one; otherwise
     // go to water and drink. A well is closer and easier than a
     // river, so it wins when one is placed. (Thirst first — you can
@@ -1974,14 +2500,14 @@ class Game {
         (npc as { bottle?: 'empty' | 'full' | null }).bottle = 'empty';
       } else {
         const well = this.nearestWell(npc.tile.x, npc.tile.y);
-        const wellSide = well ? this.wellSideTile(well, self) : null;
+        const wellSide = well ? this.wellSideTile(well, self, npc) : null;
         if (wellSide) {
           npc.seekKind = 'well';
           npc.wanderTarget = wellSide;
           npc.wanderPauseUntil = 0;
         } else {
           const water = this.findNearestWater(npc.tile.x, npc.tile.y);
-          const side = water ? this.waterSideTile(water, self) : null;
+          const side = water ? this.waterSideTile(water, self, npc) : null;
           if (side) {
             npc.seekKind = 'water';
             npc.wanderTarget = side;
@@ -2040,12 +2566,13 @@ class Game {
       this.restNpc(npc);
       return;
     }
-    // Making a tool: an NPC with no tool who has gathered 5 wood
-    // makes a wood axe out of it (4 wood for the axe, 1 wood cut
-    // into 2 sticks) and holds it — then they chop twice as fast.
+    // Making a tool: a grown NPC with no tool who has gathered 5
+    // wood makes a wood axe out of it (4 wood for the axe, 1 wood
+    // cut into 2 sticks) and holds it — then they chop twice as
+    // fast. Young kids never make tools — they do not work.
     // This runs before storing, so the wood goes to the axe
     // instead of into a chest.
-    this.npcMaybeMakeTool(npc);
+    if (this.npcCanWork(npc, self)) this.npcMaybeMakeTool(npc);
     // A water bottle: an NPC with 2 spare wood makes one, so they
     // can carry water and drink without walking to the river.
     // Only on an explicit work assignment — an idle or
@@ -2090,11 +2617,12 @@ class Game {
     // need, and no farm job already) who knows the work tends the
     // wheat — harvest what is ripe, plant seeds on an empty patch,
     // or till a fresh patch near home when they have a hoe (or can
-    // make one from what they carry). They stay near home, like
-    // everything else.
-    if (!npc.work && !npc.autoWork && !npc.seekKind && !(npc as { farmJob?: 'harvest' | 'plant' | 'till' }).farmJob) {
+    // make one from what they carry). They stay near their own
+    // home, like everything else. Young kids never farm — they
+    // stay near Mom.
+    if (!npc.work && !npc.autoWork && !npc.seekKind && !(npc as { farmJob?: 'harvest' | 'plant' | 'till' }).farmJob && this.npcCanWork(npc, self)) {
       const ripe = this.findNearestDirtPatch(npc.tile.x, npc.tile.y, true);
-      if (ripe && this.nearHome(ripe.x, ripe.y)) {
+      if (ripe && this.nearHomeFor(npc, self, ripe.x, ripe.y)) {
         if (npc.tool !== 'scythe' && !this.npcCraftTool(npc, 'scythe')) {
           // No scythe and no materials to make one — leave it.
         } else {
@@ -2107,7 +2635,7 @@ class Game {
       } else {
         const seeds = npc.carried.find((s) => s.id === 'wheatSeed');
         const empty = this.findNearestDirtPatch(npc.tile.x, npc.tile.y, false);
-        if (seeds && seeds.count > 0 && empty && this.nearHome(empty.x, empty.y)) {
+        if (seeds && seeds.count > 0 && empty && this.nearHomeFor(npc, self, empty.x, empty.y)) {
           npc.wanderTarget = { x: empty.x, y: empty.y };
           npc.wanderPauseUntil = 0;
           npc.workTarget = { x: empty.x, y: empty.y };
@@ -2115,8 +2643,8 @@ class Game {
         } else if (seeds && seeds.count > 0) {
           // No empty patch: till a fresh one near home, if they
           // have a hoe or can make one.
-          const home = this.familyCenter();
-          const spot = this.findTillSpot(home.x, home.y, self);
+          const home = this.homeCenterFor(npc, self);
+          const spot = this.findTillSpot(home.x, home.y, self, npc);
           if (spot && (npc.tool === 'stoneHoe' || this.npcCraftTool(npc, 'stoneHoe'))) {
             npc.wanderTarget = { x: spot.x, y: spot.y };
             npc.wanderPauseUntil = 0;
@@ -2142,7 +2670,7 @@ class Game {
     // A mother going to feed her crying baby does not detour to
     // deliver what she carries — the baby comes first.
     if (npc.seekKind !== 'baby' && carrying > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
-      if (this.nearHome(this.tile.x, this.tile.y)) {
+      if (this.nearHomeFor(npc, self, this.tile.x, this.tile.y)) {
         // You are near home — they bring it to YOU, not a chest.
         // They walk to a spot beside you and hand it over.
         const playerSpot = this.npcPlayerSpot(npc, self);
@@ -2157,7 +2685,7 @@ class Game {
           npc.wanderTarget = { ...playerSpot };
           delivering = true;
         } else {
-          this.npcDropGround(npc);
+          this.npcDropGround(npc, self);
           npc.wanderTarget = null;
           this.pinNpc(npc);
           this.restNpc(npc);
@@ -2179,7 +2707,7 @@ class Game {
           npc.wanderTarget = { ...chestSpot.spot };
           delivering = true;
         } else {
-          this.npcDropGround(npc);
+          this.npcDropGround(npc, self);
           npc.wanderTarget = null;
           this.pinNpc(npc);
           this.restNpc(npc);
@@ -2249,12 +2777,18 @@ class Game {
     const job = npc.work ?? npc.autoWork ?? null;
     if (job && !npc.seekKind && !delivering) {
       if (!npc.workTarget) {
-        let res = job === 'wood'
-          ? this.findNearestTree(npc.tile.x, npc.tile.y)
+        // The resource has to be near their own home, and the
+        // search filters for that while it looks — the nearest
+        // tree overall is often outside the work circle, and
+        // taking it first and then rejecting it leaves a worker
+        // with no job at all.
+        const home = this.homeCenterFor(npc, self);
+        const r = this.kids.length > 0 ? WANDER_RADIUS : NPC_HOME_RADIUS;
+        const res = job === 'wood'
+          ? this.findNearestNearHome(npc.tile.x, npc.tile.y, home, r, (tx, ty) => World.isTree(tx, ty))
           : job === 'stone'
-            ? this.findNearestBoulder(npc.tile.x, npc.tile.y)
-            : this.findNearestBush(npc.tile.x, npc.tile.y);
-        if (res && !this.nearHomeForWork(res.x, res.y)) res = null;
+            ? this.findNearestNearHome(npc.tile.x, npc.tile.y, home, r, (tx, ty) => World.isBoulder(tx, ty))
+            : this.findNearestNearHome(npc.tile.x, npc.tile.y, home, r, (tx, ty) => World.isBush(tx, ty));
         if (res) {
           npc.workTarget = { ...res };
         }
@@ -2266,7 +2800,7 @@ class Game {
         // the bush tile itself.
         npc.wanderTarget = job === 'berries'
           ? { ...npc.workTarget }
-          : this.treeSideTile(npc.workTarget, self);
+          : this.treeSideTile(npc.workTarget, self, npc);
         if (!npc.wanderTarget) {
           // No way to stand by it — drop this target and wander.
           npc.workTarget = null;
@@ -2320,7 +2854,7 @@ class Game {
           if (!npc.work && npc.autoWork) {
             npc.autoWork = null;
             npc.workTarget = null;
-            npc.wanderTarget = this.pickWanderTarget();
+            npc.wanderTarget = this.pickWanderTarget(npc, self);
           }
           this.pinNpc(npc);
           this.restNpc(npc);
@@ -2354,33 +2888,36 @@ class Game {
         if (World.pickMushroom(npc.tile.x, npc.tile.y)) npc.hunger = Math.min(100, npc.hunger + 10);
         npc.seekKind = null;
       }
-      // Wanting to gather: an idle NPC (no assignment, no pressing
-      // need) sometimes heads out for one nearby resource, then
-      // comes straight back to the family. Without a tool they
-      // want wood, to make an axe with; otherwise they take
-      // whatever is closest — wood, stone or berries. With a
+      // Wanting to gather: an idle grown NPC (no assignment, no
+      // pressing need) sometimes heads out for one nearby
+      // resource, then comes straight back to the family. Without
+      // a tool they want wood, to make an axe with; otherwise they
+      // take whatever is closest — wood, stone or berries. With a
       // scythe and no wheat seeds, they cut grass for seeds
-      // instead. Only resources near home count, so they never
-      // wander off.
-      if (!npc.work && !npc.autoWork && !npc.seekKind && Math.random() < 0.5) {
+      // instead. Only resources near their own home count, so
+      // they never wander off. Young kids never gather on their
+      // own — they stay near Mom.
+      if (!npc.work && !npc.autoWork && !npc.seekKind && Math.random() < 0.5 && this.npcCanWork(npc, self)) {
         const hasSeeds = npc.carried.some((s) => s.id === 'wheatSeed');
         const wantGrass = npc.tool === 'scythe' && !hasSeeds;
         const want: 'wood' | 'stone' | 'berries' | 'grass' = wantGrass ? 'grass'
           : !npc.tool ? 'wood'
           : (['wood', 'stone', 'berries'] as const)[Math.floor(Math.random() * 3)];
+        const home = this.homeCenterFor(npc, self);
+        const r = this.kids.length > 0 ? WANDER_RADIUS : NPC_HOME_RADIUS;
         const res = want === 'wood'
-          ? this.findNearestTree(npc.tile.x, npc.tile.y)
+          ? this.findNearestNearHome(npc.tile.x, npc.tile.y, home, r, (tx, ty) => World.isTree(tx, ty))
           : want === 'stone'
-            ? this.findNearestBoulder(npc.tile.x, npc.tile.y)
+            ? this.findNearestNearHome(npc.tile.x, npc.tile.y, home, r, (tx, ty) => World.isBoulder(tx, ty))
             : want === 'grass'
-              ? this.findNearestTuft(npc.tile.x, npc.tile.y)
-              : this.findNearestBush(npc.tile.x, npc.tile.y);
-        if (res && this.nearHomeForWork(res.x, res.y)) {
+              ? this.findNearestNearHome(npc.tile.x, npc.tile.y, home, r, (tx, ty) => World.isTuft(tx, ty))
+              : this.findNearestNearHome(npc.tile.x, npc.tile.y, home, r, (tx, ty) => World.isBush(tx, ty));
+        if (res) {
           npc.autoWork = want === 'grass' ? null : want;
           npc.workTarget = { ...res };
           npc.wanderTarget = want === 'berries' || want === 'grass'
             ? { ...res }
-            : this.treeSideTile(res, self);
+            : this.treeSideTile(res, self, npc);
           if (!npc.wanderTarget) {
             npc.autoWork = null;
             npc.workTarget = null;
@@ -2394,7 +2931,7 @@ class Game {
           }
         }
       }
-      npc.wanderTarget = this.pickWanderTarget();
+      npc.wanderTarget = this.pickWanderTarget(npc, self);
       npc.wanderPauseUntil = this.clock.tick + 2 + Math.floor(Math.random() * 7);
       this.pinNpc(npc);
       this.restNpc(npc);
@@ -2410,7 +2947,7 @@ class Game {
     for (const s of steps) {
       if (s.x === 0 && s.y === 0) continue;
       const nx = npc.tile.x + s.x, ny = npc.tile.y + s.y;
-      if (!this.isWalkableForNpc(nx, ny, self)) continue;
+      if (!this.isWalkableForNpc(nx, ny, self, npc)) continue;
       // Anchor the glide at the last rendered position (the v34
       // fix). drawEve/drawKid are the only writers of
       // lastRenderTile — it is NOT set to the new tile here, or a
@@ -3028,11 +3565,21 @@ class Game {
    * stand on while storing. Null if there is no chest, or no way
    * to stand by one. */
   private npcChestSpot(npc: { tile: Vec }, self: 'eve' | 'kid'): { chest: { x: number; y: number; items: ItemStack[] }; spot: Vec } | null {
-    const chest = this.nearestChest(npc.tile.x, npc.tile.y);
+    // Only a chest near their own home counts — a settler does
+    // not walk forty tiles back to Hollowvale to store wood.
+    const home = this.homeCenterFor(npc, self);
+    let best: { x: number; y: number; items: ItemStack[] } | null = null;
+    let bestDist = Infinity;
+    for (const c of this.placedChests) {
+      if (Math.max(Math.abs(c.x - home.x), Math.abs(c.y - home.y)) > NPC_HOME_RADIUS) continue;
+      const d = Math.abs(c.x - npc.tile.x) + Math.abs(c.y - npc.tile.y);
+      if (d < bestDist) { bestDist = d; best = c; }
+    }
+    const chest = best;
     if (!chest) return null;
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
       const x = chest.x + dx, y = chest.y + dy;
-      if (this.isWalkableForNpc(x, y, self)) return { chest, spot: { x, y } };
+      if (this.isWalkableForNpc(x, y, self, npc)) return { chest, spot: { x, y } };
     }
     return null;
   }
@@ -3065,7 +3612,7 @@ class Game {
   private npcPlayerSpot(npc: { tile: Vec }, self: 'eve' | 'kid'): Vec | null {
     for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
       const x = this.tile.x + dx, y = this.tile.y + dy;
-      if (this.isWalkableForNpc(x, y, self)) return { x, y };
+      if (this.isWalkableForNpc(x, y, self, npc)) return { x, y };
     }
     return null;
   }
@@ -3079,8 +3626,8 @@ class Game {
   /** Set everything an NPC is carrying down on the ground near
    * home, one pile per kind, on free tiles by the family centre —
    * so you find it when you come back. */
-  private npcDropGround(npc: { carried: ItemStack[] }): void {
-    const home = this.familyCenter();
+  private npcDropGround(npc: { carried: ItemStack[] }, self: 'eve' | 'kid' = 'eve'): void {
+    const home = this.homeCenterFor(npc, self);
     for (const s of npc.carried) {
       const spot = this.findFreeTileNear(home) ?? home;
       this.dropGroundItem(s.id, s.name, s.count, spot.x, spot.y);
@@ -3183,21 +3730,6 @@ class Game {
       for (let dx = -range; dx <= range; dx++) {
         const tx = x + dx, ty = y + dy;
         if (!World.isMushroom(tx, ty)) continue;
-        const d = Math.max(Math.abs(dx), Math.abs(dy));
-        if (d < bestD) { bestD = d; best = { x: tx, y: ty }; }
-      }
-    }
-    return best;
-  }
-
-  /** The nearest grass tuft to a tile, within the given range. */
-  private findNearestTuft(x: number, y: number, range = 20): Vec | null {
-    let best: Vec | null = null;
-    let bestD = Infinity;
-    for (let dy = -range; dy <= range; dy++) {
-      for (let dx = -range; dx <= range; dx++) {
-        const tx = x + dx, ty = y + dy;
-        if (!World.isTuft(tx, ty)) continue;
         const d = Math.max(Math.abs(dx), Math.abs(dy));
         if (d < bestD) { bestD = d; best = { x: tx, y: ty }; }
       }
@@ -3338,6 +3870,9 @@ class Game {
   assignWork(who: 'eve' | 'kid', work: 'wood' | 'berries' | 'stone'): boolean {
     const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
     if (!npc) return false;
+    // Young kids do not work — only a grown kid (an Adult) takes
+    // a job, like Eve.
+    if (who === 'kid' && !this.npcCanWork(npc, 'kid')) return false;
     npc.work = work;
     npc.workTarget = null;
     npc.wanderTarget = null;
@@ -3437,13 +3972,20 @@ class Game {
     setHidden('eve-take-tool', !this.eve.tool);
     const kid = this.activeKid ?? this.kids[0];
     if (kid) {
-      setTextById('kid-work-text', this.npcWorkText(kid));
+      // Work and tools are for grown kids only. A young kid does
+      // not work — they stay close to Mom — so the buttons hide
+      // and the line says so.
+      const canWork = this.npcCanWork(kid, 'kid');
+      setTextById('kid-work-text', canWork ? this.npcWorkText(kid) : 'Too young to work — they stay close to Mom.');
+      setHidden('kid-work-wood', !canWork);
+      setHidden('kid-work-berries', !canWork);
+      setHidden('kid-work-stone', !canWork);
       setHidden('kid-work-stop', !kid.work);
       setTextById('kid-tool-text', this.npcToolText(kid, 'They'));
-      setHidden('kid-give-axe', kid.tool === 'woodAxe' || this.countOf('woodAxe') < 1);
-      setHidden('kid-give-pickaxe', kid.tool === 'woodPickaxe' || this.countOf('woodPickaxe') < 1);
-      setHidden('kid-give-scythe', kid.tool === 'scythe' || this.countOf('scythe') < 1);
-      setHidden('kid-give-hoe', kid.tool === 'stoneHoe' || this.countOf('stoneHoe') < 1);
+      setHidden('kid-give-axe', !canWork || kid.tool === 'woodAxe' || this.countOf('woodAxe') < 1);
+      setHidden('kid-give-pickaxe', !canWork || kid.tool === 'woodPickaxe' || this.countOf('woodPickaxe') < 1);
+      setHidden('kid-give-scythe', !canWork || kid.tool === 'scythe' || this.countOf('scythe') < 1);
+      setHidden('kid-give-hoe', !canWork || kid.tool === 'stoneHoe' || this.countOf('stoneHoe') < 1);
       setHidden('kid-take-tool', !kid.tool);
       // Growth: which stage they are in, and how far through it.
       const stage = this.kidStage(kid) ?? 'Child';
@@ -3699,7 +4241,8 @@ class Game {
       pickedMushrooms: World.pickedMushroomEntries(),
       cutTufts: World.cutTuftEntries(),
       boulders: World.boulderHpEntries(),
-      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null, partner: k.partner ?? null, mother: k.mother ?? null })),
+      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null, partner: k.partner ?? null, mother: k.mother ?? null, gen: k.gen ?? 1, settlement: k.settlement ?? null })),
+      settlements: this.settlements.map((s) => ({ ...s })),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -3959,6 +4502,10 @@ class Game {
         : [];
       if (Array.isArray(save.pickedMushrooms)) World.setPickedMushrooms(save.pickedMushrooms);
       if (Array.isArray(save.cutTufts)) World.setCutTufts(save.cutTufts);
+      // Planks placed before the flower rule (v86) could sit on a
+      // flower, bush, tuft or mushroom and cover it up. A load
+      // drops those planks, so the flower comes back.
+      this.placedPlanks = this.placedPlanks.filter((p) => !this.isGroundClutter(p.x, p.y));
       // If the save was made while inside a building, the stored
       // tile is its door — step out to the tile just south of it
       // instead of standing in the doorway (which would re-enter).
@@ -3995,7 +4542,14 @@ class Game {
         bottle: sk.bottle === 'empty' || sk.bottle === 'full' ? sk.bottle : null,
         partner: typeof sk.partner === 'string' ? sk.partner : null,
         mother: typeof sk.mother === 'string' ? sk.mother : null,
+        gen: typeof (sk as { gen?: unknown }).gen === 'number' ? (sk as { gen: number }).gen : 1,
+        settlement: typeof (sk as { settlement?: unknown }).settlement === 'string' ? (sk as { settlement: string }).settlement : null,
       }));
+      // Settlements founded by a grown couple save too; a save
+      // from before settlements simply starts with none.
+      this.settlements = Array.isArray(save.settlements)
+        ? save.settlements.map((s) => ({ id: s.id, name: s.name, x: s.x, y: s.y, foundedTick: s.foundedTick }))
+        : [];
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -4151,6 +4705,7 @@ class Game {
       recipes: () => RECIPES.map((r) => ({ id: r.id, name: r.name, needs: r.needs, makes: r.makes })),
       countOf: (id: string) => this.countOf(id),
       placedBeds: () => this.placedBeds.map((b) => ({ ...b })),
+      placedBuildings: () => this.placedBuildings.map((b) => ({ ...b })),
       isPlacedBed: (x: number, y: number) => this.isPlacedBed(x, y),
       heldBedHand: () => this.heldBedHand(),
       canPlaceBedAt: (x: number, y: number) => this.canPlaceBedAt(x, y),
@@ -4178,6 +4733,36 @@ class Game {
       kidStageAt: (i: number) => this.kidStage(this.kids[i] ?? null),
       setKidBornTick: (i: number, tick: number) => { const k = this.kids[i]; if (k) k.bornTick = tick; },
       setKidGender: (i: number, g: 'male' | 'female') => { const k = this.kids[i]; if (k) k.gender = g; },
+      // Generations, settlements and trade. setKidGen(i, n) marks a
+      // kid's generation (1 = your child with Eve); kidSettlement
+      // says which settlement a kid lives in (null = home);
+      // checkSettlements runs the split-off and trade checks now
+      // instead of waiting for the hourly beat; forceTrade starts
+      // a trade trip now (granting the goods if needed).
+      setKidGen: (i: number, n: number) => { const k = this.kids[i]; if (k) k.gen = n; },
+      kidGen: (i = 0) => this.kids[i]?.gen ?? null,
+      kidSettlement: (i = 0) => this.kids[i]?.settlement ?? null,
+      kidJourney: (i = 0) => { const j = this.kids[i]?.journey; return j ? { kind: j.kind, dest: { ...j.dest } } : null; },
+      kidJourneyFull: (i = 0) => { const j = this.kids[i]?.journey; return j ? { kind: j.kind, dest: { ...j.dest }, i: j.i, pathLen: j.path.length, next: j.path[j.i] ? { ...j.path[j.i] } : null, path: j.path.slice(0, 6).map((t) => ({ ...t })) } : null; },
+      settlements: () => this.settlements.map((s) => ({ ...s })),
+      checkSettlements: () => this.checkSettlements(),
+      forceTrade: () => {
+        this.lastTradeTick = -1000000;
+        this.startTrade();
+        return this.kids.some((k) => k.journey?.kind === 'trade');
+      },
+      setKidCarried: (i: number, id: string, n: number) => {
+        const k = this.kids[i];
+        if (!k) return false;
+        const ex = k.carried.find((c) => c.id === id);
+        if (ex) ex.count = n;
+        else k.carried.push({ id, name: id, count: n });
+        return true;
+      },
+      // Idle stillness: the top edge of Eve / a kid as last drawn.
+      // Two samples while idle must be identical — no bob.
+      eveDrawTop: () => this.eveLastDrawTop,
+      kidDrawTop: (i = 0) => this.kids[i]?.lastDrawTop ?? null,
       spendNightWithEve: () => this.spendNightWithEve(),
       showEveNightScene: () => this.showEveNightScene(),
       hideEveNightScene: () => this.hideEveNightScene(),
@@ -4247,7 +4832,7 @@ class Game {
       npcMaybeMakeBottle: (who: 'eve' | 'kid') => this.npcMaybeMakeBottle(who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0])),
       eveBottle: () => this.eve.bottle ?? null,
       kidBottle: (i = 0) => this.kids[i]?.bottle ?? null,
-      npcDropGround: (who: 'eve' | 'kid' = 'eve') => this.npcDropGround(who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0])),
+      npcDropGround: (who: 'eve' | 'kid' = 'eve') => this.npcDropGround(who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]), who),
       hasGoldenApple: () => this.hasGoldenApple(),
       hunger: () => this.hunger,
       thirst: () => this.thirst,
@@ -5437,23 +6022,20 @@ class Game {
     // Regrowth: every 60 ticks (36s) each worn tile loses one pass of
     // wear, so a path nobody walks slowly turns back to grass.
     if (this.clock.tick % WEAR_DECAY_TICKS === 0) this.world.decayWear();
-    // Hunger and thirst drain slowly: hunger -1 every 30 ticks
-    // (~18s) now, so the bar does not drop to 99 the moment you
-    // start walking — you have time to eat and heal. Thirst -1
-    // every 10 ticks (~6s). At 0 the body takes 1 damage per tick
-    // (starving / dehydrated), but HP stops at 1 — there is no
-    // death yet, just a body that needs food and water.
-    // A nearly-full belly mends you (Minecraft-style): at 90+
-    // hunger and missing HP you heal +1 every 15 ticks — but the
-    // bar drains faster (-1 every 10 ticks) while it is healing
-    // you, so staying full is how you heal, and it costs food.
-    // (The bar has to be nearly full, not exactly 100 — the
-    // healing itself eats hunger, so an exact-100 rule would stop
-    // the moment the first point drained.)
+    // Hunger and thirst drain slowly: hunger -1 every 60 ticks
+    // (~36s), so a full belly lasts about 100 game hours. At 0
+    // the body takes 1 damage per tick (starving / dehydrated),
+    // but HP stops at 10% of max — there is no death yet, just a
+    // body that needs food and water.
+    // A full belly mends you (Minecraft-style): at 90+ hunger and
+    // missing HP you heal +1 every 5 ticks, so one good meal
+    // brings you back from the edge. Hunger drains at the normal
+    // slow rate while you heal — staying full is how you heal,
+    // and it does not cost extra food.
     if (this.hunger >= 90 && this.hp < this.maxHp) {
-      if (this.clock.tick % 15 === 0) { this.hp = Math.min(this.maxHp, this.hp + 1); this.updateHud(); }
-      if (this.clock.tick % 10 === 0) this.hunger = Math.max(0, this.hunger - 1);
-    } else if (this.clock.tick % 30 === 0) {
+      if (this.clock.tick % 5 === 0) { this.hp = Math.min(this.maxHp, this.hp + 1); this.updateHud(); }
+    }
+    if (this.clock.tick % 60 === 0) {
       this.hunger = Math.max(0, this.hunger - 1);
     }
     // Stamina comes back on its own (+2 a tick, so empty to full
@@ -5467,8 +6049,11 @@ class Game {
       this.updateHud();
     }
     if (this.clock.tick % 10 === 0) this.thirst = Math.max(0, this.thirst - 1);
-    if ((this.hunger <= 0 || this.thirst <= 0) && this.hp > 1) {
-      this.hp = Math.max(1, this.hp - 1);
+    // Starving or dehydrated drains HP, but never below 10% of
+    // max — you are left weak, not dead.
+    const hpFloor = Math.max(1, Math.floor(this.maxHp * 0.1));
+    if ((this.hunger <= 0 || this.thirst <= 0) && this.hp > hpFloor) {
+      this.hp = Math.max(hpFloor, this.hp - 1);
       this.updateHud();
     }
     if (this.clock.tick % 10 === 0) this.updateHud();
@@ -5483,7 +6068,7 @@ class Game {
     // Grown children have children of their own (checked once an
     // hour — the birth itself is paced to at most once every 2
     // game days).
-    if (this.clock.tick % 60 === 0) { this.npcPairUp(); this.npcReproduce(); }
+    if (this.clock.tick % 60 === 0) { this.npcPairUp(); this.npcReproduce(); this.checkSettlements(); }
     // The golden apple does NOT auto-pickup: walking onto its tile
     // only shows the Pickup button (and tapping the apple picks it
     // up). The same for a wild mushroom — standing on one shows
@@ -6023,7 +6608,7 @@ class Game {
     const cy = (fy + 0.5) * TILE;
     if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) return;
     const moving = this.eve.prevTile.x !== this.eve.tile.x || this.eve.prevTile.y !== this.eve.tile.y;
-    const idleBob = moving ? 0 : Math.sin(performance.now() / 400) * 1.5;
+    const idleBob = 0; // standing still means standing still — no bob
     const walkBob = moving ? -Math.sin(a * Math.PI) * 2 : 0;
     const dir = this.eve.facing;
     // Eve's own sprite (front / side / back, 6 walk frames each).
@@ -6042,6 +6627,7 @@ class Game {
       const drawH = 44;
       const drawW = (img.width / img.height) * drawH;
       const top = cy + 12 - drawH + idleBob + walkBob;
+      this.eveLastDrawTop = top;
       if (dir.x !== 0 && dir.x === -1) {
         ctx.save();
         ctx.translate(cx, 0);
@@ -6064,6 +6650,7 @@ class Game {
       return;
     }
     const top = cy - 14 + idleBob + walkBob; // head top
+    this.eveLastDrawTop = top;
     const hair = '#e8c85a'; // long golden hair
     const dress = '#c85a6a'; // rose dress
     const skin = '#f2c89b';
@@ -6156,8 +6743,9 @@ class Game {
     const cy = (fy + 0.5) * TILE;
     if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) return;
     const moving = kid.prevTile.x !== kid.tile.x || kid.prevTile.y !== kid.tile.y;
-    const bob = moving ? -Math.sin(a * Math.PI) * 2 : Math.sin(performance.now() / 400) * 1.5;
+    const bob = moving ? -Math.sin(a * Math.PI) * 2 : 0; // standing still means standing still — no bob
     const top = cy - 14 * scale + bob; // head top
+    kid.lastDrawTop = top;
     const dir = kid.facing;
     // A grown-up child looks like their parent: a grown son uses
     // your sprite, a grown daughter uses Eve's. Child and Teen keep
@@ -6172,6 +6760,7 @@ class Game {
         const drawH = 44;
         const drawW = (img.width / img.height) * drawH;
         const spriteTop = cy + 12 - drawH + bob;
+        kid.lastDrawTop = spriteTop;
         if (dir.x !== 0 && dir.x === -1) {
           ctx.save();
           ctx.translate(cx, 0);
