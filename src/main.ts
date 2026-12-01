@@ -327,7 +327,7 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 112;
+const HOLLOWVALE_VERSION = 113;
 const RECENT_UPDATE = 'A Wait button now sits right under the health bars — one tap passes an hour while the world lives on. Tap it again to wait another hour.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
@@ -1278,6 +1278,8 @@ class Game {
       }
     }
     this.gainItem(r.makes.id, ITEM_DEFS[r.makes.id]?.name ?? r.makes.id, r.makes.count);
+    // Cooking food trains Cooking: baking bread and cooking soup.
+    if (r.makes.id === 'bread' || r.makes.id === 'mushroomSoup') this.gainSkillXp('Cooking', 10);
     this.renderHands();
     return true;
   }
@@ -3992,13 +3994,15 @@ class Game {
   /** Damage from a weapon: bare hands 2, an axe 5, a sword 6,
    * a pickaxe or scythe 4, a hammer 3, anything else 2. */
   private playerWeaponDamage(): number {
-    if (!this.selectedHand) return 2;
+    if (!this.selectedHand) return 2 + this.skillDamageBonus('Attack');
     const id = this.hands[this.selectedHand]?.id;
-    if (id === 'woodSword') return 6;
-    if (id === 'woodAxe') return 5;
-    if (id === 'woodPickaxe' || id === 'scythe') return 4;
-    if (id === 'woodHammer') return 3;
-    return 2;
+    // Attack levels make you hit harder: +1 damage every 5 levels.
+    const bonus = this.skillDamageBonus('Attack');
+    if (id === 'woodSword') return 6 + bonus;
+    if (id === 'woodAxe') return 5 + bonus;
+    if (id === 'woodPickaxe' || id === 'scythe') return 4 + bonus;
+    if (id === 'woodHammer') return 3 + bonus;
+    return 2 + bonus;
   }
 
   /** Tap an animal (within 2 tiles) to attack it. It flashes,
@@ -4049,6 +4053,8 @@ class Game {
       this.kills += 1;
       this.huntKills[a.kind] = (this.huntKills[a.kind] ?? 0) + 1;
       this.gainXp(5);
+      // Killing an animal trains Attack.
+      this.gainSkillXp('Attack', 5);
       this.showToast(`${def.name} down!`, false);
     }
   }
@@ -4305,6 +4311,18 @@ class Game {
     }
   }
 
+  /** Your level in a skill (1 if the skill is not tracked). */
+  private skillLevel(skillName: string): number {
+    return this.skills.find((x) => x.name === skillName)?.level ?? 1;
+  }
+
+  /** The damage bonus a skill level adds: +1 every 5 levels.
+   * Woodcutting makes you chop harder, Mining makes you mine
+   * harder, Attack makes you hit animals harder. */
+  private skillDamageBonus(skillName: string): number {
+    return Math.floor((this.skillLevel(skillName) - 1) / 5);
+  }
+
   /** Equip a whole bag stack to a hand, swapping whatever was there
    * back into the bag. Returns false if the item is not in the bag. */
   equipHand(hand: 'left' | 'right', itemId: string): boolean {
@@ -4481,7 +4499,9 @@ class Game {
   chopAt(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (!this.spendAction(5, 2)) return false;
-    const dmg = (this.hands.left?.id === 'woodAxe' || this.hands.right?.id === 'woodAxe') ? 2 : 1;
+    // Woodcutting levels make you chop harder: +1 damage every
+    // 5 levels, on top of the axe bonus.
+    const dmg = (this.hands.left?.id === 'woodAxe' || this.hands.right?.id === 'woodAxe' ? 2 : 1) + this.skillDamageBonus('Woodcutting');
     if (!World.chopTree(tx, ty, dmg)) return false;
     this.gainSkillXp('Woodcutting', 10);
     // A hit can drop a sapling that plants itself nearby (25%).
@@ -4502,7 +4522,8 @@ class Game {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (this.hands.left?.id !== 'woodPickaxe' && this.hands.right?.id !== 'woodPickaxe') return false;
     if (!this.spendAction(5, 2)) return false;
-    if (!World.mineBoulder(tx, ty)) return false;
+    // Mining levels make you mine harder: +1 damage every 5 levels.
+    if (!World.mineBoulder(tx, ty, 1 + this.skillDamageBonus('Mining'))) return false;
     this.gainSkillXp('Mining', 10);
     if (World.boulderHpAt(tx, ty) <= 0) {
       this.gainItem('stone', 'Stone', 1);
@@ -6106,7 +6127,7 @@ class Game {
       const need = Game.xpForLevel(s.level);
       const pct = Math.min(100, (s.xp / need) * 100);
       return `<div class="tab-row"><span>${s.name}</span><span class="skill-right">Lv ${s.level}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span><span class="muted">${s.xp}/${need} XP</span></span></div>`;
-    }).join('') + '<div class="tab-note">Woodcutting and Mining rise from real work — chopping trees and mining stone. Attack, Strength, Defence, Magic, Fishing and Cooking do not train yet.</div>');
+    }).join('') + '<div class="tab-note">Woodcutting and Mining rise from real work — chopping trees and mining stone. Attack rises when you slay animals, Cooking when you bake bread or cook soup. Every 5 levels in a skill adds +1 damage: Woodcutting chops harder, Mining mines harder, Attack hits animals harder. Strength, Defence, Magic and Fishing do not train yet.</div>');
     // Stats.
     const statLabel: Record<string, string> = {
       str: 'Strength', dex: 'Dexterity', con: 'Constitution',
@@ -6607,6 +6628,10 @@ class Game {
       completeQuest: () => this.completeQuest(),
       completedQuests: () => [...this.completedQuests],
       huntKills: () => ({ ...this.huntKills }),
+      // Skills: level and damage bonus.
+      skillLevel: (name: string) => this.skillLevel(name),
+      setSkillLevel: (name: string, level: number) => { const s = this.skills.find((x) => x.name === name); if (s) { s.level = level; s.xp = 0; } return this.skillLevel(name); },
+      playerWeaponDamage: () => this.playerWeaponDamage(),
       // Shop + gold.
       gold: () => this.gold,
       setGold: (n: number) => { this.gold = n; this.updateHud(); return this.gold; },
