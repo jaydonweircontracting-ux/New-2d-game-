@@ -265,8 +265,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 108;
-const RECENT_UPDATE = 'A polish pass. The Skills tab no longer says nothing trains — Woodcutting and Mining rise from real work, chopping trees and mining stone. The crafting-table gate, the give flow, the animals, the wind and the punch were all re-tested end to end and are clean.';
+const HOLLOWVALE_VERSION = 109;
+const RECENT_UPDATE = 'The crafting menu now shows just the recipe cost — "Wood 4" — always the same, never your current count and never red. The Craft button is disabled when you cannot afford it.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -5702,11 +5702,11 @@ class Game {
     set('crafting', visibleRecipes.map((r) => {
       const have = r.needs.every((need) => this.countOf(need.id) >= need.count) && this.stamina >= 2;
       const needs = r.needs.map((need) => {
-        const n = this.countOf(need.id);
         const name = ITEM_DEFS[need.id]?.name ?? need.id;
-        // "Wood 1 of 5" — you have 1, the recipe needs 5. (The old
-        // "Wood 1/5" read as if the bed only cost 1 wood.)
-        return `<span class="${n >= need.count ? '' : 'warn'}">${name} ${n} of ${need.count}</span>`;
+        // The cost, always the same — never your current count, and
+        // never red. The Craft button is disabled when you cannot
+        // afford it, so the cost line stays calm and readable.
+        return `<span>${name} ${need.count}</span>`;
       }).join(' · ');
       return `<div class="tab-row"><span>${Game.itemIcon(r.makes.id)} ${esc(r.name)} ×${r.makes.count}</span><span class="bag-equip"><button data-craft="${r.id}" ${have ? '' : 'disabled'}>Craft</button></span></div><div class="tab-note">${needs}</div>`;
     }).join('') + (nearTable
