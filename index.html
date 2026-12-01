@@ -46,6 +46,13 @@
       .bar.thirst .fill { background: #3a9be8; }
       .bar.stamina { height: 8px; margin-bottom: 5px; }
       .bar.stamina .fill { background: #9be83a; }
+      #hud-wait {
+        display: block; width: 100%; margin: 2px 0 0; padding: 4px 0;
+        font-size: 12px; font-weight: 600; color: #fff;
+        background: rgba(255, 255, 255, 0.14); border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 6px; cursor: pointer; touch-action: manipulation;
+      }
+      #hud-wait:active { background: rgba(255, 255, 255, 0.28); }
       .bar span {
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         font-size: 10px; line-height: 1; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
@@ -437,6 +444,7 @@
         <div class="bar hunger"><div class="fill" id="hunger-fill" style="width: 100%"></div><span id="hunger-text">🍖 100</span></div>
         <div class="bar thirst"><div class="fill" id="thirst-fill" style="width: 100%"></div><span id="thirst-text">💧 100</span></div>
         <div class="bar stamina"><div class="fill" id="stamina-fill" style="width: 100%"></div><span id="stamina-text">⚡ 100</span></div>
+        <button id="hud-wait">⏳ Wait 1h</button>
         <div id="hud-warn" hidden>⚠️ Hungry!</div>
       </div>
       <div id="toast" hidden></div>

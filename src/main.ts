@@ -327,8 +327,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 111;
-const RECENT_UPDATE = 'Face water and tap an empty hand (L or R) to cup a drink straight from it — +20 thirst, +5 stamina. No bottle needed.';
+const HOLLOWVALE_VERSION = 112;
+const RECENT_UPDATE = 'A Wait button now sits right under the health bars — one tap passes an hour while the world lives on. Tap it again to wait another hour.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -6953,6 +6953,13 @@ class Game {
     // button now; there is no separate menu button on screen.
     document.getElementById('hud')?.addEventListener('click', () => {
       showOverlay('menu');
+    });
+    // The Wait button under the health bars: one tap passes an
+    // hour (the world lives on while you wait). It must not open
+    // the menu, so the click stops here.
+    document.getElementById('hud-wait')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.wait(60);
     });
     // The small button under the minimap opens the world map.
     document.getElementById('worldmap-btn')?.addEventListener('click', () => {
