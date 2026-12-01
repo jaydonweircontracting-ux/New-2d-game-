@@ -131,6 +131,14 @@
         border: 2px solid rgba(255, 255, 255, 0.4); border-radius: 14px;
         padding: 20px; min-width: 240px; max-width: 86vw;
         display: flex; flex-direction: column; gap: 10px;
+        /* A tall panel (the Give bag grid with a full bag) must
+         * fit the screen and scroll to its bottom — without a
+         * max-height it grows past the viewport and the Cancel /
+         * Close button drops below the screen, unreachable. */
+        max-height: 88vh; max-height: 88dvh;
+        overflow-y: auto;
+        touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
       }
       .panel[hidden] { display: none; }
       .panel h1 {
@@ -388,7 +396,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-aSknyg6T.js"></script>
+    <script type="module" crossorigin src="./assets/index-CANI3yu6.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
