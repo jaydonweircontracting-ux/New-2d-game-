@@ -251,8 +251,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 101;
-const RECENT_UPDATE = 'Mushrooms pick up from the hand slots too — stand on (or right by) a mushroom and tap an empty L or R hand and it goes straight into that hand. And thought bubbles are wider, so Eve\'s "Nice day ☀️" no longer clips out of the bubble (iOS under-measures emoji).';
+const HOLLOWVALE_VERSION = 102;
+const RECENT_UPDATE = 'Mushrooms stack now — tap the hand button that has a mushroom while you are on (or by) another one and it picks up one more into the same hand, one per tap, so you can gather a handful fast. Tapping a mushroom on the ground stacks it onto a hand that already has some, too. Eating from the stack still works the same way.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -4349,15 +4349,28 @@ class Game {
    * false if there is no mushroom there, or no empty hand. */
   private gatherMushroom(x: number, y: number, intoHand?: 'left' | 'right'): boolean {
     if (!World.isMushroom(x, y)) return false;
-    // An empty hand takes it first (your rule). Tapping a hand
-    // slot names the hand — the mushroom goes there when it is
-    // empty. Both hands full and it goes in the bag instead of
-    // refusing — a tap should pick it up, not silently do nothing.
-    const hand = (intoHand && !this.hands[intoHand] ? intoHand
-      : !this.hands.left ? 'left' : !this.hands.right ? 'right' : null) as 'left' | 'right' | null;
+    // Mushrooms stack in a hand — one tap adds one more to the
+    // stack, never two at a time. A named hand (tapping its slot)
+    // stacks there when it already holds mushrooms, or takes the
+    // first one when it is empty. Otherwise the mushroom stacks
+    // onto a hand that already has some, then an empty hand, then
+    // the bag — a tap should pick it up, not silently do nothing.
+    let hand: 'left' | 'right' | null = null;
+    if (intoHand) {
+      if (this.hands[intoHand]?.id === 'mushroom') hand = intoHand;
+      else if (!this.hands[intoHand]) hand = intoHand;
+    }
+    if (!hand) {
+      if (this.hands.left?.id === 'mushroom') hand = 'left';
+      else if (this.hands.right?.id === 'mushroom') hand = 'right';
+      else if (!this.hands.left) hand = 'left';
+      else if (!this.hands.right) hand = 'right';
+    }
     if (!World.pickMushroom(x, y)) return false;
     if (hand) {
-      this.hands[hand] = { id: 'mushroom', name: 'Mushroom', count: 1 };
+      const cur = this.hands[hand];
+      if (cur?.id === 'mushroom') cur.count += 1;
+      else this.hands[hand] = { id: 'mushroom', name: 'Mushroom', count: 1 };
       this.renderHands();
     } else {
       this.addItem('mushroom', 'Mushroom', 1);
@@ -5914,6 +5927,19 @@ class Game {
         }
         const id = stack.id;
         const isPlaceable = id === 'bed' || id === 'sapling' || id === 'craftingTable' || id === 'plank' || id === 'chest' || id === 'wall' || id === 'waterWell';
+        // A hand holding mushrooms: tapping it while you are on
+        // (or right by) a mushroom picks up one more into the
+        // stack — one per tap, never two at a time — so you can
+        // gather a handful by tapping the button. It also selects
+        // the hand, so you can still eat from it after.
+        if (id === 'mushroom') {
+          const near = this.mushroomNearPlayer();
+          if (near && this.gatherMushroom(near.x, near.y, hand)) {
+            this.selectedHand = hand;
+            this.renderHands();
+            return;
+          }
+        }
         // A full wooden water bottle: tapping the hand drinks from
         // it (+20 thirst) and leaves an empty bottle behind.
         if (id === 'waterBottleFull') {
