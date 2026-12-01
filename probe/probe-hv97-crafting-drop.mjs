@@ -19,26 +19,29 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); console.l
     await page.click(`button[data-tab="${tab}"]`);
     await sleep(300);
   };
-  // 1. No table anywhere, yet the full recipe list shows in the menu.
+  // 1. v99 restored the crafting-table gate: away from a table
+  // only the 6 basic recipes show, with the "stand near a table"
+  // note. (v97 removed the gate; v99 put it back on his word.)
   const total = await page.evaluate(() => window.__hv.recipes().length);
   await openTab('crafting');
   const shown = await page.evaluate(() => document.querySelectorAll('button[data-craft]').length);
-  const note = await page.evaluate(() => document.getElementById('crafting')?.textContent ?? '');
-  check('the full recipe list shows with no crafting table anywhere', shown === total, { shown, total });
-  check('no "stand near a table" note remains', !note.includes('Stand near a crafting table'), { hasNote: note.includes('Stand near a crafting table') });
-  // 2. A non-basic recipe (bed) crafts with no table.
+  const note = await page.evaluate(() => document.querySelector('#menu-tab-content > div[data-content="crafting"]')?.textContent ?? '');
+  check('only the 6 basic recipes show with no crafting table nearby', shown === 6, { shown, total });
+  check('the "stand near a table" note is there', note.includes('stand near a crafting table'), { hasNote: note.includes('stand near a crafting table') });
+  // 2. A non-basic recipe (bed) refuses to craft with no table.
   await page.evaluate(() => { window.__hv.giveItem('wood', 3); window.__hv.setStamina(100); });
   const crafted = await page.evaluate(() => window.__hv.craft('bed'));
   const bedCount = await page.evaluate(() => window.__hv.countOf('bed'));
-  check('a bed crafts with no table nearby', crafted === true && bedCount === 1, { crafted, bedCount });
+  check('a bed refuses to craft with no table nearby', crafted === false && bedCount === 0, { crafted, bedCount });
   // 3. Craft button is disabled when stamina is too low, even with materials.
+  // Use a BASIC recipe (plank) — it renders away from a table.
   // Set the stamina and read the button in the SAME evaluate — stamina
   // regenerates +2/tick, so a wait lets it recover past 2 first.
   const bedBtn = await page.evaluate(() => {
     window.__hv.giveItem('wood', 3);
     window.__hv.setStamina(1);
     document.querySelector('button[data-tab="crafting"]')?.click();
-    const b = document.querySelector('button[data-craft="bed"]');
+    const b = document.querySelector('button[data-craft="plank"]');
     return b ? { disabled: b.disabled } : null;
   });
   check('Craft stays disabled at 1 stamina even with the wood', bedBtn !== null && bedBtn.disabled === true, bedBtn);
@@ -46,7 +49,7 @@ function check(name, ok, detail) { results.push({ name, ok, detail }); console.l
   const bedBtn2 = await page.evaluate(() => {
     window.__hv.setStamina(100);
     document.querySelector('button[data-tab="crafting"]')?.click();
-    const b = document.querySelector('button[data-craft="bed"]');
+    const b = document.querySelector('button[data-craft="plank"]');
     return b ? { disabled: b.disabled } : null;
   });
   check('Craft lights up again at full stamina with the wood', bedBtn2 !== null && bedBtn2.disabled === false, bedBtn2);

@@ -265,8 +265,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 107;
-const RECENT_UPDATE = 'Animals are rarer, slower and spread out now — one of each kind in the whole valley, never in a clump, wandering at a slow amble instead of darting around. And an empty hand is a fist: tap L or R with nothing in it and you punch the nearest animal (a chicken takes two punches, then it dies and drops its meat, which you can pick up and eat).';
+const HOLLOWVALE_VERSION = 108;
+const RECENT_UPDATE = 'A polish pass. The Skills tab no longer says nothing trains — Woodcutting and Mining rise from real work, chopping trees and mining stone. The crafting-table gate, the give flow, the animals, the wind and the punch were all re-tested end to end and are clean.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -5646,7 +5646,7 @@ class Game {
       const need = Game.xpForLevel(s.level);
       const pct = Math.min(100, (s.xp / need) * 100);
       return `<div class="tab-row"><span>${s.name}</span><span class="skill-right">Lv ${s.level}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span><span class="muted">${s.xp}/${need} XP</span></span></div>`;
-    }).join('') + '<div class="tab-note">Nothing trains skills yet — they only rise from real actions.</div>');
+    }).join('') + '<div class="tab-note">Woodcutting and Mining rise from real work — chopping trees and mining stone. Attack, Strength, Defence, Magic, Fishing and Cooking do not train yet.</div>');
     // Stats.
     const statLabel: Record<string, string> = {
       str: 'Strength', dex: 'Dexterity', con: 'Constitution',

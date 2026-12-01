@@ -51,12 +51,17 @@ const BABY_LINES = ['Goo goo gaa gaa!', 'Bababa… *giggles*', 'Mama! Dada! *bab
   await page.evaluate(() => document.getElementById('kid-close')?.click());
   await sleep(300);
   // 3. Give food to Eve from the bag (real UI: Give button, bag slot, Confirm).
+  // Eve wanders, so stand next to her first — talkToEve only
+  // opens the dialogue within 2 tiles.
   const gaveBerry = await page.evaluate(() => {
+    const et = window.__hv.eve().tile;
+    window.__hv.teleport(et.x + 1, et.y);
     window.__hv.setEveNeeds(50, 100, 100);
     window.__hv.giveItem('berry', 2);
     window.__hv.talkToEve();
     return window.__hv.eveNeeds().hunger;
   });
+  await page.waitForSelector('#eve-give-item', { state: 'visible', timeout: 5000 });
   await page.click('#eve-give-item');
   await sleep(300);
   await page.click('[data-give-bag="berry"]');
