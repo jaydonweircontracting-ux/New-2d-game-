@@ -6,7 +6,8 @@
 import { TickClock } from './tick';
 import { World, TILE, CHUNK_TILES, SPAWN } from './world';
 import { Input, type Dir } from './input';
-import { loadTiles, loadPlayerSprites, playerSprites, loadEveSprites, eveSprites, tileImages, ITEM_ICON_SRC } from './assets';
+import { loadTiles, loadPlayerSprites, playerSprites, loadEveSprites, eveSprites, loadAnimalSprites, animalSprite, tileImages, ITEM_ICON_SRC } from './assets';
+import { ANIMAL_DEFS, ANIMAL_START, ANIMAL_CAP, ANIMAL_RESPAWN_EVERY, cheb, type AnimalKind } from './animals';
 import { BUILDINGS, BUILDING_OBJECTS, blueprintId, isBlueprintId, buildingForBlueprint, buildingById } from './buildings';
 
 interface Vec {
@@ -82,6 +83,16 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   waterBottle: { name: 'Wooden Water Bottle', weight: 0.5 },
   waterBottleFull: { name: 'Wooden Water Bottle (Full)', weight: 1 },
   waterWell: { name: 'Well', weight: 8 },
+  // Animal drops (food and materials — see animals.ts).
+  rawChicken: { name: 'Raw Chicken', weight: 0.5, hunger: 12 },
+  rawMeat: { name: 'Raw Meat', weight: 0.5, hunger: 15 },
+  frogLeg: { name: 'Frog Leg', weight: 0.3, hunger: 8 },
+  feather: { name: 'Feather', weight: 0.1 },
+  string: { name: 'String', weight: 0.1 },
+  leather: { name: 'Leather', weight: 0.5 },
+  wolfPelt: { name: 'Wolf Pelt', weight: 1 },
+  slimeGel: { name: 'Slime Gel', weight: 0.3 },
+  batWing: { name: 'Bat Wing', weight: 0.2 },
 };
 
 // Buildings and objects (Pixel Village Pack, see buildings.ts):
@@ -213,6 +224,8 @@ interface SaveData {
   settlements?: { id: string; name: string; x: number; y: number; foundedTick: number; population?: number; kind?: string }[];
   homeSettlement?: { id: string; name: string; x: number; y: number; foundedTick: number; population?: number; kind?: string } | null;
   roads?: string[];
+  animals?: { kind: string; x: number; y: number; hp: number }[];
+  seenAnimalKinds?: string[];
 }
 
 /** The build shown in the menu (top right), and the one-line note
@@ -251,8 +264,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 104;
-const RECENT_UPDATE = 'A mushroom you drop stays where you put it — walking onto it no longer picks it back up. You pick it up the normal way: tap the L or R hand button (an empty hand, or one that already has a mushroom) while you are on or by it, and it goes into that hand. Wood, stone and other piles still pick up when you walk onto them, as before.';
+const HOLLOWVALE_VERSION = 105;
+const RECENT_UPDATE = 'Animals are in the valley now. Chickens, frogs, sparrows, cats and dogs wander the grass; wolves, slimes and bats will come for you. Tap an animal to attack it (sword 6, axe 5, bare hands 2) — it drops loot when it dies: raw chicken and feathers, frog legs, wolf pelts and raw meat, slime gel, bat wings. The meat is food you can eat. Eve and grown kids run from wolves, and a hungry Eve will hunt a chicken for food. Animals show on the minimap (green = harmless, red = aggressive) and in the logbook once you have seen them. They cannot kill you — below 25 HP they lose interest and wander off.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -442,6 +455,30 @@ interface Kid {
    * warning fires once per dip, not every tick. Transient. */
   warnedHunger?: boolean;
   warnedThirst?: boolean;
+}
+
+/** One animal in the world. Its kind (see animals.ts) decides its
+ * health, its temper, and what it drops. state is what it is doing
+ * right now: 'wander' (ambling), 'flee' (running from you or an
+ * NPC), 'chase' (an aggressive animal coming for you), 'attack'
+ * is folded into chase (it hits when it gets next to you).
+ * huntedBy marks an NPC that is hunting it for food. Saved
+ * (kind, tile, hp) — the rest is rebuilt on load. */
+interface Animal {
+  id: number;
+  kind: AnimalKind;
+  tile: { x: number; y: number };
+  prevTile: { x: number; y: number };
+  lastRenderTile: { x: number; y: number };
+  facing: { x: number; y: number };
+  hp: number;
+  state: 'wander' | 'flee' | 'chase';
+  wanderTarget: { x: number; y: number } | null;
+  wanderPauseUntil: number;
+  attackCooldownUntil: number;
+  hurtUntil: number;
+  walkFrame: number;
+  huntedBy?: 'eve' | number | null;
 }
 
 /** Ticks per growth stage (2880 ticks = 2 game days at 1 tick =
@@ -813,6 +850,15 @@ class Game {
    * hearts with a bed placed. Eve can have as many as you like;
    * the night button never disappears after the first. */
   private kids: Kid[] = [];
+  /** Animals in the world (see animals.ts for their kinds). They
+   * wander, flee, chase and attack on their own tick, and they
+   * drop loot when they die. Saved (kind, tile, hp). */
+  private animals: Animal[] = [];
+  private nextAnimalId = 1;
+  /** Animal kinds you have seen (within 8 tiles) — shown in the
+   * logbook, so you can know what lives in the valley, how it
+   * behaves, and what it drops. Saved. */
+  private seenAnimalKinds: AnimalKind[] = [];
   /** The tick two grown children last had a baby, so the family
    * grows steadily instead of all at once (a birth at most once
    * every 2 game days). */
@@ -2725,6 +2771,23 @@ class Game {
     const overlay = document.getElementById('overlay');
     const panel = document.getElementById(self === 'eve' ? 'eve-panel' : 'kid-panel');
     if (overlay && panel && !overlay.hidden && !panel.hidden) { this.pinNpc(npc); this.restNpc(npc); return; }
+    // Fleeing a wolf, slime or bat outranks everything (even
+    // resting) — survival first. Children flee like everyone
+    // else.
+    if (this.npcFleeAnimal(npc)) return;
+    // Hunting: a hungry NPC (Eve or a grown kid — children do not
+    // hunt) goes after a chicken or frog nearby for food. It
+    // outranks resting and wandering, but never a crying baby
+    // (feeding the baby comes first, checked below).
+    if (this.cryingBabiesFor(npc, self).length === 0) {
+      if (self === 'eve') {
+        if (this.npcHuntAnimal(npc as { tile: Vec; prevTile: Vec; facing: Vec; hunger: number; energy: number; carried: ItemStack[] }, 'eve')) return;
+      } else {
+        const ki = this.kids.indexOf(npc as Kid);
+        const canHunt = ki >= 0 && this.kidStage(npc as Kid) === 'Adult';
+        if (canHunt && this.npcHuntAnimal(npc as { tile: Vec; prevTile: Vec; facing: Vec; hunger: number; energy: number; carried: ItemStack[] }, 'kid', ki)) return;
+      }
+    }
     // Resting: stand still and recover energy fast. An exhausted
     // NPC rests until it reaches NPC_REST_UNTIL; a tired one rests
     // until then too. Standing still also recovers a little energy
@@ -3326,6 +3389,433 @@ class Game {
     if (npc.seekKind !== 'water' && npc.seekKind !== 'bush') npc.wanderTarget = null;
     this.pinNpc(npc);
     this.restNpc(npc);
+  }
+
+  // ---- Animals (see animals.ts for the kinds) ----
+  /** Spawn the starting animals: a few near home, a few out in
+   * the wild. Called once for a new game (not on load — a save
+   * restores its own animals). */
+  private spawnAnimals(): void {
+    const centre = this.familyCenter();
+    for (const row of ANIMAL_START) {
+      for (let i = 0; i < row.count; i++) {
+        const spot = this.findAnimalSpawnSpot(centre.x, centre.y, row.maxDist);
+        if (spot) this.spawnAnimal(row.kind, spot.x, spot.y);
+      }
+    }
+  }
+
+  /** A pathable grass tile near a centre (within maxDist), for an
+   * animal to spawn on. Tries random spots, then gives up. */
+  private findAnimalSpawnSpot(cx: number, cy: number, maxDist: number): { x: number; y: number } | null {
+    for (let i = 0; i < 60; i++) {
+      const x = cx + Math.floor(Math.random() * (maxDist * 2 + 1)) - maxDist;
+      const y = cy + Math.floor(Math.random() * (maxDist * 2 + 1)) - maxDist;
+      if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) continue;
+      if (this.isBuildingTile(x, y)) continue;
+      if (this.animalAt(x, y)) continue;
+      if (cheb(x, y, this.tile.x, this.tile.y) <= 1) continue;
+      return { x, y };
+    }
+    return null;
+  }
+
+  private spawnAnimal(kind: AnimalKind, x: number, y: number): Animal {
+    const def = ANIMAL_DEFS[kind];
+    const a: Animal = {
+      id: this.nextAnimalId++,
+      kind,
+      tile: { x, y },
+      prevTile: { x, y },
+      lastRenderTile: { x, y },
+      facing: { x: 1, y: 0 },
+      hp: def.hp,
+      state: 'wander',
+      wanderTarget: null,
+      wanderPauseUntil: 0,
+      attackCooldownUntil: 0,
+      hurtUntil: 0,
+      walkFrame: 0,
+      huntedBy: null,
+    };
+    this.animals.push(a);
+    return a;
+  }
+
+  /** The animal on a tile, if any (its hitbox is its tile). */
+  private animalAt(x: number, y: number): Animal | null {
+    return this.animals.find((a) => a.tile.x === x && a.tile.y === y) ?? null;
+  }
+
+  /** A tile an animal may step onto: pathable, and not another
+   * animal's tile (they do not stack on one tile). */
+  private isAnimalPathable(x: number, y: number): boolean {
+    if (!this.isPathable(x, y)) return false;
+    if (this.animalAt(x, y)) return false;
+    return true;
+  }
+
+  /** One tick of animal life: every animal acts, and the wild
+   * restocks itself while it is below the cap. */
+  private tickAnimals(): void {
+    const now = this.clock.tick;
+    for (const a of [...this.animals]) {
+      this.stepAnimal(a, now);
+    }
+    // You notice an animal when it is close enough to see (8
+    // tiles) — it joins the logbook, so you can know what lives
+    // in the valley and what it drops.
+    for (const a of this.animals) {
+      if (cheb(a.tile.x, a.tile.y, this.tile.x, this.tile.y) <= 8 && !this.seenAnimalKinds.includes(a.kind)) {
+        this.seenAnimalKinds.push(a.kind);
+      }
+    }
+    // The wild restocks: about one new animal every
+    // ANIMAL_RESPAWN_EVERY ticks, spawned out in the wild away
+    // from you, while the world is below the cap.
+    if (this.animals.length < ANIMAL_CAP && now % ANIMAL_RESPAWN_EVERY === 0) {
+      const kinds: AnimalKind[] = ['chicken', 'frog', 'sparrow', 'slime', 'bat'];
+      const kind = kinds[Math.floor(Math.random() * kinds.length)];
+      const spot = this.findAnimalSpawnSpot(this.tile.x, this.tile.y, 30);
+      if (spot) this.spawnAnimal(kind, spot.x, spot.y);
+    }
+  }
+
+  /** One animal's step for this tick: decide what it is doing,
+   * then move (or attack) once. */
+  private stepAnimal(a: Animal, now: number): void {
+    const def = ANIMAL_DEFS[a.kind];
+    if (now % def.stepEvery !== 0) return;
+    a.prevTile = { ...a.tile };
+    // The nearest person to it: you, Eve, or a kid. Passive
+    // animals flee from people; aggressive ones chase them.
+    const people: { x: number; y: number; who: 'player' | 'eve' | number }[] = [
+      { x: this.tile.x, y: this.tile.y, who: 'player' },
+      { x: this.eve.tile.x, y: this.eve.tile.y, who: 'eve' },
+      ...this.kids.map((k, i) => ({ x: k.tile.x, y: k.tile.y, who: i as number })),
+    ];
+    let nearest: { x: number; y: number; who: 'player' | 'eve' | number } | null = null;
+    let nearestD = Infinity;
+    for (const p of people) {
+      const d = cheb(a.tile.x, a.tile.y, p.x, p.y);
+      if (d < nearestD) { nearestD = d; nearest = p; }
+    }
+    if (def.temperament === 'aggressive' && nearest && nearestD <= def.aggroRadius) {
+      // Chase the nearest person. Next to them, attack (once per
+      // 2 ticks). An animal never finishes you off: below 25 HP
+      // it loses interest and wanders away instead.
+      a.state = 'chase';
+      if (nearestD <= 1) {
+        if (now >= a.attackCooldownUntil) {
+          a.attackCooldownUntil = now + 2;
+          if (nearest.who === 'player') {
+            if (this.hp > 25) {
+              this.damage(def.damage);
+              this.showToast(`${def.name} bites you!`, true);
+            }
+          }
+          // An NPC has no HP to lose — an attack just scares
+          // them, and they run (see npcAnimalReaction).
+        }
+        return;
+      }
+      this.animalStepToward(a, nearest.x, nearest.y);
+      return;
+    }
+    if (def.temperament === 'passive' && nearest && nearestD <= def.fleeRadius) {
+      // Flee: run away from the nearest person.
+      a.state = 'flee';
+      this.animalStepAway(a, nearest.x, nearest.y);
+      return;
+    }
+    if (a.huntedBy !== null && a.huntedBy !== undefined) {
+      // Being hunted by an NPC: flee from them too — but a
+      // hunted animal tires, so it only runs every other tick.
+      // That is what lets a hunter on foot actually catch it.
+      const hunter = a.huntedBy === 'eve' ? this.eve : this.kids[a.huntedBy];
+      if (hunter) {
+        const d = cheb(a.tile.x, a.tile.y, hunter.tile.x, hunter.tile.y);
+        if (d <= 6) {
+          if (now % 2 === 0) {
+            a.state = 'flee';
+            this.animalStepAway(a, hunter.tile.x, hunter.tile.y);
+          }
+          return;
+        }
+      }
+      a.huntedBy = null;
+    }
+    // Wander: pick a spot nearby, stroll to it, linger, repeat.
+    a.state = 'wander';
+    if (now < a.wanderPauseUntil) return;
+    if (!a.wanderTarget || (a.tile.x === a.wanderTarget.x && a.tile.y === a.wanderTarget.y)) {
+      if (Math.random() < 0.4) {
+        a.wanderPauseUntil = now + 2 + Math.floor(Math.random() * 4);
+        return;
+      }
+      const dx = Math.floor(Math.random() * 9) - 4;
+      const dy = Math.floor(Math.random() * 9) - 4;
+      a.wanderTarget = { x: a.tile.x + dx, y: a.tile.y + dy };
+    }
+    this.animalStepToward(a, a.wanderTarget.x, a.wanderTarget.y);
+  }
+
+  /** One greedy step toward a target tile: try all 8 neighbours
+   * and take the pathable one that gets closest (a sidestep at
+   * the same distance counts, so a wolf walks around a tree
+   * instead of standing stuck in front of it). Never a step
+   * that moves further away. */
+  private animalStepToward(a: Animal, tx: number, ty: number): void {
+    const curD = cheb(a.tile.x, a.tile.y, tx, ty);
+    if (curD === 0) return;
+    let best: { x: number; y: number } | null = null;
+    let bestD = curD;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = a.tile.x + dx, ny = a.tile.y + dy;
+        const d = cheb(nx, ny, tx, ty);
+        if (d > bestD) continue;
+        if (!this.isAnimalPathable(nx, ny)) continue;
+        if (d < bestD || best === null) {
+          bestD = d;
+          best = { x: dx, y: dy };
+        }
+      }
+    }
+    if (best) {
+      a.tile = { x: a.tile.x + best.x, y: a.tile.y + best.y };
+      a.facing = best;
+      a.walkFrame = (a.walkFrame + 1) % 4;
+    }
+  }
+
+  /** One step away from a threat: the direction that grows the
+   * distance fastest, falling back to any step that helps. A
+   * threat standing on the animal's own tile gets a random
+   * direction — there is no "away" from where you already are. */
+  private animalStepAway(a: Animal, tx: number, ty: number): void {
+    const away: { x: number; y: number }[] = [];
+    const dx = a.tile.x - tx, dy = a.tile.y - ty;
+    if (dx !== 0) away.push({ x: Math.sign(dx), y: 0 });
+    if (dy !== 0) away.push({ x: 0, y: Math.sign(dy) });
+    if (dx !== 0 && dy !== 0) {
+      away.push({ x: Math.sign(dx), y: Math.sign(dy) });
+      away.push({ x: Math.sign(dx), y: -Math.sign(dy) });
+      away.push({ x: -Math.sign(dx), y: Math.sign(dy) });
+    }
+    if (away.length === 0) {
+      // On top of the threat: any direction is away.
+      const dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+      const d = dirs[Math.floor(Math.random() * dirs.length)];
+      away.push(d);
+    }
+    for (const s of away) {
+      const nx = a.tile.x + s.x, ny = a.tile.y + s.y;
+      if (this.isAnimalPathable(nx, ny)) {
+        a.tile = { x: nx, y: ny };
+        a.facing = s;
+        a.walkFrame = (a.walkFrame + 1) % 4;
+        return;
+      }
+    }
+  }
+
+  /** Damage from a weapon: bare hands 2, an axe 5, a sword 6,
+   * a pickaxe or scythe 4, a hammer 3, anything else 2. */
+  private playerWeaponDamage(): number {
+    if (!this.selectedHand) return 2;
+    const id = this.hands[this.selectedHand]?.id;
+    if (id === 'woodSword') return 6;
+    if (id === 'woodAxe') return 5;
+    if (id === 'woodPickaxe' || id === 'scythe') return 4;
+    if (id === 'woodHammer') return 3;
+    return 2;
+  }
+
+  /** Tap an animal (within 2 tiles) to attack it. It flashes,
+   * takes damage, and flees (a neutral one) or fights back (an
+   * aggressive one). At 0 HP it dies and drops its loot. */
+  private playerAttackAnimal(tx: number, ty: number): boolean {
+    const a = this.animalAt(tx, ty);
+    if (!a) return false;
+    const d = cheb(this.tile.x, this.tile.y, tx, ty);
+    if (d > 2) return false;
+    const def = ANIMAL_DEFS[a.kind];
+    this.facing = { x: Math.sign(tx - this.tile.x), y: Math.sign(ty - this.tile.y) };
+    a.hp -= this.playerWeaponDamage();
+    a.hurtUntil = this.clock.tick + 1;
+    if (def.temperament === 'neutral') {
+      a.state = 'flee';
+      this.animalStepAway(a, this.tile.x, this.tile.y);
+    }
+    if (a.hp <= 0) this.killAnimal(a, true);
+    return true;
+  }
+
+  /** An animal dies: its loot drops as piles on its tile, and it
+   * is gone. A kill by you earns a little XP. */
+  private killAnimal(a: Animal, byPlayer: boolean): void {
+    const def = ANIMAL_DEFS[a.kind];
+    for (const drop of def.drops) {
+      this.dropGroundItem(drop.id, ITEM_DEFS[drop.id]?.name ?? drop.id, drop.count, a.tile.x, a.tile.y);
+    }
+    this.animals = this.animals.filter((x) => x !== a);
+    if (byPlayer) {
+      this.gainXp(5);
+      this.showToast(`${def.name} down!`, false);
+    }
+  }
+
+  /** Run from an aggressive animal (wolf, slime, bat) inside 4
+   * tiles. Returns true when the NPC moved away. Survival
+   * outranks resting, work and wandering. */
+  private npcFleeAnimal(npc: { tile: Vec; prevTile: Vec; facing: Vec }): boolean {
+    let threat: Animal | null = null;
+    let threatD = Infinity;
+    for (const a of this.animals) {
+      if (ANIMAL_DEFS[a.kind].temperament !== 'aggressive') continue;
+      const d = cheb(npc.tile.x, npc.tile.y, a.tile.x, a.tile.y);
+      if (d < threatD) { threatD = d; threat = a; }
+    }
+    if (threat && threatD <= 4) {
+      return this.npcStepAway(npc, threat.tile.x, threat.tile.y);
+    }
+    return false;
+  }
+
+  /** Hunt a chicken or frog inside 6 tiles when hungry. Only Eve
+   * and grown kids hunt. Returns true when the NPC moved toward
+   * the prey or hit it. A kill feeds the hunter (the food goes
+   * to them); the rest of the loot drops where it fell. */
+  private npcHuntAnimal(npc: { tile: Vec; prevTile: Vec; facing: Vec; hunger: number; energy: number; carried: ItemStack[] }, self: 'eve' | 'kid', kidIndex?: number): boolean {
+    if (npc.hunger >= NPC_NEED_LOW) return false;
+    let prey: Animal | null = null;
+    let preyD = Infinity;
+    for (const a of this.animals) {
+      if (a.kind !== 'chicken' && a.kind !== 'frog') continue;
+      const d = cheb(npc.tile.x, npc.tile.y, a.tile.x, a.tile.y);
+      if (d < preyD) { preyD = d; prey = a; }
+    }
+    if (!prey || preyD > 6) return false;
+    prey.huntedBy = self === 'eve' ? 'eve' : (kidIndex ?? 0);
+    if (preyD <= 1) {
+      // Next to it: hit it (2 damage, once a tick).
+      prey.hp -= 2;
+      prey.hurtUntil = this.clock.tick + 1;
+      if (prey.hp <= 0) {
+        const def = ANIMAL_DEFS[prey.kind];
+        const food = def.drops.find((d) => ITEM_DEFS[d.id]?.hunger);
+        if (food) {
+          npc.hunger = Math.min(100, npc.hunger + (ITEM_DEFS[food.id]?.hunger ?? 0));
+        }
+        this.killAnimal(prey, false);
+      }
+      return true;
+    }
+    return this.npcStepToward(npc, prey.tile.x, prey.tile.y);
+  }
+
+  /** One greedy step for an NPC toward a tile (same shape as the
+   * animal step, but the NPC's own pathing). */
+  private npcStepToward(npc: { tile: Vec; prevTile: Vec; facing: Vec }, tx: number, ty: number): boolean {
+    const dx = tx - npc.tile.x, dy = ty - npc.tile.y;
+    const steps: { x: number; y: number }[] = [];
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (dx !== 0) steps.push({ x: Math.sign(dx), y: 0 });
+      if (dy !== 0) steps.push({ x: 0, y: Math.sign(dy) });
+    } else {
+      if (dy !== 0) steps.push({ x: 0, y: Math.sign(dy) });
+      if (dx !== 0) steps.push({ x: Math.sign(dx), y: 0 });
+    }
+    for (const s of steps) {
+      const nx = npc.tile.x + s.x, ny = npc.tile.y + s.y;
+      if (this.isPathable(nx, ny)) {
+        npc.prevTile = { ...npc.tile };
+        npc.tile = { x: nx, y: ny };
+        npc.facing = s;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** One step for an NPC away from a threat. */
+  private npcStepAway(npc: { tile: Vec; prevTile: Vec; facing: Vec }, tx: number, ty: number): boolean {
+    const dx = npc.tile.x - tx, dy = npc.tile.y - ty;
+    const away: { x: number; y: number }[] = [];
+    if (dx !== 0) away.push({ x: Math.sign(dx), y: 0 });
+    if (dy !== 0) away.push({ x: 0, y: Math.sign(dy) });
+    if (dx !== 0 && dy !== 0) away.push({ x: Math.sign(dx), y: Math.sign(dy) });
+    if (away.length === 0) {
+      const dirs = [{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }];
+      away.push(dirs[Math.floor(Math.random() * dirs.length)]);
+    }
+    for (const s of away) {
+      const nx = npc.tile.x + s.x, ny = npc.tile.y + s.y;
+      if (this.isPathable(nx, ny)) {
+        npc.prevTile = { ...npc.tile };
+        npc.tile = { x: nx, y: ny };
+        npc.facing = s;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Draw the animals in view, under Eve and the kids (so you
+   * stay on top when you share a tile). A hurt animal flashes
+   * red; a dead one is already gone. */
+  private drawAnimals(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
+    const a = this.clock.alpha;
+    for (const an of this.animals) {
+      const def = ANIMAL_DEFS[an.kind];
+      const fx = an.prevTile.x + (an.tile.x - an.prevTile.x) * a;
+      const fy = an.prevTile.y + (an.tile.y - an.prevTile.y) * a;
+      an.lastRenderTile = { x: fx, y: fy };
+      const cx = (fx + 0.5) * TILE;
+      const cy = (fy + 0.5) * TILE;
+      if (cx < camX - TILE || cx > camX + visW + TILE || cy < camY - TILE || cy > camY + visH + TILE) continue;
+      const moving = an.prevTile.x !== an.tile.x || an.prevTile.y !== an.tile.y;
+      const sprites = animalSprite(an.kind);
+      const drawH = def.size;
+      const top = cy + 12 - drawH;
+      if (sprites) {
+        const frames = moving ? sprites.walk : sprites.idle;
+        const frame = moving ? frames[an.walkFrame % frames.length] : frames[Math.floor(this.clock.tick / 2) % frames.length];
+        const drawW = (frame.width / frame.height) * drawH;
+        const hurt = this.clock.tick <= an.hurtUntil;
+        if (hurt) {
+          ctx.save();
+          ctx.filter = 'brightness(1.6) sepia(1) hue-rotate(-50deg) saturate(4)';
+        }
+        if (an.facing.x !== 0 && an.facing.x === -1) {
+          ctx.save();
+          ctx.translate(cx, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(frame, -drawW / 2, top, drawW, drawH);
+          ctx.restore();
+        } else {
+          ctx.drawImage(frame, cx - drawW / 2, top, drawW, drawH);
+        }
+        if (hurt) ctx.restore();
+      } else {
+        // Fallback until the art loads: a coloured dot with a
+        // name, so the animal is still visible and tappable.
+        ctx.fillStyle = def.temperament === 'aggressive' ? '#c83c3c' : '#e8b923';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // A hurt animal shows its health as a thin bar.
+      if (an.hp < def.hp) {
+        const w = 22;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.fillRect(cx - w / 2, top - 6, w, 3);
+        ctx.fillStyle = '#e74c3c';
+        ctx.fillRect(cx - w / 2, top - 6, (w * an.hp) / def.hp, 3);
+      }
+    }
   }
 
   /** Standing still recovers a little energy (1 per 2 ticks). */
@@ -4985,6 +5475,8 @@ class Game {
       settlements: this.settlements.map((s) => ({ ...s })),
       homeSettlement: this.homeSettlement ? { ...this.homeSettlement } : null,
       roads: this.world.roadKeys(),
+      animals: this.animals.map((a) => ({ kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp })),
+      seenAnimalKinds: [...this.seenAnimalKinds],
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -5114,12 +5606,21 @@ class Game {
         }).join('')
       + `<div class="tab-note">Carried: ${fmtW(this.carriedWeight())} / ${this.maxCarry()}${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Hunger and thirst drain as you walk. At 0 you lose 1 HP per tick. Eat berries from bushes; drink from rivers and the sea. Actions cost stamina and a little hunger — too tired and the action won't happen. Food, water and sleeping in a bed bring stamina back.</div>`);
     // Logbook.
-    set('logbook', this.npcs.filter((n) => n.met).length === 0
+    set('logbook', (this.npcs.filter((n) => n.met).length === 0
       ? '<div class="tab-note">No one met yet.<br>Explore the valley and talk to the people you find.</div>'
       : this.npcs.filter((n) => n.met).map((n) => {
           const pct = (n.favor / NPC_FAVOR_MAX) * 100;
           return `<div class="log-entry"><div class="tab-row"><span>${esc(n.name)} <span class="muted">· ${esc(n.title)}</span></span><span class="skill-right">Favor ${n.favor}/${NPC_FAVOR_MAX}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span></span></div><div class="log-detail">${esc(n.detail)}</div></div>`;
-        }).join(''));
+        }).join(''))
+      + (this.seenAnimalKinds.length === 0
+        ? ''
+        : '<div class="tab-note" style="margin-top: 10px;">Animals you have seen:</div>'
+          + this.seenAnimalKinds.map((kind) => {
+              const def = ANIMAL_DEFS[kind];
+              const temper = def.temperament === 'aggressive' ? 'Aggressive — it will come for you' : def.temperament === 'passive' ? 'Timid — it runs from you' : 'Calm — it leaves you alone';
+              const drops = def.drops.map((d) => `${ITEM_DEFS[d.id]?.name ?? d.id} ×${d.count}`).join(', ');
+              return `<div class="log-entry"><div class="tab-row"><span>${esc(def.name)} <span class="muted">· ${def.hp} HP</span></span><span class="skill-right">${esc(temper)}</span></div><div class="log-detail">Drops: ${esc(drops)}</div></div>`;
+            }).join('')));
     // Crafting: the basics (plank, wall, stick, crafting table,
     // water bottle, wood bowl) are always here. Everything else
     // only shows when you are standing within 2 tiles of a placed
@@ -5321,6 +5822,20 @@ class Game {
           }
         : null;
       if (Array.isArray(save.roads)) this.world.setRoads(save.roads);
+      // Animals: restore the saved ones (kind, tile, hp). An old
+      // save has none — the constructor spawns a first set below.
+      this.animals = Array.isArray((save as { animals?: { kind: AnimalKind; x: number; y: number; hp: number }[] }).animals)
+        ? ((save as { animals?: { kind: AnimalKind; x: number; y: number; hp: number }[] }).animals as { kind: AnimalKind; x: number; y: number; hp: number }[])
+            .filter((a) => ANIMAL_DEFS[a.kind])
+            .map((a) => {
+              const an = this.spawnAnimal(a.kind, a.x, a.y);
+              an.hp = Math.max(1, Math.min(ANIMAL_DEFS[a.kind].hp, a.hp));
+              return an;
+            })
+        : [];
+      this.seenAnimalKinds = Array.isArray((save as { seenAnimalKinds?: AnimalKind[] }).seenAnimalKinds)
+        ? ((save as { seenAnimalKinds?: AnimalKind[] }).seenAnimalKinds as AnimalKind[]).filter((k) => ANIMAL_DEFS[k])
+        : [];
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -5343,6 +5858,9 @@ class Game {
       // A new game starts with Eve beside you.
       this.placeEve();
     }
+    // Animals: a new world starts with them, and an old save
+    // (from before animals existed) gets its first animals now.
+    if (this.animals.length === 0) this.spawnAnimals();
     // Eve is your companion from the start, so she is already in the
     // logbook (met, favor 5) — she is the first person in it.
     this.npcs = [{
@@ -5377,6 +5895,7 @@ class Game {
     loadTiles().catch(() => undefined);
     loadPlayerSprites().catch(() => undefined);
     loadEveSprites().catch(() => undefined);
+    loadAnimalSprites(Object.values(ANIMAL_DEFS)).catch(() => undefined);
     this.canvas = canvas;
     this.ctx = ctx;
     this.readout = readout;
@@ -5526,6 +6045,15 @@ class Game {
       roads: () => this.world.roadKeys(),
       roadCount: () => this.world.roadKeys().length,
       isRoad: (x: number, y: number) => this.world.isRoad(x, y),
+      animals: () => this.animals.map((a) => ({ id: a.id, kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp, maxHp: ANIMAL_DEFS[a.kind].hp, state: a.state })),
+      animalCount: () => this.animals.length,
+      spawnAnimal: (kind: AnimalKind, x: number, y: number) => { const a = this.spawnAnimal(kind, x, y); return { id: a.id, kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp }; },
+      removeAnimal: (id: number) => { const before = this.animals.length; this.animals = this.animals.filter((a) => a.id !== id); return this.animals.length < before; },
+      removeAnimalsOfKind: (kind: AnimalKind) => { const before = this.animals.length; this.animals = this.animals.filter((a) => a.kind !== kind); return before - this.animals.length; },
+      animalAt: (x: number, y: number) => { const a = this.animalAt(x, y); return a ? { id: a.id, kind: a.kind, hp: a.hp } : null; },
+      attackAnimal: (x: number, y: number) => this.playerAttackAnimal(x, y),
+      setAnimalHp: (id: number, hp: number) => { const a = this.animals.find((x) => x.id === id); if (a) { a.hp = hp; return true; } return false; },
+      setEveHunger: (n: number) => { this.eve.hunger = n; return this.eve.hunger; },
       checkSettlements: () => this.checkSettlements(),
       forceTrade: () => {
         this.lastTradeTick = -1000000;
@@ -6319,6 +6847,27 @@ class Game {
         this.talkToEve();
         return;
       }
+      // An animal: tap it (within 2 tiles) to attack it with
+      // whatever is in your selected hand — a sword 6, an axe 5,
+      // bare hands 2. It flashes, takes damage, and flees (or
+      // fights back), and at 0 HP it drops its loot. The tap is
+      // forgiving: a tap within 1 tile of an animal hits the
+      // nearest one, so a fleeing chicken does not dodge every tap.
+      {
+        let target: Animal | null = this.animalAt(tx, ty);
+        if (!target) {
+          let bestD = Infinity;
+          for (const a of this.animals) {
+            const d = cheb(a.tile.x, a.tile.y, tx, ty);
+            if (d <= 1 && d < bestD) { bestD = d; target = a; }
+          }
+        }
+        if (target) {
+          if (this.playerAttackAnimal(target.tile.x, target.tile.y)) return;
+          this.showToast('Too far away — get closer to hit it.', false);
+          return;
+        }
+      }
       if (!this.goldenAppleTaken && near(Game.GOLDEN_APPLE_TILE)) {
         this.pickUpGoldenApple();
         return;
@@ -6697,6 +7246,11 @@ class Game {
     // positions so the dots glide while they walk.
     dot(this.eve.lastRenderTile.x, this.eve.lastRenderTile.y, 3, '#c85a6a');
     for (const k of this.kids) dot(k.lastRenderTile.x, k.lastRenderTile.y, 2.5, '#3a8a4a');
+    // Animals: green for a harmless one, red for one that will
+    // come for you — so you can tell at a glance what is near.
+    for (const an of this.animals) {
+      dot(an.lastRenderTile.x, an.lastRenderTile.y, 2, ANIMAL_DEFS[an.kind].temperament === 'aggressive' ? '#e74c3c' : '#7dd87d');
+    }
     // Viewport rectangle (what the main view shows right now).
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
     ctx.lineWidth = 1;
@@ -7050,6 +7604,9 @@ class Game {
     // then pick another. They never walk away mid-conversation.
     this.wanderNpc(this.eve, 'eve');
     for (const k of this.kids) this.wanderNpc(k, 'kid');
+    // Animals live their own lives too: they wander, flee, chase
+    // and attack, and the wild restocks itself over time.
+    this.tickAnimals();
     // Grown children have children of their own (checked once an
     // hour — the birth itself is paced to at most once every 2
     // game days).
@@ -7557,6 +8114,9 @@ class Game {
     // Your child with Eve, standing where it was born. It grows
     // from Child to Teen to Adult as the ticks pass.
     this.drawKid(ctx, camX, camY, visW, visH);
+    // Animals, under you (so you stay on top when you share a
+    // tile). They glide like everyone else.
+    this.drawAnimals(ctx, camX, camY, visW, visH);
 
     // Run bob: a small hop mid-step while the sprite glides.
     const bob = this.steppedThisTick ? -Math.sin(this.clock.alpha * Math.PI) * 3 : 0;

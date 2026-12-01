@@ -59,6 +59,51 @@ export function tileImages(): TileSet | null {
   return tiles;
 }
 
+/** Animal sprites, once loaded (null until then). One entry per
+ * kind: the idle frames and the walk frames. The game falls back
+ * to a small coloured circle until a kind's art is ready, so it
+ * never waits on art. */
+export interface AnimalSprites {
+  idle: HTMLImageElement[];
+  walk: HTMLImageElement[];
+}
+
+let animalSprites: Partial<Record<string, AnimalSprites>> = {};
+let animalPromise: Promise<void> | null = null;
+
+/** Start loading every animal's frames (idempotent). Resolves
+ * when they are all ready; a single failed file is skipped for
+ * that kind and the fallback drawing is used instead. */
+export function loadAnimalSprites(defs: { kind: string; idle: string[]; walk: string[] }[]): Promise<void> {
+  if (animalPromise) return animalPromise;
+  animalPromise = (async () => {
+    for (const def of defs) {
+      const loadOne = async (src: string): Promise<HTMLImageElement | null> => {
+        try {
+          return await loadImage(`${BASE}${src}`);
+        } catch {
+          return null;
+        }
+      };
+      const idle = (await Promise.all(def.idle.map(loadOne))).filter((i): i is HTMLImageElement => !!i);
+      const walk = (await Promise.all(def.walk.map(loadOne))).filter((i): i is HTMLImageElement => !!i);
+      if (idle.length > 0 || walk.length > 0) {
+        animalSprites[def.kind] = { idle: idle.length > 0 ? idle : walk, walk: walk.length > 0 ? walk : idle };
+      }
+    }
+  })();
+  animalPromise.catch(() => {
+    animalPromise = null;
+  });
+  return animalPromise;
+}
+
+/** The loaded frames for one animal kind, or null while they are
+ * still loading (or if that kind's art failed). */
+export function animalSprite(kind: string): AnimalSprites | null {
+  return animalSprites[kind] ?? null;
+}
+
 /** The player's sprite — the user's own character art (front, side,
  * back), once loaded (null until then). The side pose faces right;
  * the game flips it for facing left. Each direction has 6 walk
@@ -176,6 +221,16 @@ export const ITEM_ICON_SRC: Record<string, string> = {
   waterBottle: `${BASE}icons-50/16px/potion-empty.png`,
   waterBottleFull: `${BASE}icons-50/16px/potion-blue.png`,
   waterWell: `${BASE}decor/well.png`,
+  // Animal drops.
+  rawChicken: `${BASE}icons-50/16px/food-meat.png`,
+  rawMeat: `${BASE}icons-50/16px/food-meat.png`,
+  frogLeg: `${BASE}icons-50/16px/food-meat.png`,
+  feather: `${BASE}icons-50/16px/herb-leaf.png`,
+  string: `${BASE}mine/rope_coil.png`,
+  leather: `${BASE}icons-50/16px/armor-leather.png`,
+  wolfPelt: `${BASE}icons/wolf_pelt.png`,
+  slimeGel: `${BASE}icons/slime_gel.png`,
+  batWing: `${BASE}icons/bat_wing.png`,
 };
 
 // Building blueprints and craftable objects use their own art as
