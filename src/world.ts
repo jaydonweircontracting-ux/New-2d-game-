@@ -265,6 +265,11 @@ export class World {
   /** Foot traffic: passes over each tile, keyed "tx,ty". Walking the
    * same tiles wears the grass into a dirt path (see landColor). */
   private wear = new Map<string, number>();
+  /** Built roads: tiles laid between settlements, keyed "tx,ty".
+   * Unlike wear, a road is permanent — it never fades, and it
+   * draws as packed dirt in the field, on the minimap and on the
+   * world map. */
+  private roads = new Set<string>();
 
   /** Chunk keys (for saving the explored area / fog of discovery). */
   chunkKeys(): string[] {
@@ -297,6 +302,29 @@ export class World {
   setWearAt(tx: number, ty: number, n: number): void {
     if (n <= 0) this.wear.delete(tx + ',' + ty);
     else this.wear.set(tx + ',' + ty, Math.min(n, 50));
+  }
+
+  /** Lay one road tile (permanent — it never fades like wear). */
+  addRoad(tx: number, ty: number): void {
+    this.roads.add(tx + ',' + ty);
+  }
+
+  /** Is tile (tx, ty) part of a built road? */
+  isRoad(tx: number, ty: number): boolean {
+    return this.roads.has(tx + ',' + ty);
+  }
+
+  /** All road tiles, for saving. */
+  roadKeys(): string[] {
+    return [...this.roads];
+  }
+
+  /** Restore built roads from a save. */
+  setRoads(keys: string[]): void {
+    this.roads.clear();
+    for (const k of keys) {
+      if (typeof k === 'string' && /^-?\d+,-?\d+$/.test(k)) this.roads.add(k);
+    }
   }
 
   /** Passes the player has made over tile (tx, ty). */
@@ -700,8 +728,9 @@ export class World {
         // grows, so a path wears in under your feet in real art.
         // Dry wastes use the autumn grass; forest and marsh keep the
         // grass tile with a translucent biome tint. Falls back to
-        // the procedural colour until the art loads.
-        const wearF = this.wearFraction(tx, ty);
+        // the procedural colour until the art loads. A built road
+        // is packed dirt at full strength — it never fades.
+        const wearF = this.isRoad(tx, ty) ? 1 : this.wearFraction(tx, ty);
         const biome = World.regionBiomeAt(tx, ty);
         if (tiles) {
           const grassSet = biome === 'dry' ? tiles.autumn : tiles.grass;

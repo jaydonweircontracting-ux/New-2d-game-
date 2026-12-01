@@ -210,7 +210,9 @@ interface SaveData {
   cutTufts: string[];
   boulders: [string, number][];
   kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; partner?: string | null; mother?: string | null; gen?: number; settlement?: string | null }[];
-  settlements?: { id: string; name: string; x: number; y: number; foundedTick: number }[];
+  settlements?: { id: string; name: string; x: number; y: number; foundedTick: number; population?: number; kind?: string }[];
+  homeSettlement?: { id: string; name: string; x: number; y: number; foundedTick: number; population?: number; kind?: string } | null;
+  roads?: string[];
 }
 
 /** The build shown in the menu (top right), and the one-line note
@@ -249,8 +251,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 99;
-const RECENT_UPDATE = 'Mushrooms always pick up now — an empty hand takes it, both hands full and it goes in your bag (with a note), and a long tap on one no longer drops what you are holding. The crafting table gates advanced recipes again: away from a table you only see the basics (planks, table, walls, sticks, bottle, bowl), near one you see everything. And double-tap / pinch zoom is off — a double-tap stays a tap.';
+const HOLLOWVALE_VERSION = 100;
+const RECENT_UPDATE = 'Towns, cities and roads: Dev Tools has Skip 10 / 100 / 1000 years. Skipping jumps the clock and grows every settlement — hamlet to village to town to city — with real cottages built at each tier, new settlements splitting off, and dirt roads joining them all. Home grows too. The world map shows every settlement (name, tier, population) and the road network. The towns are real places with houses and roads; the individual townsfolk are not simulated one by one.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -290,13 +292,41 @@ interface Npc {
  * the starting area like Eve does. */
 /** A settlement founded when a grown couple leaves home to start
  * a new tribe: a named place with a centre tile, where its people
- * live, gather, build houses, and trade with home. */
+ * live, gather, build houses, and trade with home. Population is
+ * the abstract head-count (the family NPCs are a few of them);
+ * kind is the tier the population earns. */
+type SettlementKind = 'hamlet' | 'village' | 'town' | 'city';
 interface Settlement {
   id: string;
   name: string;
   x: number;
   y: number;
   foundedTick: number;
+  population: number;
+  kind: SettlementKind;
+}
+
+/** Tier ladder: a place is a hamlet under 10 people, a village
+ * at 10, a town at 30, a city at 100. Each tier has a population
+ * cap — growth stalls at the cap until the tier rises, and rising
+ * builds more houses. A city caps at 400: after a thousand years
+ * a place is a city and stops growing. */
+const SETTLEMENT_TIERS: { kind: SettlementKind; minPop: number; cap: number; houses: number }[] = [
+  { kind: 'hamlet', minPop: 0, cap: 12, houses: 3 },
+  { kind: 'village', minPop: 10, cap: 40, houses: 7 },
+  { kind: 'town', minPop: 30, cap: 120, houses: 13 },
+  { kind: 'city', minPop: 100, cap: 400, houses: 20 },
+];
+function settlementKindFor(pop: number): SettlementKind {
+  let kind: SettlementKind = 'hamlet';
+  for (const t of SETTLEMENT_TIERS) if (pop >= t.minPop) kind = t.kind;
+  return kind;
+}
+function settlementCapFor(kind: SettlementKind): number {
+  return SETTLEMENT_TIERS.find((t) => t.kind === kind)?.cap ?? 12;
+}
+function settlementHousesFor(kind: SettlementKind): number {
+  return SETTLEMENT_TIERS.find((t) => t.kind === kind)?.houses ?? 3;
 }
 
 /** Names for new settlements, in order — the first unused one is
@@ -309,7 +339,12 @@ const SETTLEMENT_NAMES = ['Emberfield', 'Stonehollow', 'Millbrook', 'Thornwick',
 const SETTLEMENT_FOUND_MIN_DIST = 30;
 const SETTLEMENT_FOUND_MAX_DIST = 45;
 const SETTLEMENT_MIN_SEPARATION = 20;
-const SETTLEMENT_MAX_COUNT = 4;
+const SETTLEMENT_MAX_COUNT = 12;
+/** How many founded settlements an era-skip may grow to. Higher
+ * than the natural cap, so splits keep happening late in a long
+ * skip — the newest places are still hamlets and villages while
+ * the oldest are cities, instead of everything maxing out. */
+const SETTLEMENT_ERA_MAX_COUNT = 40;
 
 /** How long between a settlement split (4 game days) and between
  * trade trips (1 game day), in ticks. */
@@ -787,6 +822,27 @@ class Game {
    * its people live, gather and build. Home itself (Hollowvale)
    * is not in this list — it is the family centre. Saved. */
   private settlements: Settlement[] = [];
+  /** Home as a settlement of its own (id 'home', name
+   * 'Hollowvale'): the family's place, with the same population
+   * and tier as any founded one, so a thousand-year skip grows
+   * home into a town or a city too. Created lazily the first
+   * time the era-skip or the map needs it. Saved. */
+  private homeSettlement: Settlement | null = null;
+  /** Make sure the home settlement exists, at the family centre
+   * (first bed, else spawn), with the family as its people: you
+   * and Eve, plus every kid still living at home. */
+  private ensureHomeSettlement(): Settlement {
+    if (this.homeSettlement) return this.homeSettlement;
+    const c = this.familyCenter();
+    const pop = 2 + this.kids.filter((k) => !k.settlement).length;
+    this.homeSettlement = { id: 'home', name: 'Hollowvale', x: c.x, y: c.y, foundedTick: 0, population: pop, kind: settlementKindFor(pop) };
+    return this.homeSettlement;
+  }
+  /** Every settlement that exists — home first, then the founded
+   * ones — for the era-skip, the roads and the world map. */
+  private allSettlements(): Settlement[] {
+    return [this.ensureHomeSettlement(), ...this.settlements];
+  }
   /** The tick a couple last left to found a settlement, so splits
    * are paced (one at most every 4 game days). Transient. */
   private lastSplitTick = -1000000;
@@ -2006,6 +2062,209 @@ class Game {
     return null;
   }
 
+  /** Build the cottages a settlement's tier calls for: count the
+   * cottages already standing near its centre and place more
+   * (ring-style, via findSettlementBuildingSpot) until it has the
+   * tier's number. These are real placed buildings — you can walk
+   * up to them and go inside — not just a number. */
+  private placeSettlementBuildings(s: Settlement): void {
+    const want = settlementHousesFor(s.kind);
+    const have = this.placedBuildings.filter((b) => b.id === 'cottage'
+      && Math.max(Math.abs(b.x - s.x), Math.abs(b.y - s.y)) <= NPC_HOME_RADIUS).length;
+    for (let i = have; i < want; i++) {
+      const spot = this.findSettlementBuildingSpot(s);
+      if (!spot) break;
+      this.placedBuildings.push({ id: 'cottage', x: spot.x, y: spot.y });
+    }
+  }
+
+  /** Can a settlement cottage stand here? The same hard blockers
+   * as canPlaceBuildingAt (water, trees, boulders, saplings,
+   * people, the apple, furniture, other buildings) — but ground
+   * clutter (a bush, a tuft, a flower, a mushroom) does NOT stop
+   * it: a town clears the ground it builds on, and the cottage
+   * art draws over the clutter anyway. */
+  private canPlaceSettlementBuildingAt(x: number, y: number): boolean {
+    const def = buildingById('cottage');
+    if (!def) return false;
+    for (let dy = 0; dy < def.h; dy++) {
+      for (let dx = 0; dx < def.w; dx++) {
+        const tx = x + dx, ty = y + dy;
+        if (World.isWater(tx, ty) || World.isTree(tx, ty) || World.isBoulder(tx, ty)) return false;
+        if (World.isSapling(tx, ty)) return false;
+        if (tx === this.eve.tile.x && ty === this.eve.tile.y) return false;
+        if (this.kids.some((k) => tx === k.tile.x && ty === k.tile.y)) return false;
+        if (tx === this.tile.x && ty === this.tile.y) return false;
+        if (!this.goldenAppleTaken && tx === Game.GOLDEN_APPLE_TILE.x && ty === Game.GOLDEN_APPLE_TILE.y) return false;
+        if (this.isPlacedBed(tx, ty) || this.isPlacedTable(tx, ty)) return false;
+        if (this.isPlacedChest(tx, ty) || this.isPlacedWall(tx, ty)) return false;
+        if (this.isBuildingTile(tx, ty)) return false;
+      }
+    }
+    return true;
+  }
+
+  /** A free spot for a settlement cottage near a centre, ignoring
+   * ground clutter (see canPlaceSettlementBuildingAt). Rings out
+   * from the centre, like findBuildingSpot. The footprint must
+   * never cover the centre tile itself — the centre is where
+   * roads arrive and travellers stand, and a cottage on it would
+   * strand every path in and out. */
+  private findSettlementBuildingSpot(s: Settlement): { x: number; y: number } | null {
+    for (let r = 2; r <= NPC_HOME_RADIUS; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = s.x + dx, y = s.y + dy;
+          // The 4x3 footprint must not cover the centre.
+          if (x <= s.x && s.x < x + 4 && y <= s.y && s.y < y + 3) continue;
+          if (this.canPlaceSettlementBuildingAt(x, y)) return { x, y };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Lay a road between two places: the BFS path between them,
+   * tile by tile, into the permanent road set. A road is a real
+   * dirt track in the world — it draws in the field, on the
+   * minimap and on the world map, and it never fades. Returns
+   * false when no path exists (a river with no crossing, or a
+   * centre blocked by a building) — the caller tries another
+   * pair instead of pretending the places are joined. */
+  private layRoad(a: { x: number; y: number }, b: { x: number; y: number }): boolean {
+    const path = this.findPath(a, b);
+    if (!path) return false;
+    for (const t of path) this.world.addRoad(t.x, t.y);
+    this.world.addRoad(a.x, a.y);
+    this.world.addRoad(b.x, b.y);
+    return true;
+  }
+
+  /** A site for a new settlement near a parent place (30–80
+   * tiles out, walkable, clear of other settlements) — the same
+   * spacing the founding couples use, but measured from the
+   * parent instead of from home, and farther out, so each
+   * generation pushes the frontier outward instead of crowding
+   * around the first towns. No pathfinding here (that would be
+   * a BFS per candidate, per year) — the road-laying does the
+   * one BFS for the chosen site, and a site with no path simply
+   * does not split. */
+  private findSettlementSiteNear(parent: { x: number; y: number }): { x: number; y: number } | null {
+    for (let tries = 0; tries < 300; tries++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = SETTLEMENT_FOUND_MIN_DIST + Math.random() * 70;
+      const x = Math.round(parent.x + Math.cos(angle) * dist);
+      const y = Math.round(parent.y + Math.sin(angle) * dist);
+      if (!this.isPathable(x, y)) continue;
+      if (this.allSettlements().some((s) => Math.max(Math.abs(s.x - x), Math.abs(s.y - y)) < SETTLEMENT_MIN_SEPARATION)) continue;
+      return { x, y };
+    }
+    return null;
+  }
+
+  /** Join every settlement to its nearest neighbour with roads
+   * (Prim's minimum spanning tree, starting at home), so the
+   * whole map is one connected road network — no settlement is
+   * left isolated after a long skip. A pair with no path (a
+   * river with no crossing) is skipped and the next nearest
+   * reachable pair is tried instead; a place is only marked
+   * joined when its road actually laid. */
+  private connectSettlementsByRoad(): void {
+    const all = this.allSettlements();
+    if (all.length < 2) return;
+    const connected = new Set<string>([all[0].id]);
+    while (connected.size < all.length) {
+      // All candidate pairs, nearest first.
+      const pairs: { a: Settlement; b: Settlement; d: number }[] = [];
+      for (const a of all) {
+        if (!connected.has(a.id)) continue;
+        for (const b of all) {
+          if (connected.has(b.id)) continue;
+          pairs.push({ a, b, d: Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) });
+        }
+      }
+      pairs.sort((p, q) => p.d - q.d);
+      let joined = false;
+      for (const p of pairs) {
+        if (this.layRoad({ x: p.a.x, y: p.a.y }, { x: p.b.x, y: p.b.y })) {
+          connected.add(p.b.id);
+          joined = true;
+          break;
+        }
+      }
+      if (!joined) break;
+    }
+  }
+
+  /** The era-skip: jump n years into the future, abstractly.
+   * 1000 years is ~526 million ticks — it cannot be simulated
+   * tick by tick. Instead, every settlement grows year by year
+   * (~3%/yr) toward its tier cap; a tier rise builds more
+   * houses; and a populous town or city splits off a new
+   * settlement (up to 12 founded places), which gets a road
+   * back to its parent. The clock jumps with it, so the season
+   * and the day count move forward too. Returns what changed,
+   * for the Dev Tools status line. */
+  private skipYears(n: number): { years: number; newSettlements: string[]; cities: number; towns: number; villages: number; hamlets: number; roads: number } {
+    const home = this.ensureHomeSettlement();
+    const ticksPerYear = 1440 * 365;
+    this.clock.tick += n * ticksPerYear;
+    this.gameMinutes += n * ticksPerYear;
+    const newNames: string[] = [];
+    const lastSplit = new Map<string, number>();
+    for (let year = 0; year < n; year++) {
+      for (const s of this.allSettlements()) {
+        // Grow toward the tier cap, ~1.5% a year (at least 1).
+        // Slow enough that a place founded late in a long skip is
+        // still a town or a village when the skip ends — a thousand
+        // years should leave a mix of tiers, not all cities.
+        const cap = settlementCapFor(s.kind);
+        if (s.population < cap) {
+          s.population = Math.min(cap, s.population + Math.max(1, Math.floor(s.population * 0.015)));
+        }
+        // A tier rise builds more houses.
+        const kind = settlementKindFor(s.population);
+        if (kind !== s.kind) {
+          s.kind = kind;
+          this.placeSettlementBuildings(s);
+        }
+        // A populous town or city splits off a new settlement
+        // (at most once every 50 years per place). Splits are
+        // only attempted every 10th year — a site search every
+        // year for every settlement would be a BFS storm.
+        if (year % 10 === 0
+          && (s.kind === 'town' || s.kind === 'city')
+          && s.population >= Math.floor(cap * 0.5)
+          && this.settlements.length < SETTLEMENT_ERA_MAX_COUNT
+          && year - (lastSplit.get(s.id) ?? -1000) >= 50) {
+          const site = this.findSettlementSiteNear({ x: s.x, y: s.y });
+          if (site && this.layRoad({ x: s.x, y: s.y }, { x: site.x, y: site.y })) {
+            const name = SETTLEMENT_NAMES.find((nm) => !this.settlements.some((st) => st.name === nm) && nm !== home.name) ?? `Settlement ${this.settlements.length + 1}`;
+            const ns: Settlement = { id: `s${this.settlements.length + 1}-${this.clock.tick}`, name, x: site.x, y: site.y, foundedTick: this.clock.tick, population: 2, kind: 'hamlet' };
+            this.settlements.push(ns);
+            this.placeSettlementBuildings(ns);
+            s.population = Math.max(2, s.population - 2);
+            lastSplit.set(s.id, year);
+            newNames.push(name);
+          }
+        }
+      }
+    }
+    // Every settlement ends the skip with its tier's houses, and
+    // the whole map is joined by roads.
+    for (const s of this.allSettlements()) this.placeSettlementBuildings(s);
+    this.connectSettlementsByRoad();
+    const counts = { cities: 0, towns: 0, villages: 0, hamlets: 0 };
+    for (const s of this.allSettlements()) {
+      if (s.kind === 'city') counts.cities++;
+      else if (s.kind === 'town') counts.towns++;
+      else if (s.kind === 'village') counts.villages++;
+      else counts.hamlets++;
+    }
+    return { years: n, newSettlements: newNames, ...counts, roads: this.world.roadKeys().length };
+  }
+
   /** Take up to n wood for a trade from what an NPC carries and
    * from the wood stored near a place (ground piles, then
    * chests). The trader ends up carrying what was taken. Settlers
@@ -2098,7 +2357,7 @@ class Game {
       let s = this.settlements.find((st) => Math.max(Math.abs(st.x - j.dest.x), Math.abs(st.y - j.dest.y)) <= 2);
       if (!s) {
         const name = SETTLEMENT_NAMES.find((n) => !this.settlements.some((st) => st.name === n)) ?? `Settlement ${this.settlements.length + 1}`;
-        s = { id: `s${this.settlements.length + 1}-${this.clock.tick}`, name, x: j.dest.x, y: j.dest.y, foundedTick: this.clock.tick };
+        s = { id: `s${this.settlements.length + 1}-${this.clock.tick}`, name, x: j.dest.x, y: j.dest.y, foundedTick: this.clock.tick, population: 2, kind: 'hamlet' };
         this.settlements.push(s);
         // The first buildings: a bed and a table to live by, and
         // a cottage to live in. Each tries a few nearby spots, so
@@ -4640,6 +4899,8 @@ class Game {
       boulders: World.boulderHpEntries(),
       kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null, partner: k.partner ?? null, mother: k.mother ?? null, gen: k.gen ?? 1, settlement: k.settlement ?? null })),
       settlements: this.settlements.map((s) => ({ ...s })),
+      homeSettlement: this.homeSettlement ? { ...this.homeSettlement } : null,
+      roads: this.world.roadKeys(),
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -4957,10 +5218,25 @@ class Game {
         settlement: typeof (sk as { settlement?: unknown }).settlement === 'string' ? (sk as { settlement: string }).settlement : null,
       }));
       // Settlements founded by a grown couple save too; a save
-      // from before settlements simply starts with none.
+      // from before settlements simply starts with none. Old saves
+      // have no population or kind — a founded place starts at the
+      // couple who founded it (2, hamlet), and home counts its
+      // family.
       this.settlements = Array.isArray(save.settlements)
-        ? save.settlements.map((s) => ({ id: s.id, name: s.name, x: s.x, y: s.y, foundedTick: s.foundedTick }))
+        ? save.settlements.map((s) => ({
+            id: s.id, name: s.name, x: s.x, y: s.y, foundedTick: s.foundedTick,
+            population: typeof s.population === 'number' ? s.population : 2,
+            kind: (s.kind === 'village' || s.kind === 'town' || s.kind === 'city' ? s.kind : 'hamlet') as SettlementKind,
+          }))
         : [];
+      this.homeSettlement = save.homeSettlement
+        ? {
+            id: 'home', name: 'Hollowvale', x: save.homeSettlement.x, y: save.homeSettlement.y, foundedTick: save.homeSettlement.foundedTick ?? 0,
+            population: typeof save.homeSettlement.population === 'number' ? save.homeSettlement.population : 2,
+            kind: (save.homeSettlement.kind === 'village' || save.homeSettlement.kind === 'town' || save.homeSettlement.kind === 'city' ? save.homeSettlement.kind : 'hamlet') as SettlementKind,
+          }
+        : null;
+      if (Array.isArray(save.roads)) this.world.setRoads(save.roads);
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -5160,6 +5436,12 @@ class Game {
       kidJourney: (i = 0) => { const j = this.kids[i]?.journey; return j ? { kind: j.kind, dest: { ...j.dest } } : null; },
       kidJourneyFull: (i = 0) => { const j = this.kids[i]?.journey; return j ? { kind: j.kind, dest: { ...j.dest }, i: j.i, pathLen: j.path.length, next: j.path[j.i] ? { ...j.path[j.i] } : null, path: j.path.slice(0, 6).map((t) => ({ ...t })) } : null; },
       settlements: () => this.settlements.map((s) => ({ ...s })),
+      allSettlements: () => this.allSettlements().map((s) => ({ ...s })),
+      homeSettlement: () => (this.homeSettlement ? { ...this.homeSettlement } : null),
+      skipYears: (n: number) => this.skipYears(n),
+      roads: () => this.world.roadKeys(),
+      roadCount: () => this.world.roadKeys().length,
+      isRoad: (x: number, y: number) => this.world.isRoad(x, y),
       checkSettlements: () => this.checkSettlements(),
       forceTrade: () => {
         this.lastTradeTick = -1000000;
@@ -5491,6 +5773,27 @@ class Game {
       });
     });
     this.syncDevButtons();
+    // Era skip: jump years ahead and report what grew.
+    document.querySelectorAll('#devtools-panel [data-skip-years]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const n = Number((b as HTMLElement).dataset.skipYears);
+        if (!n) return;
+        const r = this.skipYears(n);
+        const status = document.getElementById('dev-skip-status');
+        if (status) {
+          const parts = [`${r.years} years passed`];
+          if (r.cities) parts.push(`${r.cities} ${r.cities === 1 ? 'city' : 'cities'}`);
+          if (r.towns) parts.push(`${r.towns} ${r.towns === 1 ? 'town' : 'towns'}`);
+          if (r.villages) parts.push(`${r.villages} ${r.villages === 1 ? 'village' : 'villages'}`);
+          if (r.hamlets) parts.push(`${r.hamlets} ${r.hamlets === 1 ? 'hamlet' : 'hamlets'}`);
+          if (r.newSettlements.length) parts.push(`new: ${r.newSettlements.join(', ')}`);
+          parts.push(`${r.roads} road tiles`);
+          status.textContent = parts.join(' · ') + '.';
+        }
+        this.save();
+        this.renderWorldMap();
+      });
+    });
     document.getElementById('eve-close')?.addEventListener('click', hideOverlay);
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
     document.getElementById('eve-berry')?.addEventListener('click', () => this.giveBerryToEve());
@@ -6178,6 +6481,9 @@ class Game {
               g.fillStyle = 'hsl(0, 0%, 60%)';
             } else if (World.isBush(tx, ty)) {
               g.fillStyle = 'hsl(115, 42%, 32%)';
+            } else if (this.world.isRoad(tx, ty)) {
+              // A built road reads as packed dirt on the minimap.
+              g.fillStyle = '#8a6b3f';
             } else {
               // Grass blended toward dirt where foot traffic wore it.
               // (Wild flowers are not drawn on the minimap — they
@@ -6360,6 +6666,34 @@ class Game {
         // +0.5 overlap so fractional tile sizes leave no dark seams.
         g.fillRect(p.x, p.y, scale + 0.5, scale + 0.5);
       }
+    }
+    // Roads: built dirt tracks, drawn over the terrain so the
+    // network between settlements reads at a glance.
+    for (let ty = y0; ty <= y1; ty++) {
+      for (let tx = x0; tx <= x1; tx++) {
+        if (!this.world.isRoad(tx, ty)) continue;
+        const p = toPx(tx, ty);
+        g.fillStyle = '#8a6b3f';
+        g.fillRect(p.x, p.y, scale + 0.5, scale + 0.5);
+      }
+    }
+    // Settlements: a dot in the tier's colour, with the name and
+    // the tier beside it. Home (Hollowvale) is gold; a city is
+    // the biggest dot.
+    for (const s of this.allSettlements()) {
+      const p = toPx(s.x + 0.5, s.y + 0.5);
+      if (p.x < -20 || p.x > S + 20 || p.y < -20 || p.y > S + 20) continue;
+      const color = s.id === 'home' ? '#ffd75e' : s.kind === 'city' ? '#ff5e5e' : s.kind === 'town' ? '#ff9f43' : s.kind === 'village' ? '#7ec850' : '#b8b8b8';
+      const r = s.kind === 'city' ? 5 : s.kind === 'town' ? 4 : 3;
+      g.fillStyle = color;
+      g.beginPath();
+      g.arc(p.x, p.y, r, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+      g.stroke();
+      g.fillStyle = '#ffffff';
+      g.font = 'bold 10px system-ui, sans-serif';
+      g.fillText(`${s.name} (${s.kind}, ${s.population})`, p.x + r + 3, p.y + 3);
     }
     // Spawn marker (gold) under the player dot.
     const s = toPx(SPAWN.x + 0.5, SPAWN.y + 0.5);
