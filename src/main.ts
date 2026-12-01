@@ -249,8 +249,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 98;
-const RECENT_UPDATE = 'Give NPCs things — a Give button in Eve and your kids\' dialogue opens your bag (or a hand) to pick an item and confirm: food is eaten, water is drunk, tools are held. Babies babble gibberish in their first day. NPCs think out loud in bubbles above their heads, and you get a warning when anyone — you included — runs low on food or water.';
+const HOLLOWVALE_VERSION = 99;
+const RECENT_UPDATE = 'Mushrooms always pick up now — an empty hand takes it, both hands full and it goes in your bag (with a note), and a long tap on one no longer drops what you are holding. The crafting table gates advanced recipes again: away from a table you only see the basics (planks, table, walls, sticks, bottle, bowl), near one you see everything. And double-tap / pinch zoom is off — a double-tap stays a tap.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -957,10 +957,12 @@ class Game {
   private craft(recipeId: string): boolean {
     const r = RECIPES.find((x) => x.id === recipeId);
     if (!r) return false;
-    // Every recipe crafts anywhere — there is no table
-    // requirement any more. The crafting table is still a
-    // placeable object (and NPCs still cook soup and bake bread
-    // at one), but it no longer gates what you can make.
+    // The table gates the advanced recipes: basics (plank, wall,
+    // stick, crafting table, water bottle, wood bowl) craft
+    // anywhere, but everything else needs you standing within 2
+    // tiles of a placed crafting table. NPC cooking still uses
+    // nearCraftingTableAt (their own spot), unchanged.
+    if (!BASIC_RECIPES.has(recipeId) && !this.nearCraftingTable()) return false;
     for (const need of r.needs) {
       if (this.countOf(need.id) < need.count) return false;
     }
@@ -4083,11 +4085,18 @@ class Game {
    * false if there is no mushroom there, or no empty hand. */
   private gatherMushroom(x: number, y: number): boolean {
     if (!World.isMushroom(x, y)) return false;
+    // An empty hand takes it first (your rule). Both hands full
+    // and it goes in the bag instead of refusing — a tap should
+    // pick it up, not silently do nothing.
     const hand = (!this.hands.left ? 'left' : !this.hands.right ? 'right' : null) as 'left' | 'right' | null;
-    if (!hand) return false;
     if (!World.pickMushroom(x, y)) return false;
-    this.hands[hand] = { id: 'mushroom', name: 'Mushroom', count: 1 };
-    this.renderHands();
+    if (hand) {
+      this.hands[hand] = { id: 'mushroom', name: 'Mushroom', count: 1 };
+      this.renderHands();
+    } else {
+      this.addItem('mushroom', 'Mushroom', 1);
+      this.showToast('Mushroom went to your bag — both hands were full.', false);
+    }
     return true;
   }
 
@@ -4766,13 +4775,17 @@ class Game {
           const pct = (n.favor / NPC_FAVOR_MAX) * 100;
           return `<div class="log-entry"><div class="tab-row"><span>${esc(n.name)} <span class="muted">· ${esc(n.title)}</span></span><span class="skill-right">Favor ${n.favor}/${NPC_FAVOR_MAX}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span></span></div><div class="log-detail">${esc(n.detail)}</div></div>`;
         }).join(''));
-    // Crafting: every recipe is here, always — no table needed,
-    // no hidden list. Basic recipes first, then the rest. The
-    // Craft button is disabled until you have enough of every
-    // ingredient AND the 2 stamina a craft costs, so a tap on it
-    // always works — it never looks ready and then silently does
-    // nothing.
+    // Crafting: the basics (plank, wall, stick, crafting table,
+    // water bottle, wood bowl) are always here. Everything else
+    // only shows when you are standing within 2 tiles of a placed
+    // crafting table — that is what the table is for. Basic
+    // recipes first, then the rest. The Craft button is disabled
+    // until you have enough of every ingredient AND the 2 stamina
+    // a craft costs, so a tap on it always works — it never looks
+    // ready and then silently does nothing.
+    const nearTable = this.nearCraftingTable();
     const visibleRecipes = [...RECIPES]
+      .filter((r) => nearTable || BASIC_RECIPES.has(r.id))
       .sort((a, b) => Number(BASIC_RECIPES.has(b.id)) - Number(BASIC_RECIPES.has(a.id)));
     set('crafting', visibleRecipes.map((r) => {
       const have = r.needs.every((need) => this.countOf(need.id) >= need.count) && this.stamina >= 2;
@@ -4784,7 +4797,10 @@ class Game {
         return `<span class="${n >= need.count ? '' : 'warn'}">${name} ${n} of ${need.count}</span>`;
       }).join(' · ');
       return `<div class="tab-row"><span>${Game.itemIcon(r.makes.id)} ${esc(r.name)} ×${r.makes.count}</span><span class="bag-equip"><button data-craft="${r.id}" ${have ? '' : 'disabled'}>Craft</button></span></div><div class="tab-note">${needs}</div>`;
-    }).join('') + '<div class="tab-note">Every recipe crafts anywhere — no crafting table needed. Crafting costs 2 stamina.</div><div class="tab-note">Chop trees for wood, then craft here.</div>');
+    }).join('') + (nearTable
+      ? '<div class="tab-note">Near a crafting table — every recipe is here. Crafting costs 2 stamina.</div>'
+      : '<div class="tab-note">Only the basics here — stand near a crafting table to see every recipe. Crafting costs 2 stamina.</div>')
+      + '<div class="tab-note">Chop trees for wood, then craft here.</div>');
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
@@ -5668,6 +5684,15 @@ class Game {
         y: Math.floor((camY + e.clientY / this.zoom) / TILE),
       };
     };
+    // No iOS double-tap zoom, no pinch zoom: the game is a
+    // full-screen touch surface and a double-tap must stay a tap,
+    // not a browser zoom. The viewport meta and touch-action: none
+    // already say this; these two listeners are the backstop for
+    // the gestures Safari still fires (dblclick on a fast double
+    // tap, gesturestart on a pinch).
+    this.canvas.addEventListener('dblclick', (e) => e.preventDefault());
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
+    document.addEventListener('gesturechange', (e) => e.preventDefault());
     this.canvas.addEventListener('pointerdown', (e) => {
       // Hold-to-place only when a placeable hand is SELECTED.
       // Merely carrying a table (or bed, or plank) in a hand must
@@ -5703,14 +5728,28 @@ class Game {
       // square appears under the finger; drag it near you (never
       // further than 2 tiles) and let go to drop the stack there.
       // Placeables keep their hold-to-place above, and the hoe
-      // keeps its hold-to-till — only the rest drop.
+      // keeps its hold-to-till — only the rest drop. Never on a
+      // tile you are trying to interact with (a mushroom, a pile,
+      // a well, a person, the apple) — a tap there should pick it
+      // up or talk, not drop what you are holding.
       if (sel && sel.id !== 'stoneHoe') {
-        const t = this.clampDropTarget(tileAt(e));
-        this.dropTarget = t;
-        this.dropHoldTimer = window.setTimeout(() => {
-          this.dropHoldTimer = null;
-          this.droppingItem = sel.id;
-        }, 250);
+        const t0 = tileAt(e);
+        const interactive = World.isMushroom(t0.x, t0.y)
+          || !!this.groundItemAt(t0.x, t0.y)
+          || this.isPlacedWell(t0.x, t0.y)
+          || !!this.dirtPatchAt(t0.x, t0.y)
+          || this.isBuildingDoor(t0.x, t0.y)
+          || (!this.goldenAppleTaken && t0.x === Game.GOLDEN_APPLE_TILE.x && t0.y === Game.GOLDEN_APPLE_TILE.y)
+          || Math.max(Math.abs(t0.x - this.eve.tile.x), Math.abs(t0.y - this.eve.tile.y)) <= 1
+          || this.kids.some((k) => Math.max(Math.abs(t0.x - k.tile.x), Math.abs(t0.y - k.tile.y)) <= 1);
+        if (!interactive) {
+          const t = this.clampDropTarget(t0);
+          this.dropTarget = t;
+          this.dropHoldTimer = window.setTimeout(() => {
+            this.dropHoldTimer = null;
+            this.droppingItem = sel.id;
+          }, 250);
+        }
       }
     });
     this.canvas.addEventListener('pointermove', (e) => {
@@ -5888,12 +5927,15 @@ class Game {
       }
       // A wild mushroom: tap it (within 2 tiles) with an empty
       // hand and it goes into that hand. No button — just tap it.
+      // Both hands full and it goes in the bag instead.
       if (World.isMushroom(tx, ty)) {
         const d = Math.max(Math.abs(this.tile.x - tx), Math.abs(this.tile.y - ty));
         if (d <= 2) {
           this.gatherMushroom(tx, ty);
           return;
         }
+        this.showToast('Too far away — get closer to pick it up.', false);
+        return;
       }
       // A well: tap it (within 2 tiles) to drink from it, or — with
       // an empty wooden water bottle in a hand — to fill the bottle.
