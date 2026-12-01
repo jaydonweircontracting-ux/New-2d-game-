@@ -156,9 +156,10 @@ for (const o of BUILDING_OBJECTS) {
   RECIPES.push({ id: o.id, name: o.name, needs, makes: { id: o.id, count: 1 } });
 }
 
-/** The recipes you can craft anywhere (basic crafting, always shown
- * in the menu). Everything else needs a crafting table nearby —
- * you cannot see or craft it until you stand at one. */
+/** The basic recipes — walls, planks, sticks, the table itself,
+ * a bottle, a bowl. They sort first in the crafting menu. They
+ * used to be the only recipes that crafted anywhere; now every
+ * recipe crafts anywhere, and this set is only the sort order. */
 const BASIC_RECIPES = new Set(['wall', 'plank', 'stick', 'craftingTable', 'waterBottle', 'woodBowl']);
 
 interface SaveData {
@@ -248,8 +249,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 96;
-const RECENT_UPDATE = 'Walking around home no longer exhausts anyone, resting brings energy back to 80%, and mushrooms have no Pickup button — tap one with an empty hand and it goes into that hand.';
+const HOLLOWVALE_VERSION = 97;
+const RECENT_UPDATE = 'No more crafting table requirement — every recipe crafts anywhere, and the Craft button only lights up when you truly can craft. Bag items have a Drop button, and holding an item in a hand shows a yellow drop square you can drag near you and release to drop it. Fast-forward now truly runs the world — kids grow up and go hungry on the clock.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -792,6 +793,14 @@ class Game {
    * when it becomes a dirt patch. */
   private tillingTile: { x: number; y: number } | null = null;
   private tillHoldTimer: number | null = null;
+  /** Hold-to-drop: while the finger is held down with a non-placeable
+   * item (raw wood, a tool, food) in the SELECTED hand, the tile
+   * under it highlights yellow until release, when the stack drops
+   * there as a ground pile. The square never wanders further than
+   * 2 tiles from you — that is the drop distance. */
+  private droppingItem: string | null = null;
+  private dropTarget: { x: number; y: number } | null = null;
+  private dropHoldTimer: number | null = null;
   /** Bag contents — stacks of real items (wood from chopping trees). */
   private items: ItemStack[] = [];
   /** What each hand holds — two slots, like a hotbar with two slots.
@@ -917,10 +926,10 @@ class Game {
   private craft(recipeId: string): boolean {
     const r = RECIPES.find((x) => x.id === recipeId);
     if (!r) return false;
-    // Most recipes need a crafting table nearby — only the basic
-    // ones (walls, planks, sticks, and the table itself) craft
-    // anywhere. The rest cannot be made out in the field.
-    if (!BASIC_RECIPES.has(recipeId) && !this.nearCraftingTable()) return false;
+    // Every recipe crafts anywhere — there is no table
+    // requirement any more. The crafting table is still a
+    // placeable object (and NPCs still cook soup and bake bread
+    // at one), but it no longer gates what you can make.
     for (const need of r.needs) {
       if (this.countOf(need.id) < need.count) return false;
     }
@@ -1503,6 +1512,43 @@ class Game {
     else if (isBlueprintId(item)) ok = this.placeBuildingAt(item, x, y);
     if (ok) this.spendAction(2, 1);
     return ok;
+  }
+
+  /** A tile you can drop a stack on: within 2 tiles of you (the
+   * drop distance — never anywhere on the map), and somewhere a
+   * pile can actually sit and be picked back up — no water, trees
+   * or boulders, no placed furniture, and not on top of Eve or a
+   * kid. Your own tile is fine: the pile lands at your feet. */
+  private canDropAt(x: number, y: number): boolean {
+    if (Math.max(Math.abs(x - this.tile.x), Math.abs(y - this.tile.y)) > 2) return false;
+    if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+    if (this.isPlacedBed(x, y) || this.isPlacedTable(x, y) || this.isPlacedChest(x, y)) return false;
+    if (this.isPlacedWall(x, y) || this.isPlacedWell(x, y) || this.isBuildingTile(x, y)) return false;
+    if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+    if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+    return true;
+  }
+
+  /** Pull a tile back inside the 2-tile drop distance around you,
+   * so the yellow drop square never wanders off across the map. */
+  private clampDropTarget(t: { x: number; y: number }): { x: number; y: number } {
+    const dx = Math.max(-2, Math.min(2, t.x - this.tile.x));
+    const dy = Math.max(-2, Math.min(2, t.y - this.tile.y));
+    return { x: this.tile.x + dx, y: this.tile.y + dy };
+  }
+
+  /** Drop the whole stack from a hand onto a tile, as a ground
+   * pile. Returns false if the hand is empty or the tile cannot
+   * take a pile. Dropping is free — no stamina, no hunger. */
+  private dropHandItem(hand: 'left' | 'right', x: number, y: number): boolean {
+    const stack = this.hands[hand];
+    if (!stack) return false;
+    if (!this.canDropAt(x, y)) return false;
+    this.hands[hand] = null;
+    if (this.selectedHand === hand) this.selectedHand = null;
+    this.dropGroundItem(stack.id, stack.name, stack.count, x, y);
+    this.renderHands();
+    return true;
   }
 
   /** Wait — fast-forward time. Advances the world by `minutes`
@@ -3586,6 +3632,19 @@ class Game {
     else this.groundItems.push({ id, name, count, x, y });
   }
 
+  /** Drop a bag stack on the ground beside you — the whole stack,
+   * as a ground pile you can tap to pick back up (within 2 tiles),
+   * like any pile. Returns false if the bag does not hold it. */
+  private dropBagItem(id: string): boolean {
+    const it = this.items.find((s) => s.id === id);
+    if (!it) return false;
+    this.items = this.items.filter((s) => s !== it);
+    if (this.selectedBagItem === id) this.selectedBagItem = null;
+    const spot = this.findFreeTileNear(this.tile) ?? { ...this.tile };
+    this.dropGroundItem(it.id, it.name, it.count, spot.x, spot.y);
+    return true;
+  }
+
   /** Pick up the pile lying on this tile. Returns true if there
    * was one. */
   private pickUpGroundItem(x: number, y: number): boolean {
@@ -4299,7 +4358,7 @@ class Game {
       ? (() => {
           const it = this.items.find((s) => s.id === this.selectedBagItem)!;
           const eat = Game.itemHunger(it.id) > 0 ? `<button data-eat="${it.id}">Eat +${Game.itemHunger(it.id)}</button>` : '';
-          return `<div class="bag-action"><span>${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button>${eat}</div>`;
+          return `<div class="bag-action"><span>${esc(it.name)} ×${it.count} <span class="muted">${fmtW(Game.stackWeight(it))}</span></span><button data-equip="${it.id}" data-hand="left">Left</button><button data-equip="${it.id}" data-hand="right">Right</button>${eat}<button data-drop="${it.id}">Drop</button></div>`;
         })()
       : '';
     // The grid always renders — even with an empty bag, so you see
@@ -4362,18 +4421,16 @@ class Game {
           const pct = (n.favor / NPC_FAVOR_MAX) * 100;
           return `<div class="log-entry"><div class="tab-row"><span>${esc(n.name)} <span class="muted">· ${esc(n.title)}</span></span><span class="skill-right">Favor ${n.favor}/${NPC_FAVOR_MAX}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span></span></div><div class="log-detail">${esc(n.detail)}</div></div>`;
         }).join(''));
-    // Crafting: basic recipes (walls, planks, sticks, and the
-    // table itself) are always here. The rest — beds, chests,
-    // tools, blueprints, objects — only appear when you stand near
-    // a placed crafting table. Basic first, then the table list.
-    // The Craft button is disabled until you have enough of every
-    // ingredient.
-    const nearTable = this.nearCraftingTable();
-    const visibleRecipes = RECIPES
-      .filter((r) => BASIC_RECIPES.has(r.id) || nearTable)
+    // Crafting: every recipe is here, always — no table needed,
+    // no hidden list. Basic recipes first, then the rest. The
+    // Craft button is disabled until you have enough of every
+    // ingredient AND the 2 stamina a craft costs, so a tap on it
+    // always works — it never looks ready and then silently does
+    // nothing.
+    const visibleRecipes = [...RECIPES]
       .sort((a, b) => Number(BASIC_RECIPES.has(b.id)) - Number(BASIC_RECIPES.has(a.id)));
     set('crafting', visibleRecipes.map((r) => {
-      const have = r.needs.every((need) => this.countOf(need.id) >= need.count);
+      const have = r.needs.every((need) => this.countOf(need.id) >= need.count) && this.stamina >= 2;
       const needs = r.needs.map((need) => {
         const n = this.countOf(need.id);
         const name = ITEM_DEFS[need.id]?.name ?? need.id;
@@ -4382,9 +4439,7 @@ class Game {
         return `<span class="${n >= need.count ? '' : 'warn'}">${name} ${n} of ${need.count}</span>`;
       }).join(' · ');
       return `<div class="tab-row"><span>${Game.itemIcon(r.makes.id)} ${esc(r.name)} ×${r.makes.count}</span><span class="bag-equip"><button data-craft="${r.id}" ${have ? '' : 'disabled'}>Craft</button></span></div><div class="tab-note">${needs}</div>`;
-    }).join('') + (nearTable
-      ? '<div class="tab-note">At the crafting table — the full list is open.</div>'
-      : '<div class="tab-note">Stand near a crafting table to see more recipes.</div>') + '<div class="tab-note">Chop trees for wood, then craft here.</div>');
+    }).join('') + '<div class="tab-note">Every recipe crafts anywhere — no crafting table needed. Crafting costs 2 stamina.</div><div class="tab-note">Chop trees for wood, then craft here.</div>');
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
@@ -4697,6 +4752,7 @@ class Game {
       attackTreeInFront: () => this.attackTreeInFront(),
       giveEveGoldenApple: () => this.giveEveAppleFromDialogue(),
       craft: (id: string) => this.craft(id),
+      dropBagItem: (id: string) => this.dropBagItem(id),
       recipes: () => RECIPES.map((r) => ({ id: r.id, name: r.name, needs: r.needs, makes: r.makes })),
       countOf: (id: string) => this.countOf(id),
       placedBeds: () => this.placedBeds.map((b) => ({ ...b })),
@@ -4707,6 +4763,9 @@ class Game {
       placeBedAt: (x: number, y: number) => this.placeBedAt(x, y),
       placingBed: () => this.placingItem === 'bed',
       placingItem: () => this.placingItem,
+      droppingItem: () => this.droppingItem,
+      dropTarget: () => (this.dropTarget ? { ...this.dropTarget } : null),
+      dropHandItem: (hand: 'left' | 'right', x: number, y: number) => this.dropHandItem(hand, x, y),
       heldPlaceableHand: () => this.heldPlaceableHand(),
       selectedHand: () => this.selectedHand,
       selectedBagItem: () => this.selectedBagItem,
@@ -5171,6 +5230,11 @@ class Game {
         if (this.eatItem(eatBtn.dataset.eat)) this.renderMenuTab();
         return;
       }
+      const dropBtn = (e.target as HTMLElement).closest('button[data-drop]') as HTMLButtonElement | null;
+      if (dropBtn && dropBtn.dataset.drop) {
+        if (this.dropBagItem(dropBtn.dataset.drop)) this.renderMenuTab();
+        return;
+      }
       const craftBtn = (e.target as HTMLElement).closest('button[data-craft]') as HTMLButtonElement | null;
       if (craftBtn && craftBtn.dataset.craft) {
         if (this.craft(craftBtn.dataset.craft)) this.renderMenuTab();
@@ -5252,10 +5316,25 @@ class Game {
           this.tillingTile = t;
         }, 250);
       }
+      // Hold-to-drop: a non-placeable item (raw wood, a tool, food)
+      // in the SELECTED hand, held down. After 250ms a yellow drop
+      // square appears under the finger; drag it near you (never
+      // further than 2 tiles) and let go to drop the stack there.
+      // Placeables keep their hold-to-place above, and the hoe
+      // keeps its hold-to-till — only the rest drop.
+      if (sel && sel.id !== 'stoneHoe') {
+        const t = this.clampDropTarget(tileAt(e));
+        this.dropTarget = t;
+        this.dropHoldTimer = window.setTimeout(() => {
+          this.dropHoldTimer = null;
+          this.droppingItem = sel.id;
+        }, 250);
+      }
     });
     this.canvas.addEventListener('pointermove', (e) => {
       if (this.placingItem) this.placeTarget = tileAt(e);
       if (this.tillingTile) this.tillingTile = tileAt(e);
+      if (this.droppingItem) this.dropTarget = this.clampDropTarget(tileAt(e));
     });
     this.canvas.addEventListener('pointercancel', () => {
       if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
@@ -5263,6 +5342,9 @@ class Game {
       this.placeTarget = null;
       if (this.tillHoldTimer !== null) { window.clearTimeout(this.tillHoldTimer); this.tillHoldTimer = null; }
       this.tillingTile = null;
+      if (this.dropHoldTimer !== null) { window.clearTimeout(this.dropHoldTimer); this.dropHoldTimer = null; }
+      this.droppingItem = null;
+      this.dropTarget = null;
     });
     // Tap to interact. This listens for pointerup (not click): on a
     // real phone a tap's click is flaky (iOS sometimes swallows it),
@@ -5276,6 +5358,7 @@ class Game {
     this.canvas.addEventListener('pointerup', (e) => {
       if (this.placeHoldTimer !== null) { window.clearTimeout(this.placeHoldTimer); this.placeHoldTimer = null; }
       if (this.tillHoldTimer !== null) { window.clearTimeout(this.tillHoldTimer); this.tillHoldTimer = null; }
+      if (this.dropHoldTimer !== null) { window.clearTimeout(this.dropHoldTimer); this.dropHoldTimer = null; }
       // Letting go after a hold with a hoe tills the tile it was
       // held on — the grass turns into a lumpy brown dirt patch.
       // A quick tap never sets tillingTile (the 250ms timer never
@@ -5315,7 +5398,18 @@ class Game {
         this.placeTarget = null;
         return;
       }
+      // Releasing after a hold with a droppable item drops the
+      // stack from the selected hand onto the highlighted tile (or
+      // nowhere, if the tile cannot take a pile) — it is not a tap.
+      if (this.droppingItem) {
+        const hand = this.selectedHand;
+        this.droppingItem = null;
+        if (hand && this.dropTarget) this.dropHandItem(hand, this.dropTarget.x, this.dropTarget.y);
+        this.dropTarget = null;
+        return;
+      }
       this.placeTarget = null;
+      this.dropTarget = null;
       const p = this.playerPixel();
       const visW = this.viewW / this.zoom;
       const visH = this.viewH / this.zoom;
@@ -5882,12 +5976,37 @@ class Game {
     return this.zoom;
   }
 
+  /** One clock tick, plus the fast-forward catch-up. At a time
+   * scale above 1x the world must live as many minutes as the
+   * clock shows, so the tick runs timeScale times: once with the
+   * player moving, the rest with the player standing still (like
+   * Wait — `waiting` only stops player movement). Without this
+   * the clock raced ahead while the world stood still: 16 days
+   * could pass at 1000x and no kid grew up or went hungry,
+   * because age and hunger run on clock ticks, not on the
+   * minutes shown. */
+  private runTick(): void {
+    this.onTick();
+    if (this.timeScale > 1) {
+      const wasWaiting = this.waiting;
+      this.waiting = true;
+      for (let i = 1; i < this.timeScale; i++) {
+        this.clock.tick += 1;
+        this.onTick();
+      }
+      this.waiting = wasWaiting;
+    }
+  }
+
   /** ONE tick of logic: step in the held direction (running: 2 tiles/tick). */
   private onTick(): void {
-    // The clock advances with every tick — 1 game minute at 1x,
-    // more at higher time scales. (Paused time never reaches here:
-    // frame() skips the clock entirely when timeScale is 0.)
-    this.gameMinutes += this.timeScale;
+    // The clock advances one game minute per tick, always. At a
+    // higher time scale the tick itself runs several times (see
+    // runTick), so the clock and the world stay in step — the
+    // minutes shown are the minutes the world actually lived.
+    // (Paused time never reaches here: frame() skips the clock
+    // entirely when timeScale is 0.)
+    this.gameMinutes += 1;
     // While waiting you stand still — the world moves, you don't.
     const dir = this.waiting ? null : this.input.dir;
     this.steppedThisTick = false;
@@ -6084,7 +6203,7 @@ class Game {
   private frame(now: number): void {
     // Paused time freezes the simulation: the clock does not
     // advance and no tick fires, but the world still renders.
-    if (this.timeScale !== 0) this.clock.update(now, () => this.onTick());
+    if (this.timeScale !== 0) this.clock.update(now, () => this.runTick());
     this.render();
     requestAnimationFrame((t) => this.frame(t));
   }
@@ -6533,6 +6652,21 @@ class Game {
     if (this.tillingTile) {
       const hx = this.tillingTile.x * TILE, hy = this.tillingTile.y * TILE;
       const ok = this.canTillAt(this.tillingTile.x, this.tillingTile.y);
+      ctx.fillStyle = ok ? 'rgba(255, 215, 94, 0.35)' : 'rgba(200, 60, 60, 0.35)';
+      ctx.strokeStyle = ok ? '#ffd75e' : '#c83c3c';
+      ctx.lineWidth = 2;
+      ctx.fillRect(hx, hy, TILE, TILE);
+      ctx.strokeRect(hx + 1, hy + 1, TILE - 2, TILE - 2);
+    }
+
+    // Hold-to-drop: while the finger is held down with a droppable
+    // item in the selected hand, the tile under it highlights
+    // yellow (or red, if a pile cannot sit there) until release,
+    // when the stack drops there. The square never leaves the
+    // 2-tile drop distance around you.
+    if (this.droppingItem && this.dropTarget) {
+      const hx = this.dropTarget.x * TILE, hy = this.dropTarget.y * TILE;
+      const ok = this.canDropAt(this.dropTarget.x, this.dropTarget.y);
       ctx.fillStyle = ok ? 'rgba(255, 215, 94, 0.35)' : 'rgba(200, 60, 60, 0.35)';
       ctx.strokeStyle = ok ? '#ffd75e' : '#c83c3c';
       ctx.lineWidth = 2;
