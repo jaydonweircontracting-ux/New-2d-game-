@@ -327,8 +327,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 110;
-const RECENT_UPDATE = 'Everything lands at once: Eve and the kids sleep at night (with a bed they walk to it, without one they sleep where they stand, Zzz... until morning). Every baby and kid has a first and last name — Eve’s babies each start a different lineage, grandchildren take their father’s surname. People die of old age (130–160 days) and leave bones and their dropped bag behind; if you die, a game-over screen shows your last run with Respawn or Main Menu. NPCs now build cottages and grow towns. A backpack (2 leather + 4 string) halves everything you carry. Quests from Eve, a shop with gold, and fast travel from the world map. Plus autosave, hunger/thirst/stamina bars, and a first-time hint.';
+const HOLLOWVALE_VERSION = 111;
+const RECENT_UPDATE = 'Face water and tap an empty hand (L or R) to cup a drink straight from it — +20 thirst, +5 stamina. No bottle needed.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -4576,6 +4576,16 @@ class Game {
     return false;
   }
 
+  /** Drink from the water in front of you: tap an empty hand
+   * while facing water and you cup a drink (+20 thirst, +5
+   * stamina). Returns false when the tile ahead is not water. */
+  drinkWaterInFront(): boolean {
+    const tx = this.tile.x + this.facing.x;
+    const ty = this.tile.y + this.facing.y;
+    if (!World.isWater(tx, ty)) return false;
+    return this.drinkAt(tx, ty);
+  }
+
   /** Pick up the golden apple (from the ground tile it lies on, or
    * by tapping it within 2 tiles). It goes into your bag. Returns
    * false if it is already taken or out of reach. */
@@ -6797,6 +6807,7 @@ class Game {
       ailments: () => this.ailments().map((a) => ({ ...a })),
       eatItem: (id: string) => this.eatItem(id),
       drinkAt: (x: number, y: number) => this.drinkAt(x, y),
+      drinkWaterInFront: () => this.drinkWaterInFront(),
       gatherBerry: (x: number, y: number) => this.gatherBerry(x, y),
       treeHpAt: (x: number, y: number) => World.treeHpAt(x, y),
       chopAt: (x: number, y: number) => this.chopAt(x, y),
@@ -7130,6 +7141,12 @@ class Game {
           // its meat, which you can pick up and eat. That is the
           // tap you meant when something is close enough to hit.
           if (this.punchAnimalNearPlayer()) {
+            this.selectedHand = hand;
+            this.renderHands();
+            return;
+          }
+          // Facing water with an empty hand: cup a drink from it.
+          if (this.drinkWaterInFront()) {
             this.selectedHand = hand;
             this.renderHands();
             return;
