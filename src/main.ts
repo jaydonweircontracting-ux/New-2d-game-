@@ -8,6 +8,7 @@ import { World, TILE, CHUNK_TILES, SPAWN } from './world';
 import { Input, type Dir } from './input';
 import { loadTiles, loadPlayerSprites, playerSprites, loadEveSprites, eveSprites, loadAnimalSprites, animalSprite, tileImages, ITEM_ICON_SRC } from './assets';
 import { ANIMAL_DEFS, ANIMAL_START, ANIMAL_CAP, ANIMAL_RESPAWN_EVERY, cheb, type AnimalKind } from './animals';
+import { windSwayAt } from './world';
 import { BUILDINGS, BUILDING_OBJECTS, blueprintId, isBlueprintId, buildingForBlueprint, buildingById } from './buildings';
 
 interface Vec {
@@ -264,8 +265,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 105;
-const RECENT_UPDATE = 'Animals are in the valley now. Chickens, frogs, sparrows, cats and dogs wander the grass; wolves, slimes and bats will come for you. Tap an animal to attack it (sword 6, axe 5, bare hands 2) — it drops loot when it dies: raw chicken and feathers, frog legs, wolf pelts and raw meat, slime gel, bat wings. The meat is food you can eat. Eve and grown kids run from wolves, and a hungry Eve will hunt a chicken for food. Animals show on the minimap (green = harmless, red = aggressive) and in the logbook once you have seen them. They cannot kill you — below 25 HP they lose interest and wander off.';
+const HOLLOWVALE_VERSION = 106;
+const RECENT_UPDATE = 'The valley has wind now, like the Nostra video. Grass tufts and flowers sway in a shared wind that gusts and rolls across the field in waves, and the trees sway with it. Walk through the grass and it parts around you — pressed down in front of your steps, then springing back and settling like a spring behind you. (That video shows wind on grass and trees, not gas — there is no gas or smoke effect in it.)';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -855,6 +856,12 @@ class Game {
    * drop loot when they die. Saved (kind, tile, hp). */
   private animals: Animal[] = [];
   private nextAnimalId = 1;
+  /** Footstep trail for the grass: tile key → the tick it was
+   * stepped on and the step direction. The grass on a stepped
+   * tile is pressed down and springs back (a damped swing) over
+   * the next ~20 ticks. Recorded for you, Eve, the kids and the
+   * animals. Pruned in onTick. Not saved — a fresh trail each load. */
+  private grassTrail = new Map<string, { tick: number; dx: number; dy: number }>();
   /** Animal kinds you have seen (within 8 tiles) — shown in the
    * logbook, so you can know what lives in the valley, how it
    * behaves, and what it drops. Saved. */
@@ -3455,6 +3462,40 @@ class Game {
     return true;
   }
 
+  /** How pressed-down the grass on a tile is, for the World to
+   * draw: a damped spring. Freshly stepped on it is flat (1);
+   * it swings past straight (negative) and settles to 0 over
+   * ~15 ticks. Null when the tile was not stepped on recently. */
+  private grassPressAt(tx: number, ty: number): { press: number; dx: number; dy: number } | null {
+    const entry = this.grassTrail.get(tx + ',' + ty);
+    if (!entry) return null;
+    const age = this.clock.tick - entry.tick;
+    if (age < 0 || age > 20) return null;
+    const press = Math.exp(-age / 5) * Math.cos(age * 1.1);
+    if (Math.abs(press) < 0.02) return null;
+    return { press, dx: entry.dx, dy: entry.dy };
+  }
+
+  /** Record the footsteps of this tick: you, Eve, the kids and
+   * the animals. A step is a tile whose occupant moved onto it
+   * (prevTile → tile), with the step direction. */
+  private recordGrassTrail(): void {
+    const step = (x: number, y: number, px: number, py: number) => {
+      if (x === px && y === py) return;
+      this.grassTrail.set(x + ',' + y, { tick: this.clock.tick, dx: Math.sign(x - px), dy: Math.sign(y - py) });
+    };
+    if (this.steppedThisTick) step(this.tile.x, this.tile.y, this.tile.x - this.facing.x, this.tile.y - this.facing.y);
+    step(this.eve.tile.x, this.eve.tile.y, this.eve.prevTile.x, this.eve.prevTile.y);
+    for (const k of this.kids) step(k.tile.x, k.tile.y, k.prevTile.x, k.prevTile.y);
+    for (const a of this.animals) step(a.tile.x, a.tile.y, a.prevTile.x, a.prevTile.y);
+    // Prune steps older than 20 ticks so the trail stays small.
+    if (this.clock.tick % 20 === 0) {
+      for (const [key, entry] of this.grassTrail) {
+        if (this.clock.tick - entry.tick > 20) this.grassTrail.delete(key);
+      }
+    }
+  }
+
   /** One tick of animal life: every animal acts, and the wild
    * restocks itself while it is below the cap. */
   private tickAnimals(): void {
@@ -6046,6 +6087,17 @@ class Game {
       roadCount: () => this.world.roadKeys().length,
       isRoad: (x: number, y: number) => this.world.isRoad(x, y),
       animals: () => this.animals.map((a) => ({ id: a.id, kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp, maxHp: ANIMAL_DEFS[a.kind].hp, state: a.state })),
+      windSwayAt: (x: number, y: number) => windSwayAt(performance.now(), x, y),
+      grassPressAt: (x: number, y: number) => this.grassPressAt(x, y),
+      grassTrailSize: () => this.grassTrail.size,
+      findTuftNear: (x: number, y: number, r: number) => {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (World.isTuft(x + dx, y + dy)) return { x: x + dx, y: y + dy };
+          }
+        }
+        return null;
+      },
       animalCount: () => this.animals.length,
       spawnAnimal: (kind: AnimalKind, x: number, y: number) => { const a = this.spawnAnimal(kind, x, y); return { id: a.id, kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp }; },
       removeAnimal: (id: number) => { const before = this.animals.length; this.animals = this.animals.filter((a) => a.id !== id); return this.animals.length < before; },
@@ -7607,6 +7659,9 @@ class Game {
     // Animals live their own lives too: they wander, flee, chase
     // and attack, and the wild restocks itself over time.
     this.tickAnimals();
+    // Footsteps press the grass down — record this tick's steps
+    // (yours, Eve's, the kids', the animals') for the trail.
+    this.recordGrassTrail();
     // Grown children have children of their own (checked once an
     // hour — the birth itself is paced to at most once every 2
     // game days).
@@ -7807,7 +7862,7 @@ class Game {
     // the shadow never covers a canopy.
     this.world.drawGround(ctx, camX, camY, visW, visH, this.clock.tick);
     this.drawShadows(ctx, camX, camY, visW, visH);
-    this.world.drawVegetation(ctx, camX, camY, visW, visH, this.clock.tick);
+    this.world.drawVegetation(ctx, camX, camY, visW, visH, this.clock.tick, (tx, ty) => this.grassPressAt(tx, ty));
 
     // The golden apple, lying on the ground by the spawn until you
     // pick it up: a gold apple with a leaf, and the words "golden

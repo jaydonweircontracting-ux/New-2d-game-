@@ -7,6 +7,29 @@
 
 export const TILE = 32;
 
+/** Wind sway (pixels) for a tile at a moment: a shared gust that
+ * rolls across the field plus a per-tile flutter, so the grass
+ * ripples in waves instead of moving as one sheet. The caller
+ * applies it at the tip (more movement at the tip, none at the
+ * root) — the same wind the trees feel. */
+export function windSwayAt(ms: number, tx: number, ty: number): number {
+  const t = ms / 1000;
+  const gust = Math.sin(t * 0.5) * 0.6 + Math.sin(t * 1.3 + 2) * 0.4;
+  const phase = World.hash(tx, ty) * Math.PI * 2;
+  const flutter = Math.sin(t * 2.2 + phase) * 0.5;
+  return gust * 1.5 + flutter * 0.7;
+}
+
+/** How pressed-down the grass on a tile is (0 = standing, 1 =
+ * flat), and which way it was pressed (the step direction). The
+ * Game supplies it from its footstep trail; the World just draws
+ * it. Null when the tile was not stepped on recently. */
+export interface GrassPress {
+  press: number;
+  dx: number;
+  dy: number;
+}
+
 import { tileImages } from './assets';
 
 /** Tiles per chunk edge. */
@@ -769,7 +792,8 @@ export class World {
   /** Vegetation only: trees, saplings, boulders, rocks, bushes,
    * flowers, tufts. Drawn after the sun shadows, so the trees stand
    * on top of their own shadows. */
-  drawVegetation(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number, tick: number): void {
+  drawVegetation(ctx: CanvasRenderingContext2D, camX: number, camY: number, viewW: number, viewH: number, tick: number, pressAt?: (tx: number, ty: number) => GrassPress | null): void {
+    const now = performance.now();
     const x0 = Math.floor(camX / TILE);
     const y0 = Math.floor(camY / TILE);
     const x1 = Math.floor((camX + viewW) / TILE);
@@ -783,8 +807,8 @@ export class World {
         // Vegetation on top of the ground. A tree is a trunk with a
         // canopy — a round leafy crown, or a pine's stacked triangles
         // — not a shrub: the trunk reads at the bottom of the tile
-        // and the canopy sits above it. Boulders are big grey rocks,
-        // small rocks are pebbles, flowers are a stem + coloured head.
+        // and the canopy sits above it. The canopy sways gently
+        // in the same wind as the grass (the trunk does not move).
         if (World.isTree(tx, ty)) {
           // A chopped tree is smaller (its canopy shrinks with each
           // hit) and shakes briefly right after a chop.
@@ -792,10 +816,11 @@ export class World {
           const dmg = 1 - (World.TREE_HP - hp) * (0.36 / World.TREE_HP); // 1.0 down to 0.64 at the fall
           const shake = World.lastChop && World.lastChop.key === tx + ',' + ty && performance.now() - World.lastChop.at < 200
             ? Math.round(Math.sin(performance.now() / 25) * 2) : 0;
-          px += shake;
+          const sway = windSwayAt(now, tx, ty) * 1.2;
+          px += shake + sway;
           // Trunk (brown, at the bottom centre of the tile).
           ctx.fillStyle = 'hsl(25, 55%, 28%)';
-          ctx.fillRect(px + 14, py + 20, 4, 10);
+          ctx.fillRect(px + 14 - sway, py + 20, 4, 10);
           if (World.isPine(tx, ty)) {
             // Pine: three stacked triangles, dark green, widest at the bottom.
             ctx.fillStyle = 'hsl(130, 45%, 24%)';
@@ -894,31 +919,35 @@ export class World {
           ctx.arc(px + 17, py + 16, 3, 0, Math.PI * 2);
           ctx.fill();
         } else if (World.isBush(tx, ty)) {
+          // A bush sways a little in the wind (stiffer than grass).
+          const sway = windSwayAt(now, tx, ty) * 0.5;
           ctx.fillStyle = 'hsl(115, 42%, 30%)';
           ctx.beginPath();
-          ctx.arc(px + 16, py + 18, 8, 0, Math.PI * 2);
+          ctx.arc(px + 16 + sway, py + 18, 8, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = 'hsl(115, 48%, 38%)';
           ctx.beginPath();
-          ctx.arc(px + 14, py + 16, 5, 0, Math.PI * 2);
+          ctx.arc(px + 14 + sway, py + 16, 5, 0, Math.PI * 2);
           ctx.fill();
         } else if (World.isFlower(tx, ty)) {
-          // Wild flower: a short stem and a coloured head.
+          // Wild flower: a short stem and a coloured head. The
+          // stem leans with the wind; the head moves with it.
+          const sway = windSwayAt(now, tx, ty) * 0.6;
           const bx = px + 10 + Math.floor(World.hash(tx + 600, ty) * 12);
           const by = py + 14 + Math.floor(World.hash(tx, ty + 600) * 8);
           ctx.strokeStyle = 'hsl(120, 45%, 30%)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.moveTo(bx, by + 7);
-          ctx.lineTo(bx, by);
+          ctx.lineTo(bx + sway, by);
           ctx.stroke();
           ctx.fillStyle = World.flowerColor(tx, ty);
           ctx.beginPath();
-          ctx.arc(bx, by - 2, 3, 0, Math.PI * 2);
+          ctx.arc(bx + sway, by - 2, 3, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = 'hsl(50, 90%, 60%)';
           ctx.beginPath();
-          ctx.arc(bx, by - 2, 1, 0, Math.PI * 2);
+          ctx.arc(bx + sway, by - 2, 1, 0, Math.PI * 2);
           ctx.fill();
         } else if (World.isMushroom(tx, ty)) {
           // Wild mushroom: a short cream stem and a brown cap with
@@ -936,17 +965,27 @@ export class World {
           ctx.arc(bx - 2, by - 2, 1.5, 0, Math.PI * 2);
           ctx.fill();
         } else if (World.isTuft(tx, ty)) {
+          // A grass tuft: three blades. The wind bends each blade
+          // (more at the tip, none at the root), and a footstep
+          // presses it down to a little under half its height and
+          // leans it the way the walker went — then it springs
+          // back, swinging past straight before it settles.
+          const sway = windSwayAt(now, tx, ty);
+          const press = pressAt ? pressAt(tx, ty) : null;
+          const pressAmt = press ? press.press : 0;
+          const hScale = 1 - 0.55 * Math.max(0, pressAmt);
+          const lean = press ? pressAmt * 3 * press.dx : 0;
           ctx.strokeStyle = 'hsl(95, 55%, 48%)';
           ctx.lineWidth = 1.5;
           const bx = px + 8 + Math.floor(World.hash(tx + 300, ty) * 14);
           const by = py + 12 + Math.floor(World.hash(tx, ty + 300) * 10);
           ctx.beginPath();
           ctx.moveTo(bx, by);
-          ctx.lineTo(bx - 2, by - 7);
+          ctx.lineTo(bx - 2 + sway + lean, by - 7 * hScale);
           ctx.moveTo(bx + 3, by);
-          ctx.lineTo(bx + 3, by - 8);
+          ctx.lineTo(bx + 3 + sway + lean, by - 8 * hScale);
           ctx.moveTo(bx + 6, by);
-          ctx.lineTo(bx + 8, by - 6);
+          ctx.lineTo(bx + 8 + sway + lean, by - 6 * hScale);
           ctx.stroke();
         }
       }
