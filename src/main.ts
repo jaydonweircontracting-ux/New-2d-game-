@@ -249,8 +249,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 97;
-const RECENT_UPDATE = 'No more crafting table requirement — every recipe crafts anywhere, and the Craft button only lights up when you truly can craft. Bag items have a Drop button, and holding an item in a hand shows a yellow drop square you can drag near you and release to drop it. Fast-forward now truly runs the world — kids grow up and go hungry on the clock.';
+const HOLLOWVALE_VERSION = 98;
+const RECENT_UPDATE = 'Give NPCs things — a Give button in Eve and your kids\' dialogue opens your bag (or a hand) to pick an item and confirm: food is eaten, water is drunk, tools are held. Babies babble gibberish in their first day. NPCs think out loud in bubbles above their heads, and you get a warning when anyone — you included — runs low on food or water.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -395,6 +395,18 @@ interface Kid {
    * tiles to follow, one per tick. Transient — a reload drops
    * the journey and they just wander. */
   journey?: { path: { x: number; y: number }[]; i: number; kind: 'found' | 'trade' | 'return'; dest: { x: number; y: number }; destSettlement?: string | null } | null;
+  /** A thought bubble over their head: what they are thinking
+   * about right now (their task or a need), and when it fades.
+   * thoughtWarn marks a low-need warning (red bubble). Transient
+   * — never saved. */
+  thoughtUntil?: number;
+  thoughtText?: string;
+  thoughtWarn?: boolean;
+  /** Whether a low hunger/thirst warning toast has already been
+   * shown for this need — reset once the need recovers, so the
+   * warning fires once per dip, not every tick. Transient. */
+  warnedHunger?: boolean;
+  warnedThirst?: boolean;
 }
 
 /** Ticks per growth stage (2880 ticks = 2 game days at 1 tick =
@@ -421,6 +433,12 @@ const NPC_REST_UNTIL = 80;
 /** A baby (Child stage) cries when hunger drops below this. The
  * mother hears it and comes to feed them. */
 const BABY_CRY_HUNGER = 50;
+/** How long a kid counts as a baby (1440 ticks = 1 game day):
+ * a baby babbles gibberish instead of talking, and thinks in
+ * babbles too. After the first day they are a Child who talks. */
+const BABY_AGE_TICKS = 1440;
+/** Your hunger or thirst counts as low (a warning) below this. */
+const PLAYER_NEED_LOW = 25;
 /** A baby dies if hunger stays at 0 for this many ticks (10 game
  * hours). The cry starts at hunger 50, which is 3000 ticks to
  * reach 0 at the slow drain — so the mother has 3000 + 600 =
@@ -814,15 +832,28 @@ class Game {
    * it — it highlights yellow and an action row appears below the
    * grid with Left / Right / Eat). Transient UI state, not saved. */
   private selectedBagItem: string | null = null;
+  /** Giving an item to an NPC: who it goes to ('eve' or the kid
+   * in the open dialogue), and what is picked in the give panel
+   * (a bag item, or a hand's stack). Transient UI state. */
+  private giveTarget: 'eve' | 'kid' | null = null;
+  private giveSelected: { source: 'bag' | 'left' | 'right'; id: string } | null = null;
+  /** The toast timer (hides the toast a few seconds after it shows). */
+  private toastTimer: number | null = null;
+  /** Whether a low hunger/thirst warning toast has already been
+   * shown for you — reset once you recover, so it fires once per
+   * dip, not every tick. */
+  private playerWarnedHunger = false;
+  private playerWarnedThirst = false;
   /** Eve — your companion. She spawns beside you, follows you, and
    * you can talk to her. Saved with the game. */
   /** The top edge of Eve's figure as last drawn (for the
    * idle-still probe) — transient, never saved. */
   private eveLastDrawTop = 0;
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; thoughtUntil: number; thoughtText: string; thoughtWarn: boolean; warnedHunger: boolean; warnedThirst: boolean } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
     hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null, carried: [], tool: null,
+    thoughtUntil: 0, thoughtText: '', thoughtWarn: false, warnedHunger: false, warnedThirst: false,
   };
   /** Eve's lines when you talk to her — she cycles through them. */
   private eveLine = 0;
@@ -1621,6 +1652,13 @@ class Game {
     return 'Adult';
   }
 
+  /** True while a kid is still a baby (their first game day):
+   * they babble gibberish instead of talking. */
+  private isBaby(kid: Kid | null): boolean {
+    if (!kid) return false;
+    return this.clock.tick - kid.bornTick < BABY_AGE_TICKS;
+  }
+
   /** The father's last name, if his name has one (the part after
    * the last space). A child keeps it as their surname; if the
    * father has no last name, the child goes by first name only. */
@@ -2155,6 +2193,15 @@ class Game {
     if (Math.max(Math.abs(kid.tile.x - this.tile.x), Math.abs(kid.tile.y - this.tile.y)) > 2) return false;
     this.activeKid = kid;
     const stage = this.kidStage(kid) ?? 'Child';
+    const baby = this.isBaby(kid);
+    // A baby (first game day) does not talk yet — it babbles.
+    const babyLines = [
+      'Goo goo gaa gaa!',
+      'Bababa… *giggles*',
+      'Mama! Dada! *babbles*',
+      'Gaga! *waves tiny hands*',
+      'Babababa… goo!',
+    ];
     const lines: Record<string, string[]> = {
       Child: [
         `Hi! I'm ${kid.name}. Mom says you're my dad!`,
@@ -2172,9 +2219,10 @@ class Game {
         `Mom's proud of us. So am I.`,
       ],
     };
-    const arr = lines[stage];
-    const line = arr[Math.floor(Math.random() * arr.length)];
-    setText('kid-name', `${kid.name} · ${stage}`);
+    const line = baby
+      ? babyLines[Math.floor(Math.random() * babyLines.length)]
+      : lines[stage][Math.floor(Math.random() * lines[stage].length)];
+    setText('kid-name', `${kid.name} · ${baby ? 'Baby' : stage}`);
     setText('kid-greeting', line);
     // The berry option: only when you carry a berry. Giving it
     // feeds them (+15 hunger).
@@ -3432,6 +3480,139 @@ class Game {
     return true;
   }
 
+  /** Take exactly one unit of an item from one place — the bag,
+   * or one hand. Used by the give picker, so what you tap is
+   * what leaves your inventory. Returns false if it is not there. */
+  private takeOneFrom(source: 'bag' | 'left' | 'right', id: string): boolean {
+    if (source === 'bag') {
+      const stack = this.items.find((s) => s.id === id);
+      if (!stack || stack.count < 1) return false;
+      stack.count -= 1;
+      if (stack.count <= 0) this.items = this.items.filter((s) => s !== stack);
+      return true;
+    }
+    const h = this.hands[source];
+    if (!h || h.id !== id || h.count < 1) return false;
+    h.count -= 1;
+    if (h.count <= 0) this.hands[source] = null;
+    this.renderHands();
+    return true;
+  }
+
+  /** Open the give picker for an NPC (Eve, or the kid whose
+   * dialogue is open). Pick from your bag or a hand, then confirm. */
+  private openGive(target: 'eve' | 'kid'): void {
+    this.giveTarget = target;
+    this.giveSelected = null;
+    const npc = target === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
+    const name = target === 'eve' ? 'Eve' : (npc as Kid | undefined)?.name ?? 'your child';
+    setText('give-title', `Give to ${name}`);
+    this.renderGivePanel();
+    this.showOverlayPanel('give');
+  }
+
+  /** Render the give picker: your two hands (tap one to give
+   * from it) and your bag (tap a slot to give from it). */
+  private renderGivePanel(): void {
+    const handRow = (hand: 'left' | 'right', label: string) => {
+      const s = this.hands[hand];
+      const sel = this.giveSelected?.source === hand ? ' selected' : '';
+      const inner = s ? `${Game.itemIcon(s.id)}<span class="bag-count">×${s.count}</span>` : 'Empty';
+      return `<div class="bag-slot${sel}" data-give-hand="${hand}">${inner}</div>`;
+    };
+    const handsHtml = `<div class="tab-note">${this.giveTarget === 'eve' ? 'Eve' : 'Your child'} — tap a hand or a bag item, then Give.</div><div class="bag-grid">${handRow('left', 'Left')}${handRow('right', 'Right')}</div>`;
+    const bagHtml = this.items.length === 0
+      ? '<div class="tab-note">Your bag is empty.</div>'
+      : `<div class="bag-grid">${this.items.map((it) => {
+          const sel = this.giveSelected?.source === 'bag' && this.giveSelected.id === it.id ? ' selected' : '';
+          return `<div class="bag-slot${sel}" data-give-bag="${it.id}">${Game.itemIcon(it.id)}<span class="bag-count">×${it.count}</span></div>`;
+        }).join('')}</div>`;
+    const selText = this.giveSelected
+      ? `Giving: ${ITEM_DEFS[this.giveSelected.id]?.name ?? this.giveSelected.id} ×1`
+      : 'Nothing selected.';
+    const el = document.getElementById('give-hands-text');
+    if (el) el.innerHTML = handsHtml;
+    const bagEl = document.getElementById('give-bag');
+    if (bagEl) bagEl.innerHTML = bagHtml;
+    setText('give-selected-text', selText);
+    const confirm = document.getElementById('give-confirm') as HTMLButtonElement | null;
+    if (confirm) confirm.disabled = !this.giveSelected;
+  }
+
+  /** Give the picked item to the NPC: one unit, from the picked
+   * source. Food is eaten on the spot, a full bottle is drunk
+   * (the empty bottle comes back to you), a tool is held, and
+   * anything else goes into what they carry. Returns false if
+   * nothing is picked or the item is gone. */
+  private confirmGive(): boolean {
+    const target = this.giveTarget;
+    const sel = this.giveSelected;
+    if (!target || !sel) return false;
+    const npc = target === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
+    if (!npc) return false;
+    const id = sel.id;
+    if (!this.takeOneFrom(sel.source, id)) return false;
+    this.giveItemEffect(npc, target, id);
+    this.syncNpcNeeds();
+    this.syncWorkButtons();
+    this.renderMenuTab();
+    this.giveSelected = null;
+    this.closeGive();
+    return true;
+  }
+
+  /** What happens when an NPC receives one unit of an item.
+   * Food is eaten on the spot, a full bottle is drunk (the empty
+   * bottle comes back to you), a tool is held, and anything else
+   * goes into what they carry. */
+  private giveItemEffect(npc: { hunger: number; thirst: number; bottle?: 'empty' | 'full' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; carried: ItemStack[] }, who: 'eve' | 'kid', id: string): void {
+    const name = ITEM_DEFS[id]?.name ?? id;
+    // Food: eaten right away. Soup gives the bowl back to you.
+    const hungerGain = Game.itemHunger(id);
+    if (hungerGain > 0) {
+      npc.hunger = Math.min(100, npc.hunger + hungerGain);
+      if (id === 'mushroomSoup') this.gainItem('woodBowl', 'Wooden Bowl', 1);
+      this.giveThanks(who, `Thank you! That ${name.toLowerCase()} was just what I needed.`);
+    } else if (id === 'waterBottleFull') {
+      // Water: drunk right away (+20 thirst), and the empty
+      // bottle comes back to your bag.
+      npc.thirst = Math.min(100, npc.thirst + 20);
+      this.gainItem('waterBottle', 'Wooden Water Bottle', 1);
+      this.giveThanks(who, 'Ahh — water! Thank you, that helps a lot.');
+    } else if (id === 'waterBottle') {
+      // An empty bottle: they keep it and fill it themselves.
+      npc.bottle = 'empty';
+      this.giveThanks(who, 'A bottle — I can fill this at the river. Thank you!');
+    } else if (id === 'woodAxe' || id === 'woodPickaxe' || id === 'scythe' || id === 'stoneHoe') {
+      // A tool: they hold it (handing back the old one, if any).
+      if (npc.tool) this.gainItem(npc.tool, ITEM_DEFS[npc.tool]?.name ?? npc.tool, 1);
+      npc.tool = id;
+      this.giveThanks(who, `A ${name.toLowerCase()}! I'll put it to work. Thank you!`);
+    } else {
+      // Anything else: into what they carry — they will deliver
+      // it with the rest of their load.
+      this.npcAddCarried(npc, id, name, 1);
+      this.giveThanks(who, `Thank you! I'll carry this ${name.toLowerCase()} with me.`);
+    }
+  }
+
+  /** After a gift, the NPC says thanks in their dialogue. */
+  private giveThanks(target: 'eve' | 'kid', line: string): void {
+    setText(target === 'eve' ? 'eve-greeting' : 'kid-greeting', line);
+    const npc = target === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]);
+    if (npc) this.showToast(`${target === 'eve' ? 'Eve' : (npc as Kid).name} received it.`, false);
+  }
+
+  /** Close the give picker and go back to the NPC's dialogue. */
+  private closeGive(): void {
+    const target = this.giveTarget;
+    this.giveTarget = null;
+    this.giveSelected = null;
+    if (target === 'kid' && (this.activeKid ?? this.kids[0])) this.showOverlayPanel('kid');
+    else if (target === 'eve') this.showOverlayPanel('eve');
+    else this.showOverlayPanel('menu');
+  }
+
   /** Refresh the hunger / thirst / energy bars in the Eve and kid
    * dialogue panels from current state. */
   private syncNpcNeeds(): void {
@@ -3447,6 +3628,7 @@ class Game {
     setBar('eve-thirst-fill', this.eve.thirst);
     setBar('eve-energy-fill', this.eve.energy);
     setTextById('eve-needs-text', this.npcNeedsText(this.eve));
+    setTextById('eve-food-text', this.npcFoodText(this.eve));
     setTextById('eve-carried-text', this.npcCarriedText(this.eve));
     const kid = this.activeKid ?? this.kids[0];
     if (kid) {
@@ -3454,6 +3636,7 @@ class Game {
       setBar('kid-thirst-fill', kid.thirst);
       setBar('kid-energy-fill', kid.energy);
       setTextById('kid-needs-text', this.npcNeedsText(kid));
+      setTextById('kid-food-text', this.npcFoodText(kid));
       setTextById('kid-carried-text', this.npcCarriedText(kid));
     }
   }
@@ -3481,6 +3664,129 @@ class Game {
     if (npc.work === 'berries') return 'Working: gathering berries for you. 🫐';
     if (npc.work === 'stone') return 'Working: mining stone for you. ⛏️';
     return 'No work assigned.';
+  }
+
+  /** What an NPC is thinking, from what they are doing or need
+   * right now — the text for their thought bubble. `warn` marks
+   * a low-need warning (a red bubble). A baby babbles. */
+  private npcThought(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; work: 'wood' | 'berries' | 'stone' | null }, self: 'eve' | 'kid'): { text: string; warn: boolean } {
+    if (self === 'kid' && this.isBaby(npc as Kid)) {
+      const babbles = ['Goo!', 'Baba!', '*giggles*', 'Gaga!', 'Mama!'];
+      return { text: babbles[Math.floor(Math.random() * babbles.length)], warn: false };
+    }
+    if (npc.seekKind === 'baby') return { text: 'My baby needs me! 🍼', warn: false };
+    if (npc.seekKind === 'water') return { text: 'So thirsty… 💧', warn: true };
+    if (npc.seekKind === 'well') return { text: 'Off to the well 💧', warn: true };
+    if (npc.seekKind === 'bush') return { text: 'Hungry… berries? 🫐', warn: true };
+    if (npc.seekKind === 'mushroom') return { text: 'Hungry… mushrooms? 🍄', warn: true };
+    if (npc.seekKind === 'rest') return { text: 'So tired… 😴', warn: false };
+    if (npc.work === 'wood') return { text: 'Chopping wood 🪓', warn: false };
+    if (npc.work === 'berries') return { text: 'Gathering berries 🫐', warn: false };
+    if (npc.work === 'stone') return { text: 'Mining stone ⛏️', warn: false };
+    if (npc.hunger < NPC_NEED_LOW) return { text: 'Hungry…', warn: true };
+    if (npc.thirst < NPC_NEED_LOW) return { text: 'Thirsty…', warn: true };
+    if (npc.energy < NPC_REST_LOW) return { text: 'Tired…', warn: false };
+    const idle = ['Nice day ☀️', 'The valley is quiet…', 'I love it here', 'What a day!', 'Hmm…', 'La la la…'];
+    return { text: idle[Math.floor(Math.random() * idle.length)], warn: false };
+  }
+
+  /** Now and then an NPC thinks out loud: a bubble above their
+   * head for a few seconds, showing what they are doing or need.
+   * About an 8% chance per tick per NPC when nothing is showing. */
+  private tickThoughts(): void {
+    const now = performance.now();
+    const maybe = (npc: { thoughtUntil?: number; thoughtText?: string; thoughtWarn?: boolean; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; work: 'wood' | 'berries' | 'stone' | null }, self: 'eve' | 'kid') => {
+      if ((npc.thoughtUntil ?? 0) > now) return;
+      if (Math.random() >= 0.08) return;
+      const t = this.npcThought(npc, self);
+      npc.thoughtUntil = now + 3000;
+      npc.thoughtText = t.text;
+      npc.thoughtWarn = t.warn;
+    };
+    maybe(this.eve, 'eve');
+    for (const k of this.kids) maybe(k, 'kid');
+  }
+
+  /** Low food and water warnings, once per dip: yours (a toast
+   * and the red HUD line), and each NPC's (a toast — their head
+   * icon and red thought bubble carry the visual side). The
+   * warning resets once the need recovers, so it can fire again
+   * next time they run low. */
+  private tickNeedsWarnings(): void {
+    if (this.hunger < PLAYER_NEED_LOW && !this.playerWarnedHunger) {
+      this.playerWarnedHunger = true;
+      this.showToast('You are hungry — eat something!', true);
+    } else if (this.hunger >= PLAYER_NEED_LOW + 10) this.playerWarnedHunger = false;
+    if (this.thirst < PLAYER_NEED_LOW && !this.playerWarnedThirst) {
+      this.playerWarnedThirst = true;
+      this.showToast('You are thirsty — drink something!', true);
+    } else if (this.thirst >= PLAYER_NEED_LOW + 10) this.playerWarnedThirst = false;
+    const warnNpc = (npc: { hunger: number; thirst: number; warnedHunger?: boolean; warnedThirst?: boolean }, name: string) => {
+      if (npc.hunger < NPC_NEED_LOW && !npc.warnedHunger) {
+        npc.warnedHunger = true;
+        this.showToast(`${name} is hungry!`, true);
+      } else if (npc.hunger >= NPC_NEED_LOW + 10) npc.warnedHunger = false;
+      if (npc.thirst < NPC_NEED_LOW && !npc.warnedThirst) {
+        npc.warnedThirst = true;
+        this.showToast(`${name} is thirsty!`, true);
+      } else if (npc.thirst >= NPC_NEED_LOW + 10) npc.warnedThirst = false;
+    };
+    warnNpc(this.eve, 'Eve');
+    for (const k of this.kids) warnNpc(k, k.name);
+  }
+
+  /** A thought bubble over an NPC's head: a rounded bubble with
+   * their thought in it, red-tinted when it is a low-need
+   * warning. (cx, top) is the centre/top of their figure. */
+  private drawThoughtBubble(ctx: CanvasRenderingContext2D, cx: number, top: number, text: string, warn: boolean): void {
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    const w = Math.ceil(ctx.measureText(text).width) + 14;
+    const h = 18;
+    const x = cx - w / 2;
+    const y = top - 46;
+    ctx.fillStyle = warn ? 'rgba(255, 220, 210, 0.95)' : 'rgba(255, 255, 255, 0.95)';
+    ctx.strokeStyle = warn ? '#c83c3c' : '#888';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 8);
+    ctx.fill();
+    ctx.stroke();
+    // The little tail pointing down at their head.
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, y + h - 1);
+    ctx.lineTo(cx + 4, y + h - 1);
+    ctx.lineTo(cx, y + h + 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = warn ? '#a02020' : '#222';
+    ctx.fillText(text, cx, y + 13);
+  }
+
+  /** Everything that floats above an NPC's head: their thought
+   * bubble (when one is showing), and a low-need icon — 🍖 when
+   * hungry, 💧 when thirsty — so you can see at a glance who
+   * needs food or water. `crying` is set for a baby already
+   * showing its 😭 (the cry face IS the hunger icon there). */
+  private drawNpcOverhead(ctx: CanvasRenderingContext2D, cx: number, top: number, npc: { hunger: number; thirst: number; thoughtUntil?: number; thoughtText?: string; thoughtWarn?: boolean }, crying = false): void {
+    const now = performance.now();
+    if ((npc.thoughtUntil ?? 0) > now && npc.thoughtText) {
+      this.drawThoughtBubble(ctx, cx, top, npc.thoughtText, npc.thoughtWarn ?? false);
+    }
+    const hungry = npc.hunger < NPC_NEED_LOW && !crying;
+    const thirsty = npc.thirst < NPC_NEED_LOW;
+    if (!hungry && !thirsty) return;
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    if (hungry && thirsty) {
+      ctx.fillText('🍖', cx - 9, top - 20);
+      ctx.fillText('💧', cx + 9, top - 20);
+    } else if (hungry) {
+      ctx.fillText('🍖', cx, top - 20);
+    } else {
+      ctx.fillText('💧', crying ? cx + 12 : cx, top - 20);
+    }
   }
 
   /** How much weight an NPC is carrying right now. */
@@ -3687,6 +3993,16 @@ class Game {
   private npcCarriedText(npc: { carried: ItemStack[] }): string {
     if (npc.carried.length === 0) return 'Carrying nothing.';
     return 'Carrying: ' + npc.carried.map((s) => `${s.count} ${s.name}`).join(', ') + '.';
+  }
+
+  /** What food an NPC is carrying, so you can see at a glance
+   * whether they have anything to eat — "Food: 2 Berry, 1 Bread"
+   * or "Food: none." (Their hunger bar is above; this is what
+   * is in their pockets.) */
+  private npcFoodText(npc: { carried: ItemStack[] }): string {
+    const food = npc.carried.filter((s) => (Game.itemHunger(s.id) ?? 0) > 0);
+    if (food.length === 0) return 'Food: none.';
+    return 'Food: ' + food.map((s) => `${s.count} ${s.name}`).join(', ') + '.';
   }
 
   // ---- Farming: mushrooms, grass, dirt patches, wheat, water ----
@@ -4194,11 +4510,27 @@ class Game {
     this.updateHud();
   }
 
+  /** A short in-game message under the HUD (a warning, a
+   * thank-you). It fades after a few seconds; a new one replaces
+   * the old. `warn` tints it red. */
+  private showToast(text: string, warn = false): void {
+    const el = document.getElementById('toast') as HTMLElement | null;
+    if (!el) return;
+    el.textContent = text;
+    el.classList.toggle('warn', warn);
+    el.hidden = false;
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      el.hidden = true;
+      this.toastTimer = null;
+    }, 3500);
+  }
+
   /** Show one overlay panel (menu / world map / Eve / kid), hiding
    * the others. Opening the menu re-renders its tabs; opening the
    * map centres it on the player at the default zoom. Options is a
    * tab inside the menu now, not its own panel. */
-  private showOverlayPanel(panel: 'menu' | 'worldmap' | 'eve' | 'kid' | 'chest' | 'devtools'): void {
+  private showOverlayPanel(panel: 'menu' | 'worldmap' | 'eve' | 'kid' | 'chest' | 'devtools' | 'give'): void {
     const overlay = document.getElementById('overlay');
     const menuPanel = document.getElementById('menu-panel');
     const worldmapPanel = document.getElementById('worldmap-panel');
@@ -4206,7 +4538,8 @@ class Game {
     const kidPanel = document.getElementById('kid-panel');
     const chestPanel = document.getElementById('chest-panel');
     const devtoolsPanel = document.getElementById('devtools-panel');
-    if (!overlay || !menuPanel || !worldmapPanel || !evePanel || !kidPanel || !chestPanel || !devtoolsPanel) return;
+    const givePanel = document.getElementById('give-panel');
+    if (!overlay || !menuPanel || !worldmapPanel || !evePanel || !kidPanel || !chestPanel || !devtoolsPanel || !givePanel) return;
     overlay.hidden = false;
     menuPanel.hidden = panel !== 'menu';
     worldmapPanel.hidden = panel !== 'worldmap';
@@ -4214,6 +4547,7 @@ class Game {
     kidPanel.hidden = panel !== 'kid';
     chestPanel.hidden = panel !== 'chest';
     devtoolsPanel.hidden = panel !== 'devtools';
+    givePanel.hidden = panel !== 'give';
     if (panel === 'menu') {
       // The menu always opens on the Bag tab by default, so the bag
       // grid is what you see first — not whatever tab you left it on.
@@ -4321,6 +4655,17 @@ class Game {
     const need = Game.xpForLevel(this.level);
     if (xpFill) xpFill.style.width = `${(this.xp / need) * 100}%`;
     if (xpText) xpText.textContent = `${this.xp}/${need} XP`;
+    // The HUD is only the health bar and the experience bar — but
+    // a low hunger or thirst gets a red warning line under them,
+    // so you see it without opening the menu.
+    const warnEl = document.getElementById('hud-warn') as HTMLElement | null;
+    if (warnEl) {
+      const low: string[] = [];
+      if (this.hunger < PLAYER_NEED_LOW) low.push('Hungry!');
+      if (this.thirst < PLAYER_NEED_LOW) low.push('Thirsty!');
+      warnEl.hidden = low.length === 0;
+      if (low.length > 0) warnEl.textContent = '⚠️ ' + low.join(' ');
+    }
     // The HUD is only the health bar and the experience bar.
     // Hunger and thirst live in the Body tab, not up here.
   }
@@ -4831,6 +5176,24 @@ class Game {
       // is a baby crying for food; eveSeekKind/kidSeekKind say what
       // the mother is doing ('baby' = on her way to feed them).
       setKidHunger: (i: number, n: number) => { const k = this.kids[i]; if (k) k.hunger = Math.max(0, Math.min(100, n)); },
+      setKidThirst: (i: number, n: number) => { const k = this.kids[i]; if (k) k.thirst = Math.max(0, Math.min(100, n)); },
+      isBaby: (i = 0) => { const k = this.kids[i]; return k ? this.isBaby(k) : false; },
+      kidGreeting: () => document.getElementById('kid-greeting')?.textContent ?? '',
+      eveGreeting: () => document.getElementById('eve-greeting')?.textContent ?? '',
+      kidFoodText: () => document.getElementById('kid-food-text')?.textContent ?? '',
+      eveFoodText: () => document.getElementById('eve-food-text')?.textContent ?? '',
+      // Giving items: open the picker, pick a source, confirm.
+      openGive: (who: 'eve' | 'kid') => this.openGive(who),
+      giveSelected: () => this.giveSelected ? { ...this.giveSelected } : null,
+      confirmGive: () => this.confirmGive(),
+      giveItemToNpc: (who: 'eve' | 'kid', id: string) => { const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]); if (!npc) return false; if (!this.takeItem(id, 1)) return false; this.giveItemEffect(npc, who, id); return true; },
+      // Thought bubbles: force one now (the random timer is slow
+      // for a probe) and read what is showing.
+      forceThought: (who: 'eve' | 'kid') => { const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]); if (!npc) return null; const t = this.npcThought(npc, who); npc.thoughtUntil = performance.now() + 3000; npc.thoughtText = t.text; npc.thoughtWarn = t.warn; return t; },
+      thoughtText: (who: 'eve' | 'kid') => { const npc = who === 'eve' ? this.eve : (this.activeKid ?? this.kids[0]); if (!npc) return null; return (npc.thoughtUntil ?? 0) > performance.now() ? { text: npc.thoughtText ?? '', warn: npc.thoughtWarn ?? false } : null; },
+      // Warnings: the toast and the HUD warning line.
+      toastText: () => { const el = document.getElementById('toast'); return el ? { text: el.textContent ?? '', hidden: el.hidden, warn: el.classList.contains('warn') } : null; },
+      hudWarn: () => { const el = document.getElementById('hud-warn'); return el ? { text: el.textContent ?? '', hidden: el.hidden } : null; },
       babyCrying: (i: number) => { const k = this.kids[i]; return k ? this.kidStage(k) === 'Child' && k.hunger < BABY_CRY_HUNGER : false; },
       eveSeekKind: () => this.eve.seekKind,
       kidSeekKind: (i = 0) => this.kids[i]?.seekKind ?? null,
@@ -5115,6 +5478,7 @@ class Game {
     document.getElementById('eve-close')?.addEventListener('click', hideOverlay);
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
     document.getElementById('eve-berry')?.addEventListener('click', () => this.giveBerryToEve());
+    document.getElementById('eve-give-item')?.addEventListener('click', () => this.openGive('eve'));
     document.getElementById('eve-night')?.addEventListener('click', () => this.spendNightWithEve());
     document.getElementById('eve-night-close')?.addEventListener('click', () => this.hideEveNightScene());
     // Work assignment: give Eve or your child a job, or stop it so
@@ -5131,6 +5495,24 @@ class Game {
     document.getElementById('eve-take-tool')?.addEventListener('click', () => this.takeTool('eve'));
     document.getElementById('kid-close')?.addEventListener('click', () => { this.activeKid = null; hideOverlay(); });
     document.getElementById('kid-berry')?.addEventListener('click', () => this.giveBerryToKid());
+    document.getElementById('kid-give-item')?.addEventListener('click', () => this.openGive('kid'));
+    // The give picker: tap a hand or a bag item to pick it, then
+    // confirm (or cancel and go back to the NPC's dialogue).
+    document.getElementById('give-confirm')?.addEventListener('click', () => this.confirmGive());
+    document.getElementById('give-cancel')?.addEventListener('click', () => this.closeGive());
+    document.getElementById('give-panel')?.addEventListener('click', (e) => {
+      const t = (e.target as HTMLElement).closest('[data-give-bag], [data-give-hand]') as HTMLElement | null;
+      if (!t) return;
+      const bagId = t.getAttribute('data-give-bag');
+      const hand = t.getAttribute('data-give-hand') as 'left' | 'right' | null;
+      if (bagId) this.giveSelected = { source: 'bag', id: bagId };
+      else if (hand) {
+        const s = this.hands[hand];
+        if (!s) return;
+        this.giveSelected = { source: hand, id: s.id };
+      }
+      this.renderGivePanel();
+    });
     document.getElementById('kid-work-wood')?.addEventListener('click', () => this.assignWork('kid', 'wood'));
     document.getElementById('kid-work-berries')?.addEventListener('click', () => this.assignWork('kid', 'berries'));
     document.getElementById('kid-work-stone')?.addEventListener('click', () => this.assignWork('kid', 'stone'));
@@ -6166,6 +6548,12 @@ class Game {
       this.updateHud();
     }
     if (this.clock.tick % 10 === 0) this.updateHud();
+    // Low food and water warnings: yours, and each NPC's (once per
+    // dip, so the toast does not spam every tick). Thought bubbles
+    // also refresh here — an NPC now and then thinks out loud
+    // about what they are doing or need.
+    this.tickNeedsWarnings();
+    this.tickThoughts();
     // Saplings grow: a sapling old enough to be a full tree (600
     // ticks) leaves the sapling map and becomes a real tree.
     World.growSaplings(this.clock.tick);
@@ -6765,6 +7153,8 @@ class Game {
       ctx.fillText('Eve', cx + 1, top - 5);
       ctx.fillStyle = '#fff';
       ctx.fillText('Eve', cx, top - 6);
+      // Thought bubble and low-need icons above her head.
+      this.drawNpcOverhead(ctx, cx, top, this.eve);
       // While she is working, she holds the tool for the job.
       const workTool = this.npcWorkTool(this.eve);
       if (workTool) this.drawHeldTool(ctx, cx, cy, dir, workTool);
@@ -6831,6 +7221,8 @@ class Game {
     ctx.fillText('Eve', cx + 1, top - 5);
     ctx.fillStyle = '#fff';
     ctx.fillText('Eve', cx, top - 6);
+    // Thought bubble and low-need icons above her head.
+    this.drawNpcOverhead(ctx, cx, top, this.eve);
     // While she is working, she holds the tool for the job.
     const workTool = this.npcWorkTool(this.eve);
     if (workTool) this.drawHeldTool(ctx, cx, cy, dir, workTool);
@@ -6949,10 +7341,14 @@ class Game {
     ctx.fillText(kid.name, cx, top - 6);
     // A crying baby shows it — a cry above their head, so you can
     // see at a glance that their mother needs to come feed them.
-    if (stage === 'Child' && kid.hunger < BABY_CRY_HUNGER) {
+    const crying = stage === 'Child' && kid.hunger < BABY_CRY_HUNGER;
+    if (crying) {
       ctx.font = '13px sans-serif';
       ctx.fillText('😭', cx, top - 20);
     }
+    // Thought bubble and low-need icons above their head (the cry
+    // face already says "hungry" for a baby, so no extra 🍖 then).
+    this.drawNpcOverhead(ctx, cx, top, kid, crying);
     // In the shade of a tree, the shade falls on them too.
     this.drawShadeOverlay(ctx, cx, cy, 22 * scale, 30 * scale);
   }

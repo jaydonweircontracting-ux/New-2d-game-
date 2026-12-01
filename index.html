@@ -349,7 +349,24 @@
       .npc-need span:first-child { width: 48px; flex: none; }
       .npc-need .mini-bar { flex: 1; width: auto; }
       .npc-needs-text { font-size: 12px; color: #666; font-style: italic; }
-      /* The game UI stays hidden until the game boots. */
+      /* The low hunger/thirst warning under the HUD bars — red,
+       * pulsing, only while you are actually low. */
+      #hud-warn {
+        color: #ff8a7a; font-size: 12px; font-weight: 700;
+        padding-top: 4px; animation: hudWarnPulse 1s infinite;
+      }
+      #hud-warn[hidden] { display: none; }
+      @keyframes hudWarnPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+      /* A toast: one short in-game message (a warning, a thank-you)
+       * that appears under the HUD and fades after a few seconds. */
+      #toast {
+        position: fixed; top: 118px; left: 10px; max-width: 240px;
+        background: rgba(0, 0, 0, 0.75); color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 8px;
+        padding: 8px 10px; font-size: 13px; line-height: 1.4; z-index: 30;
+      }
+      #toast[hidden] { display: none; }
+      #toast.warn { border-color: #ff8a7a; color: #ffb3a7; }
       body:not(.playing) #topleft,
       body:not(.playing) #controls,
       body:not(.playing) #dpad,
@@ -379,7 +396,9 @@
         <div id="hud-name"><span id="hud-name-text">Adventurer</span><span id="hud-level">Lv 1</span></div>
         <div class="bar hp"><div class="fill" id="hp-fill" style="width: 100%"></div><span id="hp-text">100/100</span></div>
         <div class="bar xp"><div class="fill" id="xp-fill" style="width: 0%"></div><span id="xp-text">0/100 XP</span></div>
+        <div id="hud-warn" hidden>⚠️ Hungry!</div>
       </div>
+      <div id="toast" hidden></div>
     </div>
     <div id="controls">
       <div id="tick-readout">HOLLOWVALE · tile (32, 32)</div>
@@ -458,7 +477,9 @@
           <div class="npc-need"><span>Thirst</span><span class="mini-bar"><span class="fill thirst-fill" id="eve-thirst-fill" style="width: 100%"></span></span></div>
           <div class="npc-need"><span>Energy</span><span class="mini-bar"><span class="fill energy-fill" id="eve-energy-fill" style="width: 100%"></span></span></div>
           <div class="npc-needs-text" id="eve-needs-text">Content.</div>
+          <div class="npc-needs-text" id="eve-food-text">Food: none.</div>
         </div>
+        <button id="eve-give-item">Give an item 🎁</button>
         <button id="eve-berry" hidden>Give a berry 🫐</button>
         <button id="eve-give" hidden>Give the golden apple 🍎</button>
         <button id="eve-night" hidden>Spend the night together 💕</button>
@@ -484,9 +505,11 @@
           <div class="npc-need"><span>Thirst</span><span class="mini-bar"><span class="fill thirst-fill" id="kid-thirst-fill" style="width: 100%"></span></span></div>
           <div class="npc-need"><span>Energy</span><span class="mini-bar"><span class="fill energy-fill" id="kid-energy-fill" style="width: 100%"></span></span></div>
           <div class="npc-needs-text" id="kid-needs-text">Content.</div>
+          <div class="npc-needs-text" id="kid-food-text">Food: none.</div>
           <div class="npc-needs-text" id="kid-growth-text">Growth: Child — 0% to Teen.</div>
           <div class="npc-needs-text" id="kid-partner-text" hidden></div>
         </div>
+        <button id="kid-give-item">Give an item 🎁</button>
         <button id="kid-berry" hidden>Give a berry 🫐</button>
         <div class="npc-needs-text" id="kid-work-text">No work assigned.</div>
         <button id="kid-work-wood">Assign work: Chop wood 🪓</button>
@@ -509,6 +532,13 @@
         <div class="tab-note">Your bag — tap Store to put a stack in the chest.</div>
         <div id="chest-bag"></div>
         <button id="chest-close">Close</button>
+      </div>
+      <div id="give-panel" class="panel" hidden>
+        <div class="eve-head"><h1 id="give-title">Give to Eve</h1></div>
+        <div class="eve-text" id="give-note">Pick something from your bag or a hand, then confirm.</div>
+        <div class="npc-needs-text" id="give-hands-text"></div>
+        <div id="give-bag"></div>
+        <div class="bag-action"><span id="give-selected-text">Nothing selected.</span><button id="give-confirm" disabled>Give 🎁</button><button id="give-cancel">Cancel</button></div>
       </div>
     </div>
     <div id="dpad">
