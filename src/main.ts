@@ -7,7 +7,7 @@ import { TickClock } from './tick';
 import { World, TILE, CHUNK_TILES, SPAWN } from './world';
 import { Input, type Dir } from './input';
 import { loadTiles, loadPlayerSprites, playerSprites, loadEveSprites, eveSprites, loadAnimalSprites, animalSprite, tileImages, ITEM_ICON_SRC } from './assets';
-import { ANIMAL_DEFS, ANIMAL_START, ANIMAL_CAP, ANIMAL_RESPAWN_EVERY, cheb, type AnimalKind } from './animals';
+import { ANIMAL_DEFS, ANIMAL_START, ANIMAL_CAP, ANIMAL_RESPAWN_EVERY, ANIMAL_MIN_SEPARATION, cheb, type AnimalKind } from './animals';
 import { windSwayAt } from './world';
 import { BUILDINGS, BUILDING_OBJECTS, blueprintId, isBlueprintId, buildingForBlueprint, buildingById } from './buildings';
 
@@ -265,8 +265,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 106;
-const RECENT_UPDATE = 'The valley has wind now, like the Nostra video. Grass tufts and flowers sway in a shared wind that gusts and rolls across the field in waves, and the trees sway with it. Walk through the grass and it parts around you — pressed down in front of your steps, then springing back and settling like a spring behind you. (That video shows wind on grass and trees, not gas — there is no gas or smoke effect in it.)';
+const HOLLOWVALE_VERSION = 107;
+const RECENT_UPDATE = 'Animals are rarer, slower and spread out now — one of each kind in the whole valley, never in a clump, wandering at a slow amble instead of darting around. And an empty hand is a fist: tap L or R with nothing in it and you punch the nearest animal (a chicken takes two punches, then it dies and drops its meat, which you can pick up and eat).';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -3413,15 +3413,18 @@ class Game {
   }
 
   /** A pathable grass tile near a centre (within maxDist), for an
-   * animal to spawn on. Tries random spots, then gives up. */
+   * animal to spawn on — and never close to another animal, so
+   * they stay spread out instead of spawning in a clump. Tries
+   * random spots, then gives up. */
   private findAnimalSpawnSpot(cx: number, cy: number, maxDist: number): { x: number; y: number } | null {
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 120; i++) {
       const x = cx + Math.floor(Math.random() * (maxDist * 2 + 1)) - maxDist;
       const y = cy + Math.floor(Math.random() * (maxDist * 2 + 1)) - maxDist;
       if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) continue;
       if (this.isBuildingTile(x, y)) continue;
       if (this.animalAt(x, y)) continue;
       if (cheb(x, y, this.tile.x, this.tile.y) <= 1) continue;
+      if (this.animals.some((a) => cheb(x, y, a.tile.x, a.tile.y) < ANIMAL_MIN_SEPARATION)) continue;
       return { x, y };
     }
     return null;
@@ -3512,13 +3515,13 @@ class Game {
       }
     }
     // The wild restocks: about one new animal every
-    // ANIMAL_RESPAWN_EVERY ticks, spawned out in the wild away
-    // from you, while the world is below the cap.
+    // ANIMAL_RESPAWN_EVERY ticks, wandering in from far away
+    // (never right next to you), while the world is below the cap.
     if (this.animals.length < ANIMAL_CAP && now % ANIMAL_RESPAWN_EVERY === 0) {
       const kinds: AnimalKind[] = ['chicken', 'frog', 'sparrow', 'slime', 'bat'];
       const kind = kinds[Math.floor(Math.random() * kinds.length)];
-      const spot = this.findAnimalSpawnSpot(this.tile.x, this.tile.y, 30);
-      if (spot) this.spawnAnimal(kind, spot.x, spot.y);
+      const spot = this.findAnimalSpawnSpot(this.tile.x, this.tile.y, 45);
+      if (spot && cheb(spot.x, spot.y, this.tile.x, this.tile.y) >= 15) this.spawnAnimal(kind, spot.x, spot.y);
     }
   }
 
@@ -3526,7 +3529,9 @@ class Game {
    * then move (or attack) once. */
   private stepAnimal(a: Animal, now: number): void {
     const def = ANIMAL_DEFS[a.kind];
-    if (now % def.stepEvery !== 0) return;
+    // Slow amble: one step every stepEvery ticks. The id staggers
+    // them, so they do not all step on the same tick in lockstep.
+    if ((now + a.id) % def.stepEvery !== 0) return;
     a.prevTile = { ...a.tile };
     // The nearest person to it: you, Eve, or a kid. Passive
     // animals flee from people; aggressive ones chase them.
@@ -3571,13 +3576,14 @@ class Game {
     }
     if (a.huntedBy !== null && a.huntedBy !== undefined) {
       // Being hunted by an NPC: flee from them too — but a
-      // hunted animal tires, so it only runs every other tick.
+      // hunted animal tires, so it only runs on every other step.
       // That is what lets a hunter on foot actually catch it.
       const hunter = a.huntedBy === 'eve' ? this.eve : this.kids[a.huntedBy];
       if (hunter) {
         const d = cheb(a.tile.x, a.tile.y, hunter.tile.x, hunter.tile.y);
         if (d <= 6) {
-          if (now % 2 === 0) {
+          const stepIndex = Math.floor((now + a.id) / def.stepEvery);
+          if (stepIndex % 2 === 0) {
             a.state = 'flee';
             this.animalStepAway(a, hunter.tile.x, hunter.tile.y);
           }
@@ -3586,16 +3592,19 @@ class Game {
       }
       a.huntedBy = null;
     }
-    // Wander: pick a spot nearby, stroll to it, linger, repeat.
+    // Wander: pick a spot a little way off, stroll to it at a
+    // slow amble, linger there a while, then pick another. It
+    // commits to the spot until it arrives (no jittering between
+    // directions), and it spends more time standing than walking.
     a.state = 'wander';
     if (now < a.wanderPauseUntil) return;
     if (!a.wanderTarget || (a.tile.x === a.wanderTarget.x && a.tile.y === a.wanderTarget.y)) {
-      if (Math.random() < 0.4) {
-        a.wanderPauseUntil = now + 2 + Math.floor(Math.random() * 4);
+      if (Math.random() < 0.55) {
+        a.wanderPauseUntil = now + 4 + Math.floor(Math.random() * 8);
         return;
       }
-      const dx = Math.floor(Math.random() * 9) - 4;
-      const dy = Math.floor(Math.random() * 9) - 4;
+      const dx = Math.floor(Math.random() * 11) - 5;
+      const dy = Math.floor(Math.random() * 11) - 5;
       a.wanderTarget = { x: a.tile.x + dx, y: a.tile.y + dy };
     }
     this.animalStepToward(a, a.wanderTarget.x, a.wanderTarget.y);
@@ -3692,6 +3701,22 @@ class Game {
     }
     if (a.hp <= 0) this.killAnimal(a, true);
     return true;
+  }
+
+  /** Punch the nearest animal within 2 tiles with a bare hand
+   * (2 damage). This is the empty-hand tap: tap L or R with
+   * nothing in it and you swing at the animal in front of you.
+   * A chicken takes two punches; it dies and drops its meat,
+   * which you can pick up and eat. Returns true when it hit. */
+  private punchAnimalNearPlayer(): boolean {
+    let prey: Animal | null = null;
+    let preyD = Infinity;
+    for (const a of this.animals) {
+      const d = cheb(this.tile.x, this.tile.y, a.tile.x, a.tile.y);
+      if (d <= 2 && d < preyD) { preyD = d; prey = a; }
+    }
+    if (!prey) return false;
+    return this.playerAttackAnimal(prey.tile.x, prey.tile.y);
   }
 
   /** An animal dies: its loot drops as piles on its tile, and it
@@ -6536,6 +6561,16 @@ class Game {
         downOnHand = false;
         const stack = this.hands[hand];
         if (!stack) {
+          // An empty hand is a fist. If an animal is within
+          // reach (2 tiles), tapping the hand punches it — a
+          // chicken takes two punches, then it dies and drops
+          // its meat, which you can pick up and eat. That is the
+          // tap you meant when something is close enough to hit.
+          if (this.punchAnimalNearPlayer()) {
+            this.selectedHand = hand;
+            this.renderHands();
+            return;
+          }
           // An empty hand still swings at the tree in front — you
           // do not need to be holding wood to chop a tree. Bare
           // hands work, the same as tapping the tree itself. But

@@ -61,7 +61,7 @@ function tileScreen(page, tx, ty) {
   await sleep(1500);
   const frogAfter = await page.evaluate((id) => window.__hv.animals().find((a) => a.id === id), frog.id);
   const frogDist = Math.max(Math.abs(frogAfter.x - 40), Math.abs(frogAfter.y - 40));
-  check('a frog flees when the player stands on it (it moved away)', frogDist >= 2, { before: { x: 40, y: 40 }, after: frogAfter });
+  check('a frog flees when the player stands on it (it moved away)', frogDist >= 1 && frogAfter.state === 'flee', { before: { x: 40, y: 40 }, after: frogAfter });
   // 4. A wolf chases the player and attacks. Find dry land near
   // home first (the wild has rivers — a wolf cannot reach a
   // player standing in water), then spawn the wolf 2 tiles away

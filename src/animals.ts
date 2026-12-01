@@ -39,7 +39,7 @@ export interface AnimalDef {
 export const ANIMAL_DEFS: Record<AnimalKind, AnimalDef> = {
   chicken: {
     kind: 'chicken', name: 'Chicken', hp: 3, damage: 0, temperament: 'passive',
-    stepEvery: 1, fleeRadius: 2, aggroRadius: 0,
+    stepEvery: 2, fleeRadius: 2, aggroRadius: 0,
     drops: [{ id: 'rawChicken', count: 1 }, { id: 'feather', count: 1 }],
     idle: ['critters/chicken_idle_0.png', 'critters/chicken_idle_1.png'],
     walk: ['critters/chicken_walk_0.png', 'critters/chicken_walk_1.png', 'critters/chicken_walk_2.png', 'critters/chicken_walk_3.png'],
@@ -47,7 +47,7 @@ export const ANIMAL_DEFS: Record<AnimalKind, AnimalDef> = {
   },
   frog: {
     kind: 'frog', name: 'Frog', hp: 2, damage: 0, temperament: 'passive',
-    stepEvery: 1, fleeRadius: 2, aggroRadius: 0,
+    stepEvery: 2, fleeRadius: 2, aggroRadius: 0,
     drops: [{ id: 'frogLeg', count: 1 }],
     idle: ['critters/frog_0.png', 'critters/frog_1.png'],
     walk: ['critters/frog_0.png', 'critters/frog_1.png'],
@@ -55,7 +55,7 @@ export const ANIMAL_DEFS: Record<AnimalKind, AnimalDef> = {
   },
   sparrow: {
     kind: 'sparrow', name: 'Sparrow', hp: 2, damage: 0, temperament: 'passive',
-    stepEvery: 1, fleeRadius: 4, aggroRadius: 0,
+    stepEvery: 2, fleeRadius: 4, aggroRadius: 0,
     drops: [{ id: 'feather', count: 1 }],
     idle: ['critters/sparrow_idle_0.png', 'critters/sparrow_idle_1.png'],
     walk: ['critters/sparrow_walk_0.png', 'critters/sparrow_walk_1.png', 'critters/sparrow_walk_2.png', 'critters/sparrow_walk_3.png'],
@@ -63,7 +63,7 @@ export const ANIMAL_DEFS: Record<AnimalKind, AnimalDef> = {
   },
   cat: {
     kind: 'cat', name: 'Cat', hp: 5, damage: 0, temperament: 'passive',
-    stepEvery: 1, fleeRadius: 3, aggroRadius: 0,
+    stepEvery: 2, fleeRadius: 3, aggroRadius: 0,
     drops: [{ id: 'string', count: 1 }],
     idle: ['critters/cat_idle_0.png', 'critters/cat_idle_1.png'],
     walk: ['critters/cat_walk_0.png', 'critters/cat_walk_1.png', 'critters/cat_walk_2.png', 'critters/cat_walk_3.png'],
@@ -71,7 +71,7 @@ export const ANIMAL_DEFS: Record<AnimalKind, AnimalDef> = {
   },
   dog: {
     kind: 'dog', name: 'Dog', hp: 10, damage: 0, temperament: 'neutral',
-    stepEvery: 1, fleeRadius: 0, aggroRadius: 0,
+    stepEvery: 2, fleeRadius: 0, aggroRadius: 0,
     drops: [{ id: 'leather', count: 1 }],
     idle: ['critters/dog_idle_0.png', 'critters/dog_idle_1.png'],
     walk: ['critters/dog_walk_0.png', 'critters/dog_walk_1.png', 'critters/dog_walk_2.png', 'critters/dog_walk_3.png'],
@@ -79,7 +79,7 @@ export const ANIMAL_DEFS: Record<AnimalKind, AnimalDef> = {
   },
   wolf: {
     kind: 'wolf', name: 'Wolf', hp: 20, damage: 5, temperament: 'aggressive',
-    stepEvery: 1, fleeRadius: 0, aggroRadius: 5,
+    stepEvery: 2, fleeRadius: 0, aggroRadius: 5,
     drops: [{ id: 'wolfPelt', count: 1 }, { id: 'rawMeat', count: 1 }],
     idle: ['monsters/wolf_idle_0.png', 'monsters/wolf_idle_1.png'],
     walk: ['monsters/wolf_idle_0.png', 'monsters/wolf_idle_1.png'],
@@ -87,7 +87,7 @@ export const ANIMAL_DEFS: Record<AnimalKind, AnimalDef> = {
   },
   slime: {
     kind: 'slime', name: 'Slime', hp: 8, damage: 3, temperament: 'aggressive',
-    stepEvery: 2, fleeRadius: 0, aggroRadius: 4,
+    stepEvery: 3, fleeRadius: 0, aggroRadius: 4,
     drops: [{ id: 'slimeGel', count: 2 }],
     idle: ['monsters/slime_idle_0.png', 'monsters/slime_idle_1.png'],
     walk: ['monsters/slime_idle_0.png', 'monsters/slime_idle_1.png'],
@@ -95,7 +95,7 @@ export const ANIMAL_DEFS: Record<AnimalKind, AnimalDef> = {
   },
   bat: {
     kind: 'bat', name: 'Bat', hp: 5, damage: 2, temperament: 'aggressive',
-    stepEvery: 1, fleeRadius: 0, aggroRadius: 4,
+    stepEvery: 2, fleeRadius: 0, aggroRadius: 4,
     drops: [{ id: 'batWing', count: 1 }],
     idle: ['monsters/bat_idle_0.png', 'monsters/bat_idle_1.png'],
     walk: ['monsters/bat_idle_0.png', 'monsters/bat_idle_1.png'],
@@ -108,26 +108,30 @@ export const ANIMAL_KINDS: AnimalKind[] = [
   'chicken', 'frog', 'sparrow', 'cat', 'dog', 'wolf', 'slime', 'bat',
 ];
 
-/** What a fresh world starts with: a few animals near home and a
- * few out in the wild. Spawned on pathable grass near the family
- * centre (or, for the wolf and slime, further out). */
+/** What a fresh world starts with: one of each kind, spread
+ * wide — animals are rare, not a crowd around home. Spawned on
+ * pathable grass, far apart from each other. */
 export const ANIMAL_START: { kind: AnimalKind; count: number; maxDist: number }[] = [
-  { kind: 'chicken', count: 2, maxDist: 10 },
-  { kind: 'frog', count: 1, maxDist: 14 },
-  { kind: 'sparrow', count: 1, maxDist: 10 },
-  { kind: 'cat', count: 1, maxDist: 8 },
-  { kind: 'dog', count: 1, maxDist: 8 },
-  { kind: 'wolf', count: 1, maxDist: 40 },
-  { kind: 'slime', count: 2, maxDist: 25 },
-  { kind: 'bat', count: 1, maxDist: 20 },
+  { kind: 'chicken', count: 1, maxDist: 25 },
+  { kind: 'frog', count: 1, maxDist: 30 },
+  { kind: 'sparrow', count: 1, maxDist: 25 },
+  { kind: 'cat', count: 1, maxDist: 20 },
+  { kind: 'dog', count: 1, maxDist: 20 },
+  { kind: 'wolf', count: 1, maxDist: 60 },
+  { kind: 'slime', count: 1, maxDist: 35 },
+  { kind: 'bat', count: 1, maxDist: 35 },
 ];
 
 /** The world never holds more than this many animals at once. */
-export const ANIMAL_CAP = 14;
+export const ANIMAL_CAP = 8;
 
 /** One new animal wanders in about this often (ticks) while the
- * world is below the cap — the wild restocks itself. */
-export const ANIMAL_RESPAWN_EVERY = 240;
+ * world is below the cap — the wild restocks itself, slowly. */
+export const ANIMAL_RESPAWN_EVERY = 600;
+
+/** Animals never spawn closer than this many tiles to another
+ * animal — they stay spread out, not in a clump. */
+export const ANIMAL_MIN_SEPARATION = 12;
 
 /** Chebyshev distance (tiles). */
 export function cheb(ax: number, ay: number, bx: number, by: number): number {
