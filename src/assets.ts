@@ -228,6 +228,7 @@ export const ITEM_ICON_SRC: Record<string, string> = {
   feather: `${BASE}icons-50/16px/herb-leaf.png`,
   string: `${BASE}mine/rope_coil.png`,
   leather: `${BASE}icons-50/16px/armor-leather.png`,
+  backpack: `${BASE}icons-50/16px/armor-leather.png`,
   wolfPelt: `${BASE}icons/wolf_pelt.png`,
   slimeGel: `${BASE}icons/slime_gel.png`,
   batWing: `${BASE}icons/bat_wing.png`,

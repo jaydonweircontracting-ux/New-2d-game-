@@ -91,6 +91,7 @@ const ITEM_DEFS: Record<string, { name: string; weight: number; hunger?: number 
   feather: { name: 'Feather', weight: 0.1 },
   string: { name: 'String', weight: 0.1 },
   leather: { name: 'Leather', weight: 0.5 },
+  backpack: { name: 'Backpack', weight: 1 },
   wolfPelt: { name: 'Wolf Pelt', weight: 1 },
   slimeGel: { name: 'Slime Gel', weight: 0.3 },
   batWing: { name: 'Bat Wing', weight: 0.2 },
@@ -146,6 +147,61 @@ const RECIPES: { id: string; name: string; needs: { id: string; count: number }[
   { id: 'woodBowl', name: 'Wooden Bowl', needs: [{ id: 'wood', count: 1 }], makes: { id: 'woodBowl', count: 1 } },
   { id: 'mushroomSoup', name: 'Mushroom Soup', needs: [{ id: 'mushroom', count: 1 }, { id: 'woodBowl', count: 1 }], makes: { id: 'mushroomSoup', count: 1 } },
   { id: 'waterWell', name: 'Well', needs: [{ id: 'stone', count: 10 }, { id: 'wood', count: 5 }], makes: { id: 'waterWell', count: 1 } },
+  // A backpack lightens your load: everything else you carry
+  // weighs half while you have one. 2 leather (from dogs) + 4
+  // string (from cats), made at a crafting table.
+  { id: 'backpack', name: 'Backpack', needs: [{ id: 'leather', count: 2 }, { id: 'string', count: 4 }], makes: { id: 'backpack', count: 1 } },
+];
+
+/** A shop good: what the traveling trader buys and sells. Buy
+ * costs more than sell pays, so there is no free gold. */
+interface ShopGood {
+  id: string;
+  buy: number;
+  sell: number;
+}
+const SHOP_CATALOG: ShopGood[] = [
+  { id: 'wheatSeed', buy: 2, sell: 1 },
+  { id: 'grassSeed', buy: 2, sell: 1 },
+  { id: 'bread', buy: 6, sell: 3 },
+  { id: 'woodBowl', buy: 3, sell: 1 },
+  { id: 'waterBottle', buy: 4, sell: 2 },
+  { id: 'wood', buy: 3, sell: 1 },
+  { id: 'stone', buy: 3, sell: 1 },
+  { id: 'wheat', buy: 4, sell: 2 },
+  { id: 'berry', buy: 2, sell: 1 },
+  { id: 'feather', buy: 0, sell: 2 },
+  { id: 'string', buy: 0, sell: 2 },
+  { id: 'leather', buy: 0, sell: 5 },
+  { id: 'wolfPelt', buy: 0, sell: 8 },
+  { id: 'slimeGel', buy: 0, sell: 4 },
+  { id: 'batWing', buy: 0, sell: 4 },
+  { id: 'rawChicken', buy: 0, sell: 3 },
+  { id: 'rawMeat', buy: 0, sell: 4 },
+  { id: 'frogLeg', buy: 0, sell: 2 },
+];
+/** A quest: something Eve asks you to do. Gather quests want you
+ * to hold the items (she takes them when you turn it in); hunt
+ * quests count your kills of that animal; build quests count the
+ * buildings of that kind you have placed. */
+type QuestKind = 'gather' | 'hunt' | 'build';
+interface QuestDef {
+  id: string;
+  title: string;
+  desc: string;
+  kind: QuestKind;
+  target: string;
+  need: number;
+  rewardXp: number;
+  rewardItem?: { id: string; count: number };
+}
+const QUEST_DEFS: QuestDef[] = [
+  { id: 'first-wood', title: 'First Wood', desc: 'Bring Eve 10 wood so she can build a fire.', kind: 'gather', target: 'wood', need: 10, rewardXp: 20 },
+  { id: 'stone-hearth', title: 'Stone for the Hearth', desc: 'Bring Eve 5 stone for a hearth.', kind: 'gather', target: 'stone', need: 5, rewardXp: 20, rewardItem: { id: 'bread', count: 1 } },
+  { id: 'berry-picking', title: 'Berry Picking', desc: 'Bring Eve 5 berries for the pot.', kind: 'gather', target: 'berry', need: 5, rewardXp: 15 },
+  { id: 'wolf-hunt', title: 'Wolf Hunt', desc: 'Slay 1 wolf that prowls near home.', kind: 'hunt', target: 'wolf', need: 1, rewardXp: 30, rewardItem: { id: 'leather', count: 1 } },
+  { id: 'build-cottage', title: 'Build a Cottage', desc: 'Place a cottage near home so the family has a roof.', kind: 'build', target: 'cottage', need: 1, rewardXp: 40 },
+  { id: 'full-pantry', title: 'A Full Pantry', desc: 'Bring Eve 10 wheat for bread.', kind: 'gather', target: 'wheat', need: 10, rewardXp: 30, rewardItem: { id: 'bread', count: 1 } },
 ];
 
 // Building blueprints: crafting one gives the blueprint item,
@@ -187,6 +243,8 @@ interface SaveData {
     facing: Dir;
     level: number;
     xp: number;
+    kills?: number;
+    gold?: number;
     hp: number;
     maxHp: number;
     stats: Stats;
@@ -216,17 +274,21 @@ interface SaveData {
   placedWalls: [number, number][];
   placedBuildings: { id: string; x: number; y: number }[];
   groundItems: { id: string; name: string; count: number; x: number; y: number }[];
+  bones: { x: number; y: number; name: string; day: number }[];
   dirtPatches: { x: number; y: number; crop: { plantedTick: number } | null }[];
   placedWells: [number, number][];
   pickedMushrooms: string[];
   cutTufts: string[];
   boulders: [string, number][];
-  kids: { name: string; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; partner?: string | null; mother?: string | null; gen?: number; settlement?: string | null }[];
+  kids: { name: string; lastName?: string | null; gender: 'male' | 'female'; tile: { x: number; y: number }; bornTick: number; hunger: number; thirst: number; energy: number; work: 'wood' | 'berries' | 'stone' | null; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; partner?: string | null; mother?: string | null; gen?: number; settlement?: string | null }[];
   settlements?: { id: string; name: string; x: number; y: number; foundedTick: number; population?: number; kind?: string }[];
   homeSettlement?: { id: string; name: string; x: number; y: number; foundedTick: number; population?: number; kind?: string } | null;
   roads?: string[];
   animals?: { kind: string; x: number; y: number; hp: number }[];
   seenAnimalKinds?: string[];
+  activeQuest?: { id: string } | null;
+  completedQuests?: string[];
+  huntKills?: Record<string, number>;
 }
 
 /** The build shown in the menu (top right), and the one-line note
@@ -265,8 +327,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 109;
-const RECENT_UPDATE = 'The crafting menu now shows just the recipe cost — "Wood 4" — always the same, never your current count and never red. The Craft button is disabled when you cannot afford it.';
+const HOLLOWVALE_VERSION = 110;
+const RECENT_UPDATE = 'Everything lands at once: Eve and the kids sleep at night (with a bed they walk to it, without one they sleep where they stand, Zzz... until morning). Every baby and kid has a first and last name — Eve’s babies each start a different lineage, grandchildren take their father’s surname. People die of old age (130–160 days) and leave bones and their dropped bag behind; if you die, a game-over screen shows your last run with Respawn or Main Menu. NPCs now build cottages and grow towns. A backpack (2 leather + 4 string) halves everything you carry. Quests from Eve, a shop with gold, and fast travel from the world map. Plus autosave, hunger/thirst/stamina bars, and a first-time hint.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -367,6 +429,10 @@ const TRADE_EVERY_TICKS = 1440;
 
 interface Kid {
   name: string;
+  /** The surname — the family line. Eve's babies each get one no
+   * living kid already has (a different lineage each); a
+   * grandchild inherits their father's. Saved. */
+  lastName?: string | null;
   /** 'male' or 'female' — picked at random when the baby is born. */
   gender: 'male' | 'female';
   tile: { x: number; y: number };
@@ -384,7 +450,7 @@ interface Kid {
   hunger: number;
   thirst: number;
   energy: number;
-  seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null;
+  seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | 'sleep' | null;
   /** Assigned work ('wood' = chop trees, 'berries' = gather
    * berries, 'stone' = mine boulders, null = no work, just
    * wandering). workTarget is the resource tile they are heading
@@ -424,6 +490,10 @@ interface Kid {
    * BABY_STARVE_TICKS the baby dies. Not saved — a reload gives
    * them a fresh chance. */
   starveTicks?: number;
+  /** Asleep for the night (20:00-05:00): they stop moving and
+   * show Zzz... until morning. Set by wanderNpc, never saved —
+   * a reload re-derives it from the clock. */
+  sleeping?: boolean;
   /** The top edge of the figure as last drawn (for the idle-still
    * probe) — transient, never saved. */
   lastDrawTop?: number;
@@ -518,6 +588,13 @@ const PLAYER_NEED_LOW = 25;
  * 3600 ticks (60 game hours) from the first cry to death. Lots
  * of time. */
 const BABY_STARVE_TICKS = 600;
+/** One in-game day is 1440 ticks (1 tick = 1 game minute). */
+const TICKS_PER_DAY = 1440;
+/** Old age: a kid can die from 130 days old, and always dies by
+ * 160 days — that is the maximum lifespan. Each day past 130 the
+ * chance grows, so most live well past 130 but none reach 161. */
+const NPC_OLD_AGE_MIN_DAYS = 130;
+const NPC_OLD_AGE_MAX_DAYS = 160;
 const NPC_SEEK_RADIUS = 20;
 
 /** How far from the family's home an NPC will go for work or a
@@ -537,6 +614,10 @@ const NPC_DEPOSIT_AT = 6;
 
 const KID_BOY_NAMES = ['Rowan', 'Ash', 'Briar', 'Juniper', 'Sage', 'Finn', 'Leo', 'Milo', 'Theo', 'Ezra'];
 const KID_GIRL_NAMES = ['Willow', 'Fern', 'Wren', 'Ivy', 'Luna', 'Maya', 'Nora', 'Ruby', 'Hazel', 'Poppy'];
+/** Surnames for the valley's families. Each of Eve's babies gets
+ * one no living kid already has, so every child founds a
+ * different lineage; a grandchild inherits their father's. */
+const KID_LAST_NAMES = ['Thornfield', 'Willowbrook', 'Hazelwood', 'Fernwood', 'Oakley', 'Birchwood', 'Meadowlark', 'Brookfield', 'Holloway', 'Thistledown', 'Wrenfield', 'Sagewood', 'Bramblewood', 'Stonebridge', 'Copperfield', 'Ashford', 'Rowanwood', 'Ivybrook', 'Mosswood', 'Barrowfield'];
 
 /** Favor is rated 1-10. */
 const NPC_FAVOR_MAX = 10;
@@ -583,6 +664,24 @@ class Game {
   private maxHp = 100;
   private xp = 0;
   private level = 1;
+  /** Animals you have slain — shown on the game-over screen as
+   * part of your last run. */
+  private kills = 0;
+  /** Gold: earned by selling to the traveling trader, spent in
+   * the shop. Shown in the HUD. */
+  private gold = 0;
+  /** Kills by animal kind, for hunt quests. */
+  private huntKills: Record<string, number> = {};
+  /** Your current quest (from Eve), or null when you have none. */
+  private activeQuest: { id: string } | null = null;
+  /** Quest ids you have finished. */
+  private completedQuests: string[] = [];
+  /** True while the game-over screen is up: the world is frozen
+   * (timeScale 0) until you respawn or go to the main menu. */
+  private dead = false;
+  /** Your last run, recorded when you die — shown on the
+   * game-over screen. */
+  private lastRun: { days: number; level: number; xp: number; kills: number; kids: number; cause: string } | null = null;
 
   /** Character stats — assigned in the creator from 15 points, all
    * starting at 0. No system reads them yet; shown as-is. */
@@ -636,6 +735,35 @@ class Game {
     if (h >= 20 || h < 5) return 1;
     if (h < 6) return (6 - h); // 05:00-06:00 dawn: 1 -> 0
     return (h - 18) / 2; // 18:00-20:00 dusk: 0 -> 1
+  }
+
+  /** True in the deep night (20:00-05:00) — when Eve and the kids
+   * sleep. Waiting is the player's sleep: it fast-forwards time,
+   * so the player sleeps through the night the same way. */
+  get isNight(): boolean {
+    return this.darkness >= 1;
+  }
+
+  /** The nearest placed bed to (x, y), or null when no bed exists. */
+  private nearestBed(x: number, y: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestD = Infinity;
+    for (const b of this.placedBeds) {
+      const d = Math.max(Math.abs(b.x - x), Math.abs(b.y - y));
+      if (d < bestD) { bestD = d; best = { ...b }; }
+    }
+    return best;
+  }
+
+  /** A walkable tile beside a bed (beds block, so nobody stands on
+   * one) — where an NPC stands to sleep in it. Null when every
+   * side is blocked. */
+  private bedSideTile(bed: { x: number; y: number }, self: 'eve' | 'kid', npc?: { tile: Vec }): { x: number; y: number } | null {
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+      const x = bed.x + dx, y = bed.y + dy;
+      if (this.isWalkableForNpc(x, y, self, npc)) return { x, y };
+    }
+    return null;
   }
 
   /** The sun's shadow right now: the direction shadows point, the
@@ -831,6 +959,10 @@ class Game {
    * else dropped in the world. Each is a pile on one tile; walking
    * onto it (or tapping it) picks it up. They save with the game. */
   private groundItems: { id: string; name: string; count: number; x: number; y: number }[] = [];
+  /** Bones — where someone died. A small bone pile stays on the
+   * ground where they fell, a marker of who was there. They save
+   * with the game. */
+  private bones: { x: number; y: number; name: string; day: number }[] = [];
   /** Tilled dirt patches: grass a hoe turned into lumpy brown soil.
    * A patch can hold one wheat crop, planted from a wheat seed; the
    * wheat grows over 2 days and turns yellow when it is ripe. They
@@ -958,7 +1090,7 @@ class Game {
   /** The top edge of Eve's figure as last drawn (for the
    * idle-still probe) — transient, never saved. */
   private eveLastDrawTop = 0;
-  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; thoughtUntil: number; thoughtText: string; thoughtWarn: boolean; warnedHunger: boolean; warnedThirst: boolean } = {
+  private eve: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; favor: number; waveUntil: number; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | 'sleep' | null; walkFrame: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; bottle?: 'empty' | 'full' | null; thoughtUntil: number; thoughtText: string; thoughtWarn: boolean; warnedHunger: boolean; warnedThirst: boolean; sleeping?: boolean } = {
     tile: { x: 33, y: 32 }, prevTile: { x: 33, y: 32 }, lastRenderTile: { x: 33, y: 32 },
     facing: { x: 0, y: 1 }, favor: 5, waveUntil: 0, wanderTarget: null, wanderPauseUntil: 0,
     hunger: 100, thirst: 100, energy: 100, seekKind: null, walkFrame: 0, work: null, workTarget: null, carried: [], tool: null,
@@ -982,8 +1114,8 @@ class Game {
     { name: 'Fishing', level: 1, xp: 0 },
     { name: 'Cooking', level: 1, xp: 0 },
   ];
-  /** Which menu tab is open (bag / equipment / skills / stats / body / logbook / crafting / options). */
-  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' | 'crafting' | 'options' = 'bag';
+  /** Which menu tab is open (bag / equipment / skills / stats / body / logbook / crafting / shop / options). */
+  private menuTab: 'bag' | 'equipment' | 'skills' | 'stats' | 'body' | 'logbook' | 'crafting' | 'shop' | 'options' = 'bag';
   /** People you have met (shown in the logbook). Empty for now — no
    * NPCs exist yet; the first will be Eve, added separately. */
   private npcs: Npc[] = [];
@@ -1010,10 +1142,59 @@ class Game {
     this.updateHud();
   }
 
-  /** Take damage (future combat). Clamped at 0. */
+  /** Take damage. Clamped at 0 — at 0 HP the game is over. */
   private damage(n: number): void {
+    if (this.dead) return;
     this.hp = Math.max(0, this.hp - n);
     this.updateHud();
+    if (this.hp <= 0) this.gameOver('Slain by a wild animal');
+  }
+
+  /** You died. The world freezes and the game-over screen shows
+   * your last run — days survived, level, XP, kills, children —
+   * with Respawn or Main Menu. */
+  private gameOver(cause: string): void {
+    this.dead = true;
+    this.timeScale = 0;
+    this.lastRun = { days: this.day, level: this.level, xp: this.xp, kills: this.kills, kids: this.kids.length, cause };
+    this.save();
+    const el = document.getElementById('gameover-stats');
+    if (el) {
+      el.innerHTML = `<div>Days survived: <b>${this.lastRun.days}</b></div>`
+        + `<div>Level: <b>${this.lastRun.level}</b> &nbsp;·&nbsp; XP: <b>${this.lastRun.xp}</b></div>`
+        + `<div>Animals slain: <b>${this.lastRun.kills}</b></div>`
+        + `<div>Children: <b>${this.lastRun.kids}</b></div>`
+        + `<div>Season: <b>${this.season}</b></div>`;
+    }
+    const causeEl = document.getElementById('gameover-cause');
+    if (causeEl) causeEl.textContent = cause;
+    document.getElementById('game-over')?.removeAttribute('hidden');
+    this.updateHud();
+  }
+
+  /** Respawn: back on your feet at home, full health, the world
+   * exactly as you left it — the run continues. */
+  private respawn(): void {
+    this.hp = this.maxHp;
+    this.hunger = Math.max(this.hunger, 50);
+    this.thirst = Math.max(this.thirst, 50);
+    const home = this.familyCenter();
+    const spot = this.findFreeTileNear(home) ?? { ...home };
+    this.tile = { ...spot };
+    this.prevTile = { ...spot };
+    this.lastRenderTile = { ...spot };
+    this.dead = false;
+    this.timeScale = 1;
+    document.getElementById('game-over')?.setAttribute('hidden', '');
+    this.showToast('You wake up at home, alive.', false);
+    this.updateHud();
+  }
+
+  /** Back to the main menu: the game is saved, then the page
+   * reloads cleanly to the start menu (Continue resumes it). */
+  private goToMainMenu(): void {
+    this.save();
+    window.location.reload();
   }
 
   /** Add n of an item to the bag (stacking by id). */
@@ -1770,23 +1951,45 @@ class Game {
     return this.clock.tick - kid.bornTick < BABY_AGE_TICKS;
   }
 
-  /** The father's last name, if his name has one (the part after
-   * the last space). A child keeps it as their surname; if the
-   * father has no last name, the child goes by first name only. */
-  private fatherLastName(): string | null {
-    const parts = this.name.trim().split(/\s+/).filter(Boolean);
-    return parts.length > 1 ? parts[parts.length - 1] : null;
+  /** A first name for a baby of this gender, one no living kid
+   * already has — every child gets a different first name. Falls
+   * back to any name when the list is exhausted. */
+  private randomFirstName(gender: 'male' | 'female'): string {
+    const list = gender === 'male' ? KID_BOY_NAMES : KID_GIRL_NAMES;
+    const used = new Set(this.kids.map((k) => k.name.split(' ')[0]));
+    const free = list.filter((n) => !used.has(n));
+    const pool = free.length > 0 ? free : list;
+    return pool[Math.floor(Math.random() * pool.length)];
   }
 
-  /** A random baby name: a boy or girl name at random, plus the
-   * father's last name if he has one. Returns the name and the
-   * gender it was picked from. */
-  private randomKidName(): { name: string; gender: 'male' | 'female' } {
+  /** A surname no living kid already has — so each of Eve's babies
+   * founds a different lineage. Falls back to any when the list
+   * is exhausted. */
+  private randomLastName(): string {
+    const used = new Set(this.kids.map((k) => k.lastName).filter(Boolean));
+    const free = KID_LAST_NAMES.filter((n) => !used.has(n));
+    const pool = free.length > 0 ? free : KID_LAST_NAMES;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  /** A random baby name: a first name no living kid has, plus a
+   * surname. A grandchild inherits their father's last name
+   * (pass it in); Eve's babies get a fresh one no living kid has,
+   * so every child founds a different lineage. The full name is
+   * "First Last". */
+  private randomKidName(fatherLastName?: string | null): { name: string; lastName: string; gender: 'male' | 'female' } {
     const gender: 'male' | 'female' = Math.random() < 0.5 ? 'male' : 'female';
-    const list = gender === 'male' ? KID_BOY_NAMES : KID_GIRL_NAMES;
-    const first = list[Math.floor(Math.random() * list.length)];
-    const last = this.fatherLastName();
-    return { name: last ? `${first} ${last}` : first, gender };
+    const first = this.randomFirstName(gender);
+    const last = fatherLastName ?? this.randomLastName();
+    return { name: `${first} ${last}`, lastName: last, gender };
+  }
+
+  /** Find a kid by name — the full "First Last", or just the first
+   * name (old saves stored first names in partner and mother).
+   * Matching by first name keeps old couples and mothers linked
+   * after the surname migration. */
+  private kidByName(name: string): Kid | undefined {
+    return this.kids.find((k) => k.name === name || k.name.split(' ')[0] === name);
   }
 
   /** A free tile near a spot (not water, tree, boulder, bed, Eve,
@@ -1822,9 +2025,11 @@ class Game {
     if (this.placedBeds.length === 0) return false;
     const tile = this.findFreeTileNear(this.eve.tile);
     if (!tile) return false;
-    const { name, gender } = this.randomKidName();
+    // A fresh surname no living kid has — every one of Eve's
+    // babies founds a different lineage.
+    const { name, lastName, gender } = this.randomKidName();
     const kid: Kid = {
-      name, gender, tile, bornTick: this.clock.tick,
+      name, lastName, gender, tile, bornTick: this.clock.tick,
       prevTile: { ...tile }, lastRenderTile: { ...tile },
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
@@ -1870,7 +2075,8 @@ class Game {
   private cryingBabiesFor(npc: object, self: 'eve' | 'kid'): Kid[] {
     const name = self === 'eve' ? 'Eve' : (npc as Kid).name;
     if (!name) return [];
-    return this.kids.filter((k) => k.mother === name && this.kidStage(k) === 'Child' && k.hunger < BABY_CRY_HUNGER);
+    const first = name.split(' ')[0];
+    return this.kids.filter((k) => (k.mother === name || k.mother === first) && this.kidStage(k) === 'Child' && k.hunger < BABY_CRY_HUNGER);
   }
 
   /** A baby dies of hunger: removed from the family, and the loss
@@ -1878,15 +2084,56 @@ class Game {
    * hunger has sat at 0 for BABY_STARVE_TICKS — the mother had
    * 35 game hours from the first cry, so this is a real failure
    * to feed, not a surprise. */
-  private killBaby(kid: Kid): void {
+  /** A kid dies — of old age, or a starving baby. They are gone:
+   * their bones stay where they fell, and what they carried drops
+   * on the ground for anyone to pick up. The loss is remembered
+   * in the logbook. */
+  private killNpc(kid: Kid, cause: 'old age' | 'hunger'): void {
     this.kids = this.kids.filter((k) => k !== kid);
     this.npcs = this.npcs.filter((n) => n.name !== kid.name);
     if (this.activeKid === kid) this.activeKid = this.kids[0] ?? null;
+    const ageDays = Math.floor((this.clock.tick - kid.bornTick) / TICKS_PER_DAY);
+    // Bones where they fell.
+    const spot = this.findFreeTileNear(kid.tile) ?? { ...kid.tile };
+    this.bones.push({ x: spot.x, y: spot.y, name: kid.name, day: this.day });
+    // What they carried — and the tool they held — drops on the
+    // ground, one pile per stack, for anyone to pick up.
+    for (const s of kid.carried) {
+      this.dropGroundItem(s.id, s.name, s.count, spot.x, spot.y);
+    }
+    if (kid.tool) this.dropGroundItem(kid.tool, ITEM_DEFS[kid.tool]?.name ?? kid.tool, 1, spot.x, spot.y);
+    if (kid.bottle) this.dropGroundItem(kid.bottle === 'full' ? 'waterBottleFull' : 'waterBottle', kid.bottle === 'full' ? 'Water Bottle (Full)' : 'Water Bottle', 1, spot.x, spot.y);
     this.npcs.push({
-      id: `dead-${kid.name}-${this.clock.tick}`, name: kid.name, title: 'Died young',
-      detail: `${kid.name} died of hunger as a baby.`, favor: 0, met: true,
+      id: `dead-${kid.name}-${this.clock.tick}`, name: kid.name,
+      title: cause === 'old age' ? 'Died of old age' : 'Died young',
+      detail: cause === 'old age'
+        ? `${kid.name} died of old age on day ${this.day}, at ${ageDays} days old.`
+        : `${kid.name} died of hunger as a baby.`,
+      favor: 0, met: true,
     });
+    this.showToast(`${kid.name} died of ${cause}.`, true);
     this.renderMenuTab();
+  }
+
+  /** A baby dies of hunger: removed from the family, and the loss
+   * is remembered in the logbook. Only happens when a baby's
+   * hunger has sat at 0 for BABY_STARVE_TICKS — the mother had
+   * plenty of time to feed them. */
+  private killBaby(kid: Kid): void {
+    this.killNpc(kid, 'hunger');
+  }
+
+  /** Old age: once a day, every kid old enough rolls to die. From
+   * 130 days old the chance grows each day, so most live well
+   * past 130 — but at 160 days it is certain, the maximum. */
+  private tickOldAge(): void {
+    if (this.clock.tick <= 0 || this.clock.tick % TICKS_PER_DAY !== 0) return;
+    for (const kid of [...this.kids]) {
+      const ageDays = (this.clock.tick - kid.bornTick) / TICKS_PER_DAY;
+      if (ageDays < NPC_OLD_AGE_MIN_DAYS) continue;
+      const chance = Math.min(1, (ageDays - (NPC_OLD_AGE_MIN_DAYS - 1)) / (NPC_OLD_AGE_MAX_DAYS - NPC_OLD_AGE_MIN_DAYS + 1));
+      if (Math.random() < chance) this.killNpc(kid, 'old age');
+    }
   }
 
   /** Grown kids pair up: two adults of opposite genders, neither
@@ -1918,16 +2165,18 @@ class Game {
     const couples: { father: Kid; mother: Kid }[] = [];
     for (const father of this.kids) {
       if (father.gender !== 'male' || this.kidStage(father) !== 'Adult' || !father.partner) continue;
-      const mother = this.kids.find((k) => k.name === father.partner && k.gender === 'female' && this.kidStage(k) === 'Adult' && k.partner === father.name);
-      if (mother) couples.push({ father, mother });
+      const mother = this.kidByName(father.partner);
+      if (mother && mother.gender === 'female' && this.kidStage(mother) === 'Adult' && (mother.partner === father.name || mother.partner === father.name.split(' ')[0])) couples.push({ father, mother });
     }
     if (couples.length === 0) return;
     const { father, mother } = couples[Math.floor(Math.random() * couples.length)];
     const tile = this.findFreeTileNear(father.tile);
     if (!tile) return;
-    const { name, gender } = this.randomKidName();
+    // A grandchild inherits their father's last name — the
+    // lineage carries on down the father's line.
+    const { name, lastName, gender } = this.randomKidName(father.lastName);
     const kid: Kid = {
-      name, gender, tile, bornTick: this.clock.tick,
+      name, lastName, gender, tile, bornTick: this.clock.tick,
       prevTile: { ...tile }, lastRenderTile: { ...tile },
       facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
       hunger: 100, thirst: 100, energy: 100, seekKind: null,
@@ -2040,7 +2289,7 @@ class Game {
       if (adults.length >= 4) {
         for (const father of adults) {
           if (father.gender !== 'male' || (father.gen ?? 1) < 2 || !father.partner) continue;
-          const mother = adults.find((k) => k.name === father.partner && k.gender === 'female' && k.partner === father.name && (k.gen ?? 1) >= 2);
+          const mother = adults.find((k) => (k.name === father.partner || k.name.split(' ')[0] === father.partner) && k.gender === 'female' && (k.partner === father.name || k.partner === father.name.split(' ')[0]) && (k.gen ?? 1) >= 2);
           if (!mother) continue;
           // No crying-age babies: a mother who leaves cannot feed
           // a baby she left behind.
@@ -2073,23 +2322,33 @@ class Game {
       }
     }
     // Settlers build: a settler carrying enough wood and stone
-    // puts up another house near their settlement centre.
-    for (const s of this.settlements) {
-      const buildings = this.placedBuildings.filter((b) => Math.max(Math.abs(b.x - s.x), Math.abs(b.y - s.y)) <= NPC_HOME_RADIUS).length;
-      if (buildings >= 3) continue;
-      const builder = this.kids.find((k) => k.settlement === s.id && !k.journey
-        && (k.carried.find((c) => c.id === 'wood')?.count ?? 0) >= 20
-        && (k.carried.find((c) => c.id === 'stone')?.count ?? 0) >= 5);
+    // puts up another house near their settlement centre — so
+    // towns grow house by house, built by the people who live
+    // there, not just by skipping years. A cottage costs 5 wood
+    // + 2 stone (14 weight, so a worker can actually carry it),
+    // and a settlement stops at its tier's house count (hamlet 3,
+    // village 7, town 13, city 20). Home grows too: a grown kid
+    // living at home with no settlement of their own builds there.
+    for (const s of this.allSettlements()) {
+      const want = settlementHousesFor(s.kind as SettlementKind);
+      const buildings = this.placedBuildings.filter((b) => b.id === 'cottage' && Math.max(Math.abs(b.x - s.x), Math.abs(b.y - s.y)) <= NPC_HOME_RADIUS).length;
+      if (buildings >= want) continue;
+      const isHome = s.id === 'home';
+      const builder = this.kids.find((k) => !k.journey && this.kidStage(k) === 'Adult'
+        && (isHome ? !k.settlement : k.settlement === s.id)
+        && (k.carried.find((c) => c.id === 'wood')?.count ?? 0) >= 5
+        && (k.carried.find((c) => c.id === 'stone')?.count ?? 0) >= 2);
       if (!builder) continue;
       const spot = this.findBuildingSpot(s);
       if (!spot) continue;
       const wood = builder.carried.find((c) => c.id === 'wood')!;
       const stone = builder.carried.find((c) => c.id === 'stone')!;
-      wood.count -= 20;
-      stone.count -= 5;
+      wood.count -= 5;
+      stone.count -= 2;
       if (wood.count === 0) builder.carried = builder.carried.filter((c) => c.id !== 'wood');
       if (stone.count === 0) builder.carried = builder.carried.filter((c) => c.id !== 'stone');
       this.placedBuildings.push({ id: 'cottage', x: spot.x, y: spot.y });
+      this.showToast(`${builder.name} built a cottage in ${s.name}.`, false);
       this.renderMenuTab();
     }
     // Trade: about once a game day, a trader carries goods
@@ -2452,7 +2711,7 @@ class Game {
       // The partner belongs here too, whether they have arrived
       // yet or are still on the road.
       if (kid.partner) {
-        const partner = this.kids.find((k) => k.name === kid.partner);
+        const partner = this.kidByName(kid.partner);
         if (partner) partner.settlement = s.id;
       }
       this.renderMenuTab();
@@ -2608,7 +2867,7 @@ class Game {
   private motherOf(kid: Kid): { tile: Vec } | null {
     if (!kid.mother) return null;
     if (kid.mother === 'Eve') return this.eve;
-    return this.kids.find((k) => k.name === kid.mother) ?? null;
+    return this.kidByName(kid.mother) ?? null;
   }
 
   /** Who is allowed to work: Eve always, and a grown kid (an
@@ -2767,7 +3026,7 @@ class Game {
    * until their energy recovers. Thirst comes first, then hunger,
    * then rest — and an exhausted NPC (energy 0) rests no matter
    * what. */
-  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null }, self: 'eve' | 'kid'): void {
+  private wanderNpc(npc: { tile: Vec; prevTile: Vec; lastRenderTile: Vec; facing: Vec; wanderTarget: Vec | null; wanderPauseUntil: number; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | 'sleep' | null; walkFrame?: number; work: 'wood' | 'berries' | 'stone' | null; workTarget: Vec | null; autoWork?: 'wood' | 'berries' | 'stone' | null; carried: ItemStack[]; tool?: 'woodAxe' | 'woodPickaxe' | 'scythe' | 'stoneHoe' | null; thoughtText?: string; thoughtUntil?: number }, self: 'eve' | 'kid'): void {
     // Hunger and thirst drain on the same cadence as yours.
     if (this.clock.tick % 60 === 0) npc.hunger = Math.max(0, npc.hunger - 1);
     if (this.clock.tick % 10 === 0) npc.thirst = Math.max(0, npc.thirst - 1);
@@ -2858,6 +3117,52 @@ class Game {
         npc.wanderTarget = null;
       }
     }
+    // Night sleep: Eve and the kids sleep at night (20:00-05:00).
+    // A bed is where they sleep — they walk to the nearest one and
+    // sleep beside it. With no bed, or no free tile beside one,
+    // they sleep right where they stand: they stop moving and show
+    // Zzz... until morning. This outranks work and wandering, but
+    // not fleeing a wolf or feeding a crying baby (both checked
+    // above). While asleep their energy comes back.
+    const sleeper = npc as Kid & { sleeping?: boolean };
+    if (this.isNight) {
+      if (sleeper.sleeping) {
+        npc.energy = Math.min(100, npc.energy + 2);
+        npc.thoughtText = 'Zzz...';
+        npc.thoughtUntil = performance.now() + 1000;
+        npc.seekKind = null;
+        npc.wanderTarget = null;
+        this.pinNpc(npc);
+        return;
+      }
+      const bed = this.nearestBed(npc.tile.x, npc.tile.y);
+      const bedSide = bed ? this.bedSideTile(bed, self, npc) : null;
+      if (bedSide && (npc.tile.x !== bedSide.x || npc.tile.y !== bedSide.y)) {
+        // Walk to the bedside. Fall through to the step logic,
+        // which walks them toward wanderTarget; arriving there
+        // puts them to sleep (see the at-target check below).
+        npc.seekKind = 'sleep';
+        npc.wanderTarget = { ...bedSide };
+        npc.wanderPauseUntil = 0;
+      } else {
+        // No bed, or already beside one: sleep here.
+        sleeper.sleeping = true;
+        npc.energy = Math.min(100, npc.energy + 2);
+        npc.thoughtText = 'Zzz...';
+        npc.thoughtUntil = performance.now() + 1000;
+        npc.seekKind = null;
+        npc.wanderTarget = null;
+        this.pinNpc(npc);
+        return;
+      }
+    } else if (sleeper.sleeping || npc.seekKind === 'sleep') {
+      // Morning: wake up and carry on.
+      sleeper.sleeping = false;
+      if (npc.seekKind === 'sleep') npc.seekKind = null;
+      npc.thoughtText = '';
+      npc.thoughtUntil = 0;
+      npc.wanderTarget = null;
+    }
     // Young kids do not work: if one somehow still has a job (an
     // old save, from before the rule), drop it — they wander
     // around Mom instead.
@@ -2919,7 +3224,7 @@ class Game {
     // go longer without food than without water.) A mother going
     // to feed her crying baby does not stop for a drink — the baby
     // comes first.
-    if (npc.thirst < NPC_NEED_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'baby') {
+    if (npc.thirst < NPC_NEED_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'baby' && npc.seekKind !== 'sleep') {
       if ((npc as { bottle?: 'empty' | 'full' | null }).bottle === 'full') {
         npc.thirst = Math.min(100, npc.thirst + 20);
         (npc as { bottle?: 'empty' | 'full' | null }).bottle = 'empty';
@@ -2945,7 +3250,7 @@ class Game {
     // have (soup 30, bread 25, berry 15, mushroom 10), real food,
     // never from thin air; otherwise go to the nearest mushroom or
     // bush, whichever is closer, and eat there.
-    if (npc.hunger < NPC_NEED_LOW && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'baby') {
+    if (npc.hunger < NPC_NEED_LOW && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'baby' && npc.seekKind !== 'sleep') {
       const food = npc.carried
         .filter((s) => s.id === 'mushroomSoup' || s.id === 'bread' || s.id === 'berry' || s.id === 'mushroom')
         .sort((a, b) => (Game.itemHunger(b.id) ?? 0) - (Game.itemHunger(a.id) ?? 0))[0];
@@ -2977,7 +3282,7 @@ class Game {
     }
     // Tired: stop and rest (unless already going for food/water, or
     // going to feed a crying baby — the baby comes first).
-    if (npc.energy < NPC_REST_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'baby') {
+    if (npc.energy < NPC_REST_LOW && npc.seekKind !== 'water' && npc.seekKind !== 'well' && npc.seekKind !== 'bush' && npc.seekKind !== 'mushroom' && npc.seekKind !== 'baby' && npc.seekKind !== 'sleep') {
       npc.seekKind = 'rest';
       npc.wanderTarget = null;
       this.pinNpc(npc);
@@ -3094,7 +3399,7 @@ class Game {
     const carrying = this.npcCarriedWeight(npc);
     // A mother going to feed her crying baby does not detour to
     // deliver what she carries — the baby comes first.
-    if (npc.seekKind !== 'baby' && carrying > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
+    if (npc.seekKind !== 'baby' && npc.seekKind !== 'sleep' && carrying > 0 && (carrying >= NPC_DEPOSIT_AT || (!npc.work && !npc.autoWork))) {
       if (this.nearHomeFor(npc, self, this.tile.x, this.tile.y)) {
         // You are near home — they bring it to YOU, not a chest.
         // They walk to a spot beside you and hand it over.
@@ -3294,6 +3599,18 @@ class Game {
     // At the target (or no target yet): eat or drink if that is
     // what brought them here, then pick a new spot and linger.
     if (!npc.wanderTarget || (npc.tile.x === npc.wanderTarget.x && npc.tile.y === npc.wanderTarget.y)) {
+      if (npc.seekKind === 'sleep') {
+        // Arrived beside the bed: sleep here until morning.
+        (npc as Kid & { sleeping?: boolean }).sleeping = true;
+        npc.energy = Math.min(100, npc.energy + 2);
+        npc.thoughtText = 'Zzz...';
+        npc.thoughtUntil = performance.now() + 1000;
+        npc.seekKind = null;
+        npc.wanderTarget = null;
+        this.pinNpc(npc);
+        this.restNpc(npc);
+        return;
+      }
       if (npc.seekKind === 'water') {
         npc.thirst = Math.min(100, npc.thirst + 20); // a drink
         // Fill an empty bottle while you are at the water, so you
@@ -3555,10 +3872,11 @@ class Game {
         if (now >= a.attackCooldownUntil) {
           a.attackCooldownUntil = now + 2;
           if (nearest.who === 'player') {
-            if (this.hp > 25) {
-              this.damage(def.damage);
-              this.showToast(`${def.name} bites you!`, true);
-            }
+            // A bite can kill you — at 0 HP the game is over
+            // (respawn or main menu). Starving alone still only
+            // wears you down to 10% HP, never to death.
+            this.damage(def.damage);
+            this.showToast(`${def.name} bites you!`, true);
           }
           // An NPC has no HP to lose — an attack just scares
           // them, and they run (see npcAnimalReaction).
@@ -3728,9 +4046,82 @@ class Game {
     }
     this.animals = this.animals.filter((x) => x !== a);
     if (byPlayer) {
+      this.kills += 1;
+      this.huntKills[a.kind] = (this.huntKills[a.kind] ?? 0) + 1;
       this.gainXp(5);
       this.showToast(`${def.name} down!`, false);
     }
+  }
+
+  /** Quests (from Eve): the next one you have not taken or
+   * finished, in order. */
+  private nextQuestDef(): QuestDef | null {
+    return QUEST_DEFS.find((q) => q.id !== this.activeQuest?.id && !this.completedQuests.includes(q.id)) ?? null;
+  }
+
+  /** Take Eve's next quest. Returns false when there is none
+   * left, or you already have one. */
+  private takeQuest(): boolean {
+    if (this.activeQuest) return false;
+    const def = this.nextQuestDef();
+    if (!def) return false;
+    this.activeQuest = { id: def.id };
+    this.showToast(`Quest: ${def.title}`, false);
+    this.renderMenuTab();
+    return true;
+  }
+
+  /** How far along your current quest you are. */
+  private questProgress(): { def: QuestDef; have: number } | null {
+    if (!this.activeQuest) return null;
+    const def = QUEST_DEFS.find((q) => q.id === this.activeQuest!.id);
+    if (!def) return null;
+    let have = 0;
+    if (def.kind === 'gather') have = this.countOf(def.target);
+    else if (def.kind === 'hunt') have = this.huntKills[def.target] ?? 0;
+    else have = this.placedBuildings.filter((b) => b.id === def.target).length;
+    return { def, have: Math.min(have, def.need) };
+  }
+
+  /** Turn in your current quest: Eve takes the gathered items,
+   * you get the XP and the reward. Returns false when it is not
+   * done yet. */
+  private completeQuest(): boolean {
+    const p = this.questProgress();
+    if (!p || p.have < p.def.need) return false;
+    const def = p.def;
+    if (def.kind === 'gather') this.takeItem(def.target, def.need);
+    this.gainXp(def.rewardXp);
+    if (def.rewardItem) this.gainItem(def.rewardItem.id, ITEM_DEFS[def.rewardItem.id]?.name ?? def.rewardItem.id, def.rewardItem.count);
+    this.completedQuests.push(def.id);
+    this.activeQuest = null;
+    this.showToast(`Quest complete: ${def.title}! +${def.rewardXp} XP`, false);
+    this.renderMenuTab();
+    return true;
+  }
+
+  /** The traveling trader's shop: buy one of a catalog good for
+   * gold, or sell one unit of something you carry. Buy costs
+   * more than sell pays, so there is no free gold. */
+  private buyFromShop(id: string): boolean {
+    const good = SHOP_CATALOG.find((g) => g.id === id);
+    if (!good || good.buy <= 0) return false;
+    if (this.gold < good.buy) return false;
+    this.gold -= good.buy;
+    this.gainItem(id, ITEM_DEFS[id]?.name ?? id, 1);
+    this.updateHud();
+    this.renderMenuTab();
+    return true;
+  }
+
+  private sellToShop(id: string): boolean {
+    const good = SHOP_CATALOG.find((g) => g.id === id);
+    if (!good || good.sell <= 0) return false;
+    if (!this.takeItem(id, 1)) return false;
+    this.gold += good.sell;
+    this.updateHud();
+    this.renderMenuTab();
+    return true;
   }
 
   /** Run from an aggressive animal (wolf, slime, bat) inside 4
@@ -3964,9 +4355,20 @@ class Game {
       + (this.hands.right ? Game.stackWeight(this.hands.right) : 0);
   }
 
-  /** Everything you carry (bag + hands). */
+  /** Everything you carry (bag + hands). A backpack lightens the
+   * load: while you carry one, everything except the backpack
+   * itself weighs half, so you can haul twice as much before you
+   * are overencumbered. */
   private carriedWeight(): number {
-    return this.bagWeight() + this.handsWeight();
+    const raw = this.bagWeight() + this.handsWeight();
+    if (!this.hasBackpack()) return raw;
+    const packWeight = (this.countOf('backpack')) * (ITEM_DEFS['backpack']?.weight ?? 1);
+    return packWeight + (raw - packWeight) * 0.5;
+  }
+
+  /** True when a backpack is in your bag or a hand. */
+  private hasBackpack(): boolean {
+    return this.countOf('backpack') > 0;
   }
 
   /** How much you can carry: 20 + 5 per Strength. Strength finally
@@ -4460,7 +4862,7 @@ class Game {
 
   /** One-line needs status for an NPC: what they need most right
    * now, or that they are content. */
-  private npcNeedsText(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null }): string {
+  private npcNeedsText(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | 'sleep' | null }): string {
     // A mother on her way to feed a crying baby.
     if (npc.seekKind === 'baby') return 'Going to feed my crying baby. 🍼';
     // A crying baby — hungry and too young to find food itself.
@@ -4486,7 +4888,7 @@ class Game {
   /** What an NPC is thinking, from what they are doing or need
    * right now — the text for their thought bubble. `warn` marks
    * a low-need warning (a red bubble). A baby babbles. */
-  private npcThought(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; work: 'wood' | 'berries' | 'stone' | null }, self: 'eve' | 'kid'): { text: string; warn: boolean } {
+  private npcThought(npc: { hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | 'sleep' | null; work: 'wood' | 'berries' | 'stone' | null }, self: 'eve' | 'kid'): { text: string; warn: boolean } {
     if (self === 'kid' && this.isBaby(npc as Kid)) {
       const babbles = ['Goo!', 'Baba!', '*giggles*', 'Gaga!', 'Mama!'];
       return { text: babbles[Math.floor(Math.random() * babbles.length)], warn: false };
@@ -4512,7 +4914,7 @@ class Game {
    * About an 8% chance per tick per NPC when nothing is showing. */
   private tickThoughts(): void {
     const now = performance.now();
-    const maybe = (npc: { thoughtUntil?: number; thoughtText?: string; thoughtWarn?: boolean; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | null; work: 'wood' | 'berries' | 'stone' | null }, self: 'eve' | 'kid') => {
+    const maybe = (npc: { thoughtUntil?: number; thoughtText?: string; thoughtWarn?: boolean; hunger: number; thirst: number; energy: number; seekKind: 'water' | 'bush' | 'mushroom' | 'well' | 'rest' | 'baby' | 'sleep' | null; work: 'wood' | 'berries' | 'stone' | null }, self: 'eve' | 'kid') => {
       if ((npc.thoughtUntil ?? 0) > now) return;
       if (Math.random() >= 0.08) return;
       const t = this.npcThought(npc, self);
@@ -5365,9 +5767,35 @@ class Game {
     // no child yet. Spending the night together makes a baby.
     const nightBtn = document.getElementById('eve-night') as HTMLButtonElement | null;
     if (nightBtn) nightBtn.hidden = !(this.eve.favor >= NPC_FAVOR_MAX && this.placedBeds.length > 0);
+    // The quest line: your current quest and its progress, or the
+    // offer of the next one.
+    this.syncQuestButtons();
     this.showOverlayPanel('eve');
     this.renderMenuTab();
     return true;
+  }
+
+  /** Refresh Eve's quest line and buttons: the current quest and
+   * its progress, the turn-in button when it is done, or the offer
+   * of the next quest when you have none. */
+  private syncQuestButtons(): void {
+    const text = document.getElementById('eve-quest-text');
+    const takeBtn = document.getElementById('eve-quest-take') as HTMLButtonElement | null;
+    const doneBtn = document.getElementById('eve-quest-complete') as HTMLButtonElement | null;
+    const p = this.questProgress();
+    if (p) {
+      if (text) text.textContent = `Quest: ${p.def.title} — ${p.def.desc} (${p.have}/${p.def.need})`;
+      if (takeBtn) takeBtn.hidden = true;
+      if (doneBtn) doneBtn.hidden = p.have < p.def.need;
+    } else if (this.nextQuestDef()) {
+      if (text) text.textContent = 'Eve has work for you.';
+      if (takeBtn) takeBtn.hidden = false;
+      if (doneBtn) doneBtn.hidden = true;
+    } else {
+      if (text) text.textContent = 'No quests left — you have done them all.';
+      if (takeBtn) takeBtn.hidden = true;
+      if (doneBtn) doneBtn.hidden = true;
+    }
   }
 
   /** Give Eve the golden apple from her dialogue. Her favor maxes
@@ -5500,6 +5928,8 @@ class Game {
         facing: { ...this.facing },
         level: this.level,
         xp: this.xp,
+        kills: this.kills,
+        gold: this.gold,
         hp: this.hp,
         maxHp: this.maxHp,
         stats: { ...this.stats },
@@ -5532,17 +5962,21 @@ class Game {
       placedWalls: this.placedWalls.map((w) => [w.x, w.y] as [number, number]),
       placedBuildings: this.placedBuildings.map((b) => ({ id: b.id, x: b.x, y: b.y })),
       groundItems: this.groundItems.map((g) => ({ id: g.id, name: g.name, count: g.count, x: g.x, y: g.y })),
+      bones: this.bones.map((b) => ({ x: b.x, y: b.y, name: b.name, day: b.day })),
       dirtPatches: this.dirtPatches.map((d) => ({ x: d.x, y: d.y, crop: d.crop ? { plantedTick: d.crop.plantedTick } : null })),
       placedWells: this.placedWells.map((w) => [w.x, w.y] as [number, number]),
       pickedMushrooms: World.pickedMushroomEntries(),
       cutTufts: World.cutTuftEntries(),
       boulders: World.boulderHpEntries(),
-      kids: this.kids.map((k) => ({ name: k.name, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null, partner: k.partner ?? null, mother: k.mother ?? null, gen: k.gen ?? 1, settlement: k.settlement ?? null })),
+      kids: this.kids.map((k) => ({ name: k.name, lastName: k.lastName ?? null, gender: k.gender, tile: { ...k.tile }, bornTick: k.bornTick, hunger: k.hunger, thirst: k.thirst, energy: k.energy, work: k.work, tool: k.tool, bottle: k.bottle ?? null, partner: k.partner ?? null, mother: k.mother ?? null, gen: k.gen ?? 1, settlement: k.settlement ?? null })),
       settlements: this.settlements.map((s) => ({ ...s })),
       homeSettlement: this.homeSettlement ? { ...this.homeSettlement } : null,
       roads: this.world.roadKeys(),
       animals: this.animals.map((a) => ({ kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp })),
       seenAnimalKinds: [...this.seenAnimalKinds],
+      activeQuest: this.activeQuest ? { ...this.activeQuest } : null,
+      completedQuests: [...this.completedQuests],
+      huntKills: { ...this.huntKills },
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
@@ -5562,11 +5996,27 @@ class Game {
     const xpText = document.getElementById('xp-text');
     if (nameEl) nameEl.textContent = this.name;
     if (levelEl) levelEl.textContent = `Lv ${this.level}`;
+    const goldEl = document.getElementById('hud-gold');
+    if (goldEl) goldEl.textContent = `🪙 ${this.gold}g`;
     if (hpFill) hpFill.style.width = `${(this.hp / this.maxHp) * 100}%`;
     if (hpText) hpText.textContent = `${this.hp}/${this.maxHp}`;
     const need = Game.xpForLevel(this.level);
     if (xpFill) xpFill.style.width = `${(this.xp / need) * 100}%`;
     if (xpText) xpText.textContent = `${this.xp}/${need} XP`;
+    // Needs, always visible — hunger, thirst and stamina, so you
+    // see them draining before the warning fires.
+    const hungerFill = document.getElementById('hunger-fill') as HTMLElement | null;
+    const hungerText = document.getElementById('hunger-text');
+    const thirstFill = document.getElementById('thirst-fill') as HTMLElement | null;
+    const thirstText = document.getElementById('thirst-text');
+    const staminaFill = document.getElementById('stamina-fill') as HTMLElement | null;
+    const staminaText = document.getElementById('stamina-text');
+    if (hungerFill) hungerFill.style.width = `${this.hunger}%`;
+    if (hungerText) hungerText.textContent = `🍖 ${this.hunger}`;
+    if (thirstFill) thirstFill.style.width = `${this.thirst}%`;
+    if (thirstText) thirstText.textContent = `💧 ${this.thirst}`;
+    if (staminaFill) staminaFill.style.width = `${this.stamina}%`;
+    if (staminaText) staminaText.textContent = `⚡ ${this.stamina}`;
     // The HUD is only the health bar and the experience bar — but
     // a low hunger or thirst gets a red warning line under them,
     // so you see it without opening the menu.
@@ -5624,7 +6074,7 @@ class Game {
     set('bag', `<div class="bag-grid">${bagSlots}${emptySlots}</div>${bagAction}`
       + (this.items.length === 0
         ? '<div class="tab-note">Your bag is empty.<br>0 items</div>'
-        : `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Tap a slot to select it, or drag a slot onto a hand. Drag a hand back onto the bag to put it away.</div>`)
+        : `<div class="tab-note">${this.items.reduce((n, s) => n + s.count, 0)} item${this.items.reduce((n, s) => n + s.count, 0) === 1 ? '' : 's'} · ${fmtW(this.carriedWeight())} / ${this.maxCarry()} carried${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}${this.hasBackpack() ? ' · 🎒 Backpack: everything weighs half' : ''}<br>Tap a slot to select it, or drag a slot onto a hand. Drag a hand back onto the bag to put it away.</div>`)
       + `<div class="tab-row"><span>Wait — fast-forward time</span><span class="bag-equip"><button data-wait="60">1 hour</button> <button data-wait="360">6 hours</button> <button data-wait="morning">Until morning</button></span></div><div class="tab-note">The world keeps living while you wait — Eve and your kids wander, hunger and thirst drain, saplings grow. It is Day ${this.day}, ${this.timeString} (${this.season}).</div>`);
     // Equipment: the 8 slots (all empty for now) + the two hands,
     // each with its weight, and the equipped total.
@@ -5672,7 +6122,13 @@ class Game {
         }).join('')
       + `<div class="tab-note">Carried: ${fmtW(this.carriedWeight())} / ${this.maxCarry()}${this.isOverencumbered() ? ' · <span class="warn">Overencumbered</span>' : ''}<br>Hunger and thirst drain as you walk. At 0 you lose 1 HP per tick. Eat berries from bushes; drink from rivers and the sea. Actions cost stamina and a little hunger — too tired and the action won't happen. Food, water and sleeping in a bed bring stamina back.</div>`);
     // Logbook.
-    set('logbook', (this.npcs.filter((n) => n.met).length === 0
+    const qp = this.questProgress();
+    const questHtml = qp
+      ? `<div class="tab-note" style="margin-bottom: 10px;"><b>Quest: ${esc(qp.def.title)}</b> — ${esc(qp.def.desc)}<br>Progress: ${qp.have}/${qp.def.need} · Reward: +${qp.def.rewardXp} XP${qp.def.rewardItem ? ` + ${esc(ITEM_DEFS[qp.def.rewardItem.id]?.name ?? qp.def.rewardItem.id)} ×${qp.def.rewardItem.count}` : ''}<br><span class="muted">Talk to Eve to turn it in.</span></div>`
+      : this.nextQuestDef()
+        ? '<div class="tab-note" style="margin-bottom: 10px;">No quest yet — talk to Eve and ask for one.</div>'
+        : (this.completedQuests.length > 0 ? '<div class="tab-note" style="margin-bottom: 10px;">All quests done.</div>' : '');
+    set('logbook', questHtml + (this.npcs.filter((n) => n.met).length === 0
       ? '<div class="tab-note">No one met yet.<br>Explore the valley and talk to the people you find.</div>'
       : this.npcs.filter((n) => n.met).map((n) => {
           const pct = (n.favor / NPC_FAVOR_MAX) * 100;
@@ -5713,6 +6169,22 @@ class Game {
       ? '<div class="tab-note">Near a crafting table — every recipe is here. Crafting costs 2 stamina.</div>'
       : '<div class="tab-note">Only the basics here — stand near a crafting table to see every recipe. Crafting costs 2 stamina.</div>')
       + '<div class="tab-note">Chop trees for wood, then craft here.</div>');
+    // Shop: the traveling trader. Buy what he carries, sell what
+    // you carry. Buy costs more than sell pays, so there is no
+    // free gold. Your gold is shown at the top.
+    const buyRows = SHOP_CATALOG.filter((g) => g.buy > 0).map((g) => {
+      const name = ITEM_DEFS[g.id]?.name ?? g.id;
+      const afford = this.gold >= g.buy;
+      return `<div class="tab-row"><span>${Game.itemIcon(g.id)} ${esc(name)}</span><span class="bag-equip"><button data-buy="${g.id}" ${afford ? '' : 'disabled'}>Buy ${g.buy}g</button></span></div>`;
+    }).join('');
+    const sellRows = SHOP_CATALOG.filter((g) => g.sell > 0 && this.countOf(g.id) > 0).map((g) => {
+      const name = ITEM_DEFS[g.id]?.name ?? g.id;
+      return `<div class="tab-row"><span>${Game.itemIcon(g.id)} ${esc(name)} ×${this.countOf(g.id)}</span><span class="bag-equip"><button data-sell="${g.id}">Sell ${g.sell}g</button></span></div>`;
+    }).join('');
+    set('shop', `<div class="tab-note">Gold: <b>${this.gold}g</b> — the traveling trader camps by your home.</div>`
+      + '<div class="tab-note" style="margin-top: 8px;">Buy:</div>' + buyRows
+      + '<div class="tab-note" style="margin-top: 8px;">Sell (what you carry):</div>'
+      + (sellRows || '<div class="tab-note">Nothing to sell yet — animal drops and surplus sell here.</div>'));
   }
 
   /** Run (2 tiles/tick) vs walk (1 tile/tick). Default run. */
@@ -5759,6 +6231,8 @@ class Game {
       this.facing = { ...p.facing };
       this.level = p.level;
       this.xp = p.xp;
+      this.kills = typeof (p as { kills?: unknown }).kills === 'number' ? (p as { kills: number }).kills : 0;
+      this.gold = typeof (p as { gold?: unknown }).gold === 'number' ? (p as { gold: number }).gold : 0;
       this.hp = p.hp;
       this.maxHp = p.maxHp;
       this.stats = { ...p.stats };
@@ -5817,6 +6291,9 @@ class Game {
       this.groundItems = Array.isArray(save.groundItems)
         ? save.groundItems.filter((g) => ITEM_DEFS[g.id]).map((g) => ({ id: g.id, name: g.name, count: g.count, x: g.x, y: g.y }))
         : [];
+      this.bones = Array.isArray(save.bones)
+        ? save.bones.map((b) => ({ x: b.x, y: b.y, name: b.name, day: b.day }))
+        : [];
       this.dirtPatches = Array.isArray(save.dirtPatches)
         ? save.dirtPatches.map((d) => ({ x: d.x, y: d.y, crop: d.crop ? { plantedTick: d.crop.plantedTick } : null }))
         : [];
@@ -5853,7 +6330,7 @@ class Game {
         mother: 'Eve' as string | null,
       }] : [];
       this.kids = kidRows.map((sk) => ({
-        name: sk.name, gender: sk.gender === 'male' ? 'male' as const : 'female' as const,
+        name: sk.name, lastName: typeof (sk as { lastName?: unknown }).lastName === 'string' ? (sk as { lastName: string }).lastName : null, gender: sk.gender === 'male' ? 'male' as const : 'female' as const,
         tile: { ...sk.tile }, bornTick: sk.bornTick,
         prevTile: { ...sk.tile }, lastRenderTile: { ...sk.tile },
         facing: { x: 0, y: 1 }, wanderTarget: null, wanderPauseUntil: 0,
@@ -5868,6 +6345,25 @@ class Game {
         gen: typeof (sk as { gen?: unknown }).gen === 'number' ? (sk as { gen: number }).gen : 1,
         settlement: typeof (sk as { settlement?: unknown }).settlement === 'string' ? (sk as { settlement: string }).settlement : null,
       }));
+      // Old saves have no lastName: give each kid one. A name that
+      // already carries a surname keeps it; otherwise they get a
+      // fresh one no other kid has, and their name becomes
+      // "First Last". Partner and mother fields still hold the old
+      // first name — the lookups match by first name too, so
+      // couples and mothers stay linked.
+      {
+        const usedLast = new Set(this.kids.map((k) => k.lastName).filter(Boolean));
+        for (const k of this.kids) {
+          if (k.lastName) continue;
+          const fromName = k.name.includes(' ') ? k.name.split(' ').slice(-1)[0] : null;
+          if (fromName && !usedLast.has(fromName)) { k.lastName = fromName; usedLast.add(fromName); continue; }
+          const free = KID_LAST_NAMES.filter((n) => !usedLast.has(n));
+          const pool = free.length > 0 ? free : KID_LAST_NAMES;
+          k.lastName = pool[Math.floor(Math.random() * pool.length)];
+          usedLast.add(k.lastName);
+          if (!k.name.includes(' ')) k.name = `${k.name} ${k.lastName}`;
+        }
+      }
       // Settlements founded by a grown couple save too; a save
       // from before settlements simply starts with none. Old saves
       // have no population or kind — a founded place starts at the
@@ -5902,6 +6398,10 @@ class Game {
       this.seenAnimalKinds = Array.isArray((save as { seenAnimalKinds?: AnimalKind[] }).seenAnimalKinds)
         ? ((save as { seenAnimalKinds?: AnimalKind[] }).seenAnimalKinds as AnimalKind[]).filter((k) => ANIMAL_DEFS[k])
         : [];
+      const sq = save as { activeQuest?: { id: string } | null; completedQuests?: string[]; huntKills?: Record<string, number> };
+      this.activeQuest = sq.activeQuest && QUEST_DEFS.some((q) => q.id === sq.activeQuest!.id) ? { id: sq.activeQuest.id } : null;
+      this.completedQuests = Array.isArray(sq.completedQuests) ? sq.completedQuests.filter((id) => QUEST_DEFS.some((q) => q.id === id)) : [];
+      this.huntKills = sq.huntKills && typeof sq.huntKills === 'object' ? { ...sq.huntKills } : {};
       this.equipment = { ...p.equipment };
       this.runMode = p.runMode;
       this.showMinimap = p.showMinimap;
@@ -6091,6 +6591,30 @@ class Game {
       kids: () => this.kids.map((k) => ({ ...k, tile: { ...k.tile } })),
       kidStage: () => this.kidStage(this.kids[0] ?? null),
       kidStageAt: (i: number) => this.kidStage(this.kids[i] ?? null),
+      // Quests (from Eve).
+      questProgress: () => { const p = this.questProgress(); return p ? { id: p.def.id, title: p.def.title, have: p.have, need: p.def.need } : null; },
+      takeQuest: () => this.takeQuest(),
+      completeQuest: () => this.completeQuest(),
+      completedQuests: () => [...this.completedQuests],
+      huntKills: () => ({ ...this.huntKills }),
+      // Shop + gold.
+      gold: () => this.gold,
+      setGold: (n: number) => { this.gold = n; this.updateHud(); return this.gold; },
+      buyFromShop: (id: string) => this.buyFromShop(id),
+      sellToShop: (id: string) => this.sellToShop(id),
+      // Fast travel.
+      travelToSettlement: (id: string) => { const s = this.allSettlements().find((x) => x.id === id); return s ? this.travelToSettlement(s) : false; },
+      openWorldMap: () => this.showOverlayPanel('worldmap'),
+      // Death: old age, bones, and the game-over screen.
+      bones: () => this.bones.map((b) => ({ ...b })),
+      killNpc: (i: number, cause: 'old age' | 'hunger' = 'old age') => { const k = this.kids[i]; if (k) this.killNpc(k, cause); return this.kids.length; },
+      tickOldAge: () => this.tickOldAge(),
+      kidAgeDays: (i: number) => { const k = this.kids[i]; return k ? (this.clock.tick - k.bornTick) / TICKS_PER_DAY : null; },
+      isDead: () => this.dead,
+      lastRun: () => this.lastRun ? { ...this.lastRun } : null,
+      gameOverVisible: () => { const el = document.getElementById('game-over'); return el ? !el.hidden : false; },
+      respawn: () => this.respawn(),
+      kills: () => this.kills,
       setKidBornTick: (i: number, tick: number) => { const k = this.kids[i]; if (k) k.bornTick = tick; },
       setKidGender: (i: number, g: 'male' | 'female') => { const k = this.kids[i]; if (k) k.gender = g; },
       // Generations, settlements and trade. setKidGen(i, n) marks a
@@ -6252,6 +6776,9 @@ class Game {
       timeString: () => this.timeString,
       season: () => this.season,
       darkness: () => this.darkness,
+      isNight: () => this.isNight,
+      // Who is asleep for the night: Eve and each kid, by name.
+      sleeping: () => ({ eve: this.eve.sleeping === true, kids: this.kids.map((k) => ({ name: k.name, sleeping: k.sleeping === true })) }),
       gameMinutes: () => this.gameMinutes,
       setGameMinutes: (n: number) => { this.gameMinutes = n; this.updateReadout(); },
       timeScale: () => this.timeScale,
@@ -6266,6 +6793,7 @@ class Game {
       carriedWeight: () => this.carriedWeight(),
       maxCarry: () => this.maxCarry(),
       isOverencumbered: () => this.isOverencumbered(),
+      hasBackpack: () => this.hasBackpack(),
       ailments: () => this.ailments().map((a) => ({ ...a })),
       eatItem: (id: string) => this.eatItem(id),
       drinkAt: (x: number, y: number) => this.drinkAt(x, y),
@@ -6362,6 +6890,14 @@ class Game {
       },
     };
 
+    // A brand-new player gets one line of guidance: what to do
+    // first. It shows once, a few seconds after the world appears.
+    if (!save) {
+      window.setTimeout(() => {
+        this.showToast('Chop a tree for wood, then talk to Eve. Tap the menu (top left) to save.', false);
+      }, 2500);
+    }
+
     requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -6441,11 +6977,28 @@ class Game {
       };
       this.renderWorldMap();
     });
-    const endDrag = () => {
+    const endDrag = (e?: PointerEvent) => {
+      // A tap (not a drag) on a settlement dot travels there:
+      // the trip costs 1 game minute per tile, and you arrive at
+      // the settlement's edge. Tapping anywhere else does nothing.
+      if (e && drag) {
+        const moved = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+        if (moved < 8) {
+          const rect = this.worldmapCanvas.getBoundingClientRect();
+          const px = e.clientX - rect.left;
+          const py = e.clientY - rect.top;
+          const S = this.worldmapCanvas.width;
+          const scale = this.mapScale;
+          const tx = Math.floor(this.mapCenter.x + (px - S / 2) / scale);
+          const ty = Math.floor(this.mapCenter.y + (py - S / 2) / scale);
+          const near = this.allSettlements().find((s) => Math.max(Math.abs(s.x - tx), Math.abs(s.y - ty)) <= 2);
+          if (near) this.travelToSettlement(near);
+        }
+      }
       drag = null;
     };
     this.worldmapCanvas.addEventListener('pointerup', endDrag);
-    this.worldmapCanvas.addEventListener('pointercancel', endDrag);
+    this.worldmapCanvas.addEventListener('pointercancel', () => { drag = null; });
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) hideOverlay();
     });
@@ -6487,8 +7040,18 @@ class Game {
     document.getElementById('eve-give')?.addEventListener('click', () => this.giveEveAppleFromDialogue());
     document.getElementById('eve-berry')?.addEventListener('click', () => this.giveBerryToEve());
     document.getElementById('eve-give-item')?.addEventListener('click', () => this.openGive('eve'));
+    // Quests: ask Eve for the next one, turn in the one you have.
+    document.getElementById('eve-quest-take')?.addEventListener('click', () => { this.takeQuest(); this.syncQuestButtons(); });
+    document.getElementById('eve-quest-complete')?.addEventListener('click', () => { this.completeQuest(); this.syncQuestButtons(); });
     document.getElementById('eve-night')?.addEventListener('click', () => this.spendNightWithEve());
     document.getElementById('eve-night-close')?.addEventListener('click', () => this.hideEveNightScene());
+    // Game over: respawn at home, or save and back to the menu.
+    document.getElementById('gameover-respawn')?.addEventListener('click', () => this.respawn());
+    document.getElementById('gameover-menu')?.addEventListener('click', () => this.goToMainMenu());
+    // Save on close: a closed tab or a crash never loses the run.
+    // beforeunload covers desktop, pagehide covers iOS Safari.
+    window.addEventListener('beforeunload', () => { if (!this.dead) this.save(); });
+    window.addEventListener('pagehide', () => { if (!this.dead) this.save(); });
     // Work assignment: give Eve or your child a job, or stop it so
     // they go back to their regular behavior.
     document.getElementById('eve-work-wood')?.addEventListener('click', () => this.assignWork('eve', 'wood'));
@@ -6658,6 +7221,17 @@ class Game {
       const craftBtn = (e.target as HTMLElement).closest('button[data-craft]') as HTMLButtonElement | null;
       if (craftBtn && craftBtn.dataset.craft) {
         if (this.craft(craftBtn.dataset.craft)) this.renderMenuTab();
+        return;
+      }
+      // Shop: buy from / sell to the traveling trader.
+      const buyBtn = (e.target as HTMLElement).closest('button[data-buy]') as HTMLButtonElement | null;
+      if (buyBtn && buyBtn.dataset.buy) {
+        if (this.buyFromShop(buyBtn.dataset.buy)) this.renderMenuTab();
+        return;
+      }
+      const sellBtn = (e.target as HTMLElement).closest('button[data-sell]') as HTMLButtonElement | null;
+      if (sellBtn && sellBtn.dataset.sell) {
+        if (this.sellToShop(sellBtn.dataset.sell)) this.renderMenuTab();
         return;
       }
       // Waiting: fast-forward time from the Bag tab. The world keeps
@@ -7363,6 +7937,24 @@ class Game {
    * holes inside the extent stay dark), the spawn point in gold, and
    * the player as a white dot. Re-rendered fresh on every open, so it
    * always shows the world as it is now. */
+  /** Fast travel: walk to a settlement in one go. The trip costs
+   * 1 game minute per tile (the price of the journey), and you
+   * arrive at a free tile on the settlement's edge. */
+  private travelToSettlement(s: Settlement): boolean {
+    const dist = Math.max(Math.abs(s.x - this.tile.x), Math.abs(s.y - this.tile.y));
+    if (dist <= 2) return false;
+    this.gameMinutes += dist;
+    const spot = this.findFreeTileNear({ x: s.x, y: s.y }) ?? { x: s.x, y: s.y };
+    this.tile = { ...spot };
+    this.prevTile = { ...spot };
+    this.lastRenderTile = { ...spot };
+    this.mapCenter = { ...spot };
+    this.showToast(`You arrive at ${s.name} after ${dist} minutes on the road.`, false);
+    this.hideOverlayPanel();
+    this.updateHud();
+    return true;
+  }
+
   private renderWorldMap(): void {
     const canvas = this.worldmapCanvas;
     const g = canvas.getContext('2d');
@@ -7701,6 +8293,11 @@ class Game {
     // hour — the birth itself is paced to at most once every 2
     // game days).
     if (this.clock.tick % 60 === 0) { this.npcPairUp(); this.npcReproduce(); this.checkSettlements(); }
+    // Old age: once a day, the old roll to die.
+    this.tickOldAge();
+    // Autosave: every 600 ticks (10 game hours, ~6 real minutes),
+    // so a closed tab or a crash never loses more than a little.
+    if (this.clock.tick > 0 && this.clock.tick % 600 === 0) this.save();
     // The golden apple does NOT auto-pickup: walking onto its tile
     // only shows the Pickup button (and tapping the apple picks it
     // up). A wild mushroom has no button — tap it with an empty
@@ -7953,6 +8550,22 @@ class Game {
         ctx.fillStyle = '#ffffff';
         ctx.fillText('×' + g.count, gx, gy + 16);
       }
+    }
+
+    // Bones — where someone died. A small bone pile on the ground,
+    // with their name under it when you are close enough to read.
+    for (const b of this.bones) {
+      const bx = (b.x + 0.5) * TILE;
+      const by = (b.y + 0.5) * TILE;
+      if (bx < camX - TILE || bx > camX + visW + TILE || by < camY - TILE || by > camY + visH + TILE) continue;
+      ctx.font = '15px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🦴', bx, by + 5);
+      ctx.font = 'bold 9px sans-serif';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+      ctx.fillText(b.name, bx + 1, by + 16);
+      ctx.fillStyle = '#e8e8e8';
+      ctx.fillText(b.name, bx, by + 15);
     }
 
     // Tilled dirt patches: lumpy brown soil, drawn on the ground.

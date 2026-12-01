@@ -40,6 +40,12 @@
       .bar .fill { height: 100%; transition: width 0.2s ease-out; }
       .bar.hp .fill { background: #43b581; }
       .bar.xp .fill { background: #e8b923; }
+      .bar.hunger { height: 8px; margin-bottom: 3px; }
+      .bar.hunger .fill { background: #e8703a; }
+      .bar.thirst { height: 8px; margin-bottom: 3px; }
+      .bar.thirst .fill { background: #3a9be8; }
+      .bar.stamina { height: 8px; margin-bottom: 5px; }
+      .bar.stamina .fill { background: #9be83a; }
       .bar span {
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
         font-size: 10px; line-height: 1; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
@@ -126,6 +132,30 @@
         color: #fff; font-size: 22px; line-height: 1; cursor: pointer;
       }
       #eve-night-close:active { background: rgba(255, 255, 255, 0.4); }
+      /* Game over: full-screen, shown when you die. Your last
+       * run's stats, with Respawn or Main Menu. */
+      #game-over {
+        position: fixed; inset: 0; z-index: 70;
+        background: rgba(0, 0, 0, 0.92);
+        display: flex; align-items: center; justify-content: center;
+      }
+      #game-over[hidden] { display: none; }
+      .gameover-panel {
+        width: min(92vw, 340px); text-align: center;
+        background: rgba(40, 10, 10, 0.96);
+        border: 2px solid #a33; border-radius: 12px;
+        padding: 24px 18px; color: #f5e6e6;
+      }
+      .gameover-panel h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: 2px; color: #ff6b6b; }
+      .gameover-panel .gameover-cause { margin: 0 0 14px; font-size: 14px; color: #d8a0a0; }
+      .gameover-panel #gameover-stats { font-size: 15px; line-height: 1.7; margin-bottom: 18px; }
+      .gameover-panel #gameover-stats b { color: #ffd76a; }
+      .gameover-panel .gameover-btns { display: flex; gap: 10px; justify-content: center; }
+      .gameover-panel .gameover-btns button {
+        flex: 1; padding: 12px 8px; font-size: 16px; border-radius: 8px;
+        border: 1px solid #888; background: #2a4a2e; color: #fff; cursor: pointer;
+      }
+      .gameover-panel .gameover-btns button#gameover-menu { background: #4a2a2a; }
       .panel {
         background: rgba(18, 46, 20, 0.96);
         border: 2px solid rgba(255, 255, 255, 0.4); border-radius: 14px;
@@ -401,9 +431,12 @@
     <canvas id="game"></canvas>
     <div id="topleft">
       <div id="hud">
-        <div id="hud-name"><span id="hud-name-text">Adventurer</span><span id="hud-level">Lv 1</span></div>
+        <div id="hud-name"><span id="hud-name-text">Adventurer</span><span id="hud-level">Lv 1</span><span id="hud-gold">🪙 0g</span></div>
         <div class="bar hp"><div class="fill" id="hp-fill" style="width: 100%"></div><span id="hp-text">100/100</span></div>
         <div class="bar xp"><div class="fill" id="xp-fill" style="width: 0%"></div><span id="xp-text">0/100 XP</span></div>
+        <div class="bar hunger"><div class="fill" id="hunger-fill" style="width: 100%"></div><span id="hunger-text">🍖 100</span></div>
+        <div class="bar thirst"><div class="fill" id="thirst-fill" style="width: 100%"></div><span id="thirst-text">💧 100</span></div>
+        <div class="bar stamina"><div class="fill" id="stamina-fill" style="width: 100%"></div><span id="stamina-text">⚡ 100</span></div>
         <div id="hud-warn" hidden>⚠️ Hungry!</div>
       </div>
       <div id="toast" hidden></div>
@@ -431,6 +464,7 @@
           <button data-tab="body">Body</button>
           <button data-tab="logbook">Logbook</button>
           <button data-tab="crafting">Crafting</button>
+          <button data-tab="shop">Shop</button>
           <button data-tab="options">Options</button>
         </div>
         <div id="menu-tab-content">
@@ -441,6 +475,7 @@
           <div data-content="body" hidden></div>
           <div data-content="logbook" hidden></div>
           <div data-content="crafting" hidden></div>
+          <div data-content="shop" hidden></div>
           <div data-content="options" hidden>
             <label class="opt-row">Name <input id="opt-name" type="text" value="Adventurer" maxlength="16" /></label>
             <button id="opt-speed">Movement: Run (2/tick)</button>
@@ -495,6 +530,9 @@
           <div class="npc-needs-text" id="eve-food-text">Food: none.</div>
         </div>
         <button id="eve-give-item">Give an item 🎁</button>
+        <div class="npc-needs-text" id="eve-quest-text">No quest yet.</div>
+        <button id="eve-quest-take">Ask Eve for a quest 📜</button>
+        <button id="eve-quest-complete" hidden>Turn in quest ✅</button>
         <button id="eve-berry" hidden>Give a berry 🫐</button>
         <button id="eve-give" hidden>Give the golden apple 🍎</button>
         <button id="eve-night" hidden>Spend the night together 💕</button>
@@ -597,6 +635,17 @@
     <div id="eve-night-scene" hidden>
       <img src="assets/eve/eve-night.jpg" alt="A night with Eve" />
       <button id="eve-night-close" aria-label="Close">✕</button>
+    </div>
+    <div id="game-over" hidden>
+      <div class="panel gameover-panel">
+        <h1>GAME OVER</h1>
+        <div class="gameover-cause" id="gameover-cause">You died.</div>
+        <div id="gameover-stats"></div>
+        <div class="gameover-btns">
+          <button id="gameover-respawn">Respawn</button>
+          <button id="gameover-menu">Main Menu</button>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
