@@ -251,8 +251,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 102;
-const RECENT_UPDATE = 'Mushrooms stack now — tap the hand button that has a mushroom while you are on (or by) another one and it picks up one more into the same hand, one per tap, so you can gather a handful fast. Tapping a mushroom on the ground stacks it onto a hand that already has some, too. Eating from the stack still works the same way.';
+const HOLLOWVALE_VERSION = 103;
+const RECENT_UPDATE = 'Wild flowers are off the world map — they were already off the minimap, but the world map still drew them as red and yellow dots, which read as markers. The map is clean grass now (roads, water, settlements still show). The flowers still grow in the field. Also, every panel now fits the screen and scrolls to its bottom, so the Give panel\'s Cancel button is always reachable, even with a full bag on a short screen.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -6714,10 +6714,12 @@ class Game {
           g.fillStyle = 'hsl(0, 0%, 60%)';
         } else if (World.isBush(tx, ty)) {
           g.fillStyle = 'hsl(115, 42%, 32%)';
-        } else if (World.isFlower(tx, ty)) {
-          g.fillStyle = World.flowerColor(tx, ty);
         } else {
           // Grass blended toward dirt where foot traffic wore it.
+          // Wild flowers are NOT drawn on the world map — they
+          // read as grass, the same as on the minimap. The red
+          // and yellow dots were confusing (they read as markers,
+          // not flowers), and the flowers still grow in the field.
           g.fillStyle = World.landColor(tx, ty, this.world.wearFraction(tx, ty));
         }
         const p = toPx(tx, ty);

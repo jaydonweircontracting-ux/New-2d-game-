@@ -131,6 +131,14 @@
         border: 2px solid rgba(255, 255, 255, 0.4); border-radius: 14px;
         padding: 20px; min-width: 240px; max-width: 86vw;
         display: flex; flex-direction: column; gap: 10px;
+        /* A tall panel (the Give bag grid with a full bag) must
+         * fit the screen and scroll to its bottom — without a
+         * max-height it grows past the viewport and the Cancel /
+         * Close button drops below the screen, unreachable. */
+        max-height: 88vh; max-height: 88dvh;
+        overflow-y: auto;
+        touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
       }
       .panel[hidden] { display: none; }
       .panel h1 {
