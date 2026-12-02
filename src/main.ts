@@ -327,7 +327,7 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 113;
+const HOLLOWVALE_VERSION = 114;
 const RECENT_UPDATE = 'A Wait button now sits right under the health bars — one tap passes an hour while the world lives on. Tap it again to wait another hour.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
@@ -1253,6 +1253,9 @@ class Game {
     // tiles of a placed crafting table. NPC cooking still uses
     // nearCraftingTableAt (their own spot), unchanged.
     if (!BASIC_RECIPES.has(recipeId) && !this.nearCraftingTable()) return false;
+    // Recipes have a level requirement — soup needs Cooking 2.
+    const req = Game.RECIPE_REQUIREMENTS[recipeId];
+    if (req && !this.meetsRequirement(req, `cook ${r.name}`)) return false;
     for (const need of r.needs) {
       if (this.countOf(need.id) < need.count) return false;
     }
@@ -3994,15 +3997,16 @@ class Game {
   /** Damage from a weapon: bare hands 2, an axe 5, a sword 6,
    * a pickaxe or scythe 4, a hammer 3, anything else 2. */
   private playerWeaponDamage(): number {
-    if (!this.selectedHand) return 2 + this.skillDamageBonus('Attack');
+    if (!this.selectedHand) return 2;
     const id = this.hands[this.selectedHand]?.id;
-    // Attack levels make you hit harder: +1 damage every 5 levels.
-    const bonus = this.skillDamageBonus('Attack');
-    if (id === 'woodSword') return 6 + bonus;
-    if (id === 'woodAxe') return 5 + bonus;
-    if (id === 'woodPickaxe' || id === 'scythe') return 4 + bonus;
-    if (id === 'woodHammer') return 3 + bonus;
-    return 2 + bonus;
+    // A sword only counts as a sword if you meet its Attack
+    // requirement — an old save may hold one below level 2.
+    if (id === 'woodSword' && this.skillLevel('Attack') < 2) return 2;
+    if (id === 'woodSword') return 6;
+    if (id === 'woodAxe') return 5;
+    if (id === 'woodPickaxe' || id === 'scythe') return 4;
+    if (id === 'woodHammer') return 3;
+    return 2;
   }
 
   /** Tap an animal (within 2 tiles) to attack it. It flashes,
@@ -4316,11 +4320,27 @@ class Game {
     return this.skills.find((x) => x.name === skillName)?.level ?? 1;
   }
 
-  /** The damage bonus a skill level adds: +1 every 5 levels.
-   * Woodcutting makes you chop harder, Mining makes you mine
-   * harder, Attack makes you hit animals harder. */
-  private skillDamageBonus(skillName: string): number {
-    return Math.floor((this.skillLevel(skillName) - 1) / 5);
+  /** Level requirements. Levels are gates, not speed: a level
+   * unlocks the use of a tool or a recipe, it never makes the
+   * same action faster. */
+  private static readonly TOOL_REQUIREMENTS: Record<string, { skill: string; level: number }> = {
+    woodAxe: { skill: 'Woodcutting', level: 1 },
+    woodPickaxe: { skill: 'Mining', level: 1 },
+    woodSword: { skill: 'Attack', level: 2 },
+  };
+  private static readonly RECIPE_REQUIREMENTS: Record<string, { skill: string; level: number }> = {
+    bread: { skill: 'Cooking', level: 1 },
+    mushroomSoup: { skill: 'Cooking', level: 2 },
+    woodSword: { skill: 'Attack', level: 2 },
+  };
+
+  /** Does the player meet a level requirement? Shows a toast
+   * naming the missing level when not. */
+  private meetsRequirement(req: { skill: string; level: number } | undefined, what: string): boolean {
+    if (!req) return true;
+    if (this.skillLevel(req.skill) >= req.level) return true;
+    this.showToast(`Requires ${req.skill} level ${req.level} to ${what}`, false);
+    return false;
   }
 
   /** Equip a whole bag stack to a hand, swapping whatever was there
@@ -4328,6 +4348,10 @@ class Game {
   equipHand(hand: 'left' | 'right', itemId: string): boolean {
     const i = this.items.findIndex((s) => s.id === itemId);
     if (i < 0) return false;
+    // Tools have a level requirement — you cannot wield one
+    // below its level.
+    const req = Game.TOOL_REQUIREMENTS[itemId];
+    if (req && !this.meetsRequirement(req, `wield ${ITEM_DEFS[itemId]?.name ?? itemId}`)) return false;
     const stack = this.items[i];
     this.items.splice(i, 1);
     const old = this.hands[hand];
@@ -4499,9 +4523,7 @@ class Game {
   chopAt(tx: number, ty: number): boolean {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (!this.spendAction(5, 2)) return false;
-    // Woodcutting levels make you chop harder: +1 damage every
-    // 5 levels, on top of the axe bonus.
-    const dmg = (this.hands.left?.id === 'woodAxe' || this.hands.right?.id === 'woodAxe' ? 2 : 1) + this.skillDamageBonus('Woodcutting');
+    const dmg = (this.hands.left?.id === 'woodAxe' || this.hands.right?.id === 'woodAxe') ? 2 : 1;
     if (!World.chopTree(tx, ty, dmg)) return false;
     this.gainSkillXp('Woodcutting', 10);
     // A hit can drop a sapling that plants itself nearby (25%).
@@ -4522,8 +4544,7 @@ class Game {
     if (Math.max(Math.abs(tx - this.tile.x), Math.abs(ty - this.tile.y)) > 2) return false;
     if (this.hands.left?.id !== 'woodPickaxe' && this.hands.right?.id !== 'woodPickaxe') return false;
     if (!this.spendAction(5, 2)) return false;
-    // Mining levels make you mine harder: +1 damage every 5 levels.
-    if (!World.mineBoulder(tx, ty, 1 + this.skillDamageBonus('Mining'))) return false;
+    if (!World.mineBoulder(tx, ty)) return false;
     this.gainSkillXp('Mining', 10);
     if (World.boulderHpAt(tx, ty) <= 0) {
       this.gainItem('stone', 'Stone', 1);
@@ -6127,7 +6148,7 @@ class Game {
       const need = Game.xpForLevel(s.level);
       const pct = Math.min(100, (s.xp / need) * 100);
       return `<div class="tab-row"><span>${s.name}</span><span class="skill-right">Lv ${s.level}<span class="mini-bar"><span class="fill" style="width: ${pct}%"></span></span><span class="muted">${s.xp}/${need} XP</span></span></div>`;
-    }).join('') + '<div class="tab-note">Woodcutting and Mining rise from real work — chopping trees and mining stone. Attack rises when you slay animals, Cooking when you bake bread or cook soup. Every 5 levels in a skill adds +1 damage: Woodcutting chops harder, Mining mines harder, Attack hits animals harder. Strength, Defence, Magic and Fishing do not train yet.</div>');
+    }).join('') + '<div class="tab-note">Levels are requirements, not speed — a level unlocks a tool or a recipe, it never makes the same action faster. Woodcutting 1: wield a wood axe. Mining 1: wield a wood pickaxe. Attack 2: wield a wood sword. Cooking 1: bake bread. Cooking 2: cook mushroom soup. Woodcutting and Mining rise from chopping trees and mining stone, Attack rises when you slay animals, Cooking when you bake bread or cook soup. Strength, Defence, Magic and Fishing do not train yet.</div>');
     // Stats.
     const statLabel: Record<string, string> = {
       str: 'Strength', dex: 'Dexterity', con: 'Constitution',
@@ -6187,14 +6208,16 @@ class Game {
       .filter((r) => nearTable || BASIC_RECIPES.has(r.id))
       .sort((a, b) => Number(BASIC_RECIPES.has(b.id)) - Number(BASIC_RECIPES.has(a.id)));
     set('crafting', visibleRecipes.map((r) => {
-      const have = r.needs.every((need) => this.countOf(need.id) >= need.count) && this.stamina >= 2;
+      const req = Game.RECIPE_REQUIREMENTS[r.id];
+      const meets = !req || this.skillLevel(req.skill) >= req.level;
+      const have = r.needs.every((need) => this.countOf(need.id) >= need.count) && this.stamina >= 2 && meets;
       const needs = r.needs.map((need) => {
         const name = ITEM_DEFS[need.id]?.name ?? need.id;
         // The cost, always the same — never your current count, and
         // never red. The Craft button is disabled when you cannot
         // afford it, so the cost line stays calm and readable.
         return `<span>${name} ${need.count}</span>`;
-      }).join(' · ');
+      }).join(' · ') + (req ? ` · <span>Requires ${req.skill} ${req.level}</span>` : '');
       return `<div class="tab-row"><span>${Game.itemIcon(r.makes.id)} ${esc(r.name)} ×${r.makes.count}</span><span class="bag-equip"><button data-craft="${r.id}" ${have ? '' : 'disabled'}>Craft</button></span></div><div class="tab-note">${needs}</div>`;
     }).join('') + (nearTable
       ? '<div class="tab-note">Near a crafting table — every recipe is here. Crafting costs 2 stamina.</div>'
