@@ -5,6 +5,7 @@
 
 import { TickClock } from './tick';
 import { World, TILE, CHUNK_TILES, SPAWN } from './world';
+import { generateDungeon, isDungeonWalkable, type DungeonLayout } from './dungeon';
 import { Input, type Dir } from './input';
 import { loadTiles, loadPlayerSprites, playerSprites, loadEveSprites, eveSprites, loadAnimalSprites, animalSprite, tileImages, ITEM_ICON_SRC } from './assets';
 import { ANIMAL_DEFS, ANIMAL_START, ANIMAL_CAP, ANIMAL_RESPAWN_EVERY, ANIMAL_MIN_SEPARATION, cheb, type AnimalKind } from './animals';
@@ -18,6 +19,23 @@ interface Vec {
 
 /** RuneScape run speed: tiles stepped per 600ms tick. */
 const RUN_TILES_PER_TICK = 2;
+
+/** Dungeon loot, drawn on the floor: one emoji per item kind. */
+const DUNGEON_LOOT_EMOJI: Record<string, string> = {
+  gold: '🪙',
+  bread: '🍞',
+  mushroom: '🍄',
+  slimeGel: '🟢',
+  batWing: '🦇',
+  rawMeat: '🍖',
+  leather: '🟤',
+  feather: '🪶',
+  wood: '🪵',
+  stone: '🪨',
+  rawChicken: '🍗',
+  frogLeg: '🍗',
+  string: '🧵',
+};
 /** Zoom limits and per-tap step (x1.25). */
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 5;
@@ -284,7 +302,11 @@ interface SaveData {
   settlements?: { id: string; name: string; x: number; y: number; foundedTick: number; population?: number; kind?: string }[];
   homeSettlement?: { id: string; name: string; x: number; y: number; foundedTick: number; population?: number; kind?: string } | null;
   roads?: string[];
-  animals?: { kind: string; x: number; y: number; hp: number }[];
+  animals?: { kind: string; x: number; y: number; hp: number; dungeon?: boolean }[];
+  dungeonStairs?: { x: number; y: number };
+  insideDungeon?: boolean;
+  dungeonTile?: { x: number; y: number };
+  dungeonLoot?: { id: string; name: string; count: number; x: number; y: number }[];
   seenAnimalKinds?: string[];
   activeQuest?: { id: string } | null;
   completedQuests?: string[];
@@ -327,8 +349,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 114;
-const RECENT_UPDATE = 'A Wait button now sits right under the health bars — one tap passes an hour while the world lives on. Tap it again to wait another hour.';
+const HOLLOWVALE_VERSION = 115;
+const RECENT_UPDATE = 'Stone Soup — a staircase by the spawn leads down into a dungeon under the valley: stone rooms, torches, slimes, bats, a wolf guarding the treasure room, and gold to carry back up.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -550,6 +572,9 @@ interface Animal {
   hurtUntil: number;
   walkFrame: number;
   huntedBy?: 'eve' | number | null;
+  /** A dungeon monster: its tile is a dungeon-grid tile, not an
+   * overworld one. It only lives while you are in the dungeon. */
+  dungeon?: boolean;
 }
 
 /** Ticks per growth stage (2880 ticks = 2 game days at 1 tick =
@@ -979,6 +1004,22 @@ class Game {
    * while insideBuilding is set. The overworld tile is kept in
    * this.tile and restored when you leave. */
   private interiorTile: { x: number; y: number } = { x: 0, y: 0 };
+  /** The staircase by the spawn, down into Stone Soup — the
+   * dungeon below. A fixed tile near spawn, found at world gen
+   * (the nearest dry walkable tile to the spawn). Saved. */
+  private dungeonStairs: { x: number; y: number } = { x: 35, y: 32 };
+  /** Are you inside the dungeon right now? */
+  private insideDungeon = false;
+  /** Your tile inside the dungeon grid, used while insideDungeon
+   * is set. The overworld tile is kept in this.tile and restored
+   * when you leave. */
+  private dungeonTile: { x: number; y: number } = { x: 0, y: 0 };
+  /** Loot lying on dungeon floors (dungeon coords). Saved. */
+  private dungeonLoot: { id: string; name: string; count: number; x: number; y: number }[] = [];
+  /** The dungeon layout for this seed, cached — generateDungeon
+   * is deterministic, so the same seed always builds the same
+   * dungeon and the layout itself never needs saving. */
+  private dungeonLayoutCache: DungeonLayout | null = null;
   /** Your children with Eve — one per night spent together at 10
    * hearts with a bed placed. Eve can have as many as you like;
    * the night button never disappears after the first. */
@@ -1527,6 +1568,117 @@ class Game {
     this.insideBuilding = null;
     this.updateReadout();
     return true;
+  }
+
+  /** The dungeon layout for this seed (cached). */
+  private dungeonLayout(): DungeonLayout {
+    if (!this.dungeonLayoutCache) this.dungeonLayoutCache = generateDungeon();
+    return this.dungeonLayoutCache;
+  }
+
+  /** Where the staircase goes: the nearest dry, walkable tile to
+   * the spawn, scanning rings around a spot just east of it. */
+  private findDungeonStairsSpot(): { x: number; y: number } {
+    for (let r = 0; r <= 8; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = 35 + dx, y = 32 + dy;
+          if (x === SPAWN.x && y === SPAWN.y) continue;
+          if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) continue;
+          if (this.isBuildingTile(x, y) || this.isPlacedBed(x, y) || this.isPlacedTable(x, y) || this.isPlacedChest(x, y)) continue;
+          if (this.isPlacedWall(x, y) || this.isPlacedWell(x, y)) continue;
+          return { x, y };
+        }
+      }
+    }
+    return { x: 35, y: 32 };
+  }
+
+  /** Step down the staircase: you are in the dungeon now, on its
+   * entry stairs. Your overworld tile is kept so leaving puts
+   * you back on the staircase. */
+  private enterDungeon(): boolean {
+    const layout = this.dungeonLayout();
+    this.insideDungeon = true;
+    this.dungeonTile = { ...layout.stairs };
+    this.prevTile = { ...this.tile };
+    this.lastRenderTile = { ...this.tile };
+    this.showToast('Stone Soup — the dungeon below', false);
+    this.updateReadout();
+    return true;
+  }
+
+  /** Climb back up: you appear beside the staircase by the
+   * spawn — not on it, or the next tick would take you straight
+   * back down. If the tiles around it are taken, the nearest
+   * free tile around the stairs is used instead. */
+  private exitDungeon(): boolean {
+    if (!this.insideDungeon) return false;
+    const free = (x: number, y: number): boolean => {
+      if (World.isWater(x, y) || World.isTree(x, y) || World.isBoulder(x, y)) return false;
+      if (this.isPlacedBed(x, y) || this.isPlacedTable(x, y) || this.isPlacedChest(x, y)) return false;
+      if (this.isPlacedWall(x, y) || this.isBuildingTile(x, y)) return false;
+      if (x === this.eve.tile.x && y === this.eve.tile.y) return false;
+      if (this.kids.some((k) => x === k.tile.x && y === k.tile.y)) return false;
+      return true;
+    };
+    let spot: { x: number; y: number } | null = null;
+    for (let r = 1; r <= 3 && !spot; r++) {
+      for (let dy = -r; dy <= r && !spot; dy++) {
+        for (let dx = -r; dx <= r && !spot; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = this.dungeonStairs.x + dx, y = this.dungeonStairs.y + dy;
+          if (free(x, y)) spot = { x, y };
+        }
+      }
+    }
+    this.tile = spot ?? { x: this.dungeonStairs.x, y: this.dungeonStairs.y + 1 };
+    this.prevTile = { ...this.tile };
+    this.lastRenderTile = { ...this.tile };
+    this.insideDungeon = false;
+    this.updateReadout();
+    return true;
+  }
+
+  /** Fill the dungeon with its monsters and loot (once per
+   * world — on a new game, or on loading an old save that
+   * predates the dungeon). */
+  private spawnDungeonContents(): void {
+    const layout = this.dungeonLayout();
+    for (const s of layout.monsterSpawns) this.spawnAnimal(s.kind, s.x, s.y, true);
+    for (const l of layout.lootSpawns) this.dungeonLoot.push({ ...l });
+  }
+
+  /** The dungeon loot pile on a tile, if any. */
+  private dungeonLootAt(x: number, y: number): { id: string; name: string; count: number; x: number; y: number } | null {
+    return this.dungeonLoot.find((g) => g.x === x && g.y === y) ?? null;
+  }
+
+  /** Pick up a dungeon loot pile: gold goes to your purse,
+   * anything else to your bag. */
+  private pickUpDungeonLoot(x: number, y: number): boolean {
+    const pile = this.dungeonLootAt(x, y);
+    if (!pile) return false;
+    if (pile.id === 'gold') {
+      this.gold += pile.count;
+      this.showToast(`+${pile.count} gold`, false);
+    } else {
+      this.gainItem(pile.id, pile.name, pile.count);
+    }
+    this.dungeonLoot = this.dungeonLoot.filter((g) => g !== pile);
+    this.updateHud();
+    return true;
+  }
+
+  /** The dungeon's fit-zoom camera: the whole dungeon fits on
+   * screen with a margin. Shared by the tap handler and the
+   * renderer so a tap lands on the tile you see. */
+  private dungeonView(): { z: number; camX: number; camY: number } {
+    const layout = this.dungeonLayout();
+    const roomW = layout.w * TILE, roomH = layout.h * TILE;
+    const z = Math.max(0.5, Math.min(5, Math.min(this.viewW / (roomW + 48), this.viewH / (roomH + 48))));
+    return { z, camX: roomW / 2 - this.viewW / (2 * z), camY: roomH / 2 - this.viewH / (2 * z) };
   }
 
   /** The nearest chest to (x, y), or null if there is none. */
@@ -3752,7 +3904,7 @@ class Game {
     return null;
   }
 
-  private spawnAnimal(kind: AnimalKind, x: number, y: number): Animal {
+  private spawnAnimal(kind: AnimalKind, x: number, y: number, dungeon = false): Animal {
     const def = ANIMAL_DEFS[kind];
     const a: Animal = {
       id: this.nextAnimalId++,
@@ -3769,20 +3921,29 @@ class Game {
       hurtUntil: 0,
       walkFrame: 0,
       huntedBy: null,
+      dungeon,
     };
     this.animals.push(a);
     return a;
   }
 
-  /** The animal on a tile, if any (its hitbox is its tile). */
+  /** The animal on a tile, if any (its hitbox is its tile). In
+   * the dungeon this looks at dungeon monsters on dungeon
+   * tiles; outside, at wild animals on overworld tiles. */
   private animalAt(x: number, y: number): Animal | null {
-    return this.animals.find((a) => a.tile.x === x && a.tile.y === y) ?? null;
+    return this.animals.find((a) => !!a.dungeon === this.insideDungeon && a.tile.x === x && a.tile.y === y) ?? null;
   }
 
   /** A tile an animal may step onto: pathable, and not another
-   * animal's tile (they do not stack on one tile). */
-  private isAnimalPathable(x: number, y: number): boolean {
-    if (!this.isPathable(x, y)) return false;
+   * animal's tile (they do not stack on one tile). A dungeon
+   * monster walks the dungeon grid, never the overworld. */
+  private isAnimalPathable(a: Animal, x: number, y: number): boolean {
+    if (a.dungeon) {
+      if (!isDungeonWalkable(this.dungeonLayout(), x, y)) return false;
+      if (x === this.dungeonTile.x && y === this.dungeonTile.y) return false;
+    } else {
+      if (!this.isPathable(x, y)) return false;
+    }
     if (this.animalAt(x, y)) return false;
     return true;
   }
@@ -3826,24 +3987,38 @@ class Game {
   private tickAnimals(): void {
     const now = this.clock.tick;
     for (const a of [...this.animals]) {
+      // Dungeon monsters only live while you are down there;
+      // the wild keeps living while you are underground.
+      if (!!a.dungeon !== this.insideDungeon) continue;
       this.stepAnimal(a, now);
     }
     // You notice an animal when it is close enough to see (8
     // tiles) — it joins the logbook, so you can know what lives
     // in the valley and what it drops.
+    const here = this.insideDungeon ? this.dungeonTile : this.tile;
     for (const a of this.animals) {
-      if (cheb(a.tile.x, a.tile.y, this.tile.x, this.tile.y) <= 8 && !this.seenAnimalKinds.includes(a.kind)) {
+      if (!!a.dungeon !== this.insideDungeon) continue;
+      if (cheb(a.tile.x, a.tile.y, here.x, here.y) <= 8 && !this.seenAnimalKinds.includes(a.kind)) {
         this.seenAnimalKinds.push(a.kind);
       }
     }
     // The wild restocks: about one new animal every
     // ANIMAL_RESPAWN_EVERY ticks, wandering in from far away
     // (never right next to you), while the world is below the cap.
-    if (this.animals.length < ANIMAL_CAP && now % ANIMAL_RESPAWN_EVERY === 0) {
+    // Dungeon monsters do not count toward the wild cap.
+    const wildCount = this.animals.filter((a) => !a.dungeon).length;
+    if (wildCount < ANIMAL_CAP && now % ANIMAL_RESPAWN_EVERY === 0) {
       const kinds: AnimalKind[] = ['chicken', 'frog', 'sparrow', 'slime', 'bat'];
       const kind = kinds[Math.floor(Math.random() * kinds.length)];
       const spot = this.findAnimalSpawnSpot(this.tile.x, this.tile.y, 45);
       if (spot && cheb(spot.x, spot.y, this.tile.x, this.tile.y) >= 15) this.spawnAnimal(kind, spot.x, spot.y);
+    }
+    // The dungeon restocks too, slowly: while you are down there,
+    // a monster wanders in every 600 ticks until there are 4.
+    if (this.insideDungeon && this.animals.filter((a) => a.dungeon).length < 4 && now % 600 === 0) {
+      const layout = this.dungeonLayout();
+      const spot = layout.monsterSpawns[Math.floor(Math.random() * layout.monsterSpawns.length)];
+      if (spot) this.spawnAnimal(spot.kind, spot.x, spot.y, true);
     }
   }
 
@@ -3856,12 +4031,22 @@ class Game {
     if ((now + a.id) % def.stepEvery !== 0) return;
     a.prevTile = { ...a.tile };
     // The nearest person to it: you, Eve, or a kid. Passive
-    // animals flee from people; aggressive ones chase them.
-    const people: { x: number; y: number; who: 'player' | 'eve' | number }[] = [
-      { x: this.tile.x, y: this.tile.y, who: 'player' },
-      { x: this.eve.tile.x, y: this.eve.tile.y, who: 'eve' },
-      ...this.kids.map((k, i) => ({ x: k.tile.x, y: k.tile.y, who: i as number })),
-    ];
+    // animals flee from people; aggressive ones chase them. A
+    // dungeon monster only ever sees you, down in the dungeon;
+    // while you are down there the wild animals outside cannot
+    // see you either — they chase Eve and the kids instead.
+    const people: { x: number; y: number; who: 'player' | 'eve' | number }[] = a.dungeon
+      ? [{ x: this.dungeonTile.x, y: this.dungeonTile.y, who: 'player' }]
+      : this.insideDungeon
+        ? [
+            { x: this.eve.tile.x, y: this.eve.tile.y, who: 'eve' },
+            ...this.kids.map((k, i) => ({ x: k.tile.x, y: k.tile.y, who: i as number })),
+          ]
+        : [
+            { x: this.tile.x, y: this.tile.y, who: 'player' },
+            { x: this.eve.tile.x, y: this.eve.tile.y, who: 'eve' },
+            ...this.kids.map((k, i) => ({ x: k.tile.x, y: k.tile.y, who: i as number })),
+          ];
     let nearest: { x: number; y: number; who: 'player' | 'eve' | number } | null = null;
     let nearestD = Infinity;
     for (const p of people) {
@@ -3949,7 +4134,7 @@ class Game {
         const nx = a.tile.x + dx, ny = a.tile.y + dy;
         const d = cheb(nx, ny, tx, ty);
         if (d > bestD) continue;
-        if (!this.isAnimalPathable(nx, ny)) continue;
+        if (!this.isAnimalPathable(a, nx, ny)) continue;
         if (d < bestD || best === null) {
           bestD = d;
           best = { x: dx, y: dy };
@@ -3985,7 +4170,7 @@ class Game {
     }
     for (const s of away) {
       const nx = a.tile.x + s.x, ny = a.tile.y + s.y;
-      if (this.isAnimalPathable(nx, ny)) {
+      if (this.isAnimalPathable(a, nx, ny)) {
         a.tile = { x: nx, y: ny };
         a.facing = s;
         a.walkFrame = (a.walkFrame + 1) % 4;
@@ -4015,15 +4200,18 @@ class Game {
   private playerAttackAnimal(tx: number, ty: number): boolean {
     const a = this.animalAt(tx, ty);
     if (!a) return false;
-    const d = cheb(this.tile.x, this.tile.y, tx, ty);
+    // Range is measured from where you actually are — the dungeon
+    // tile while you are down there, the overworld tile above.
+    const here = this.insideDungeon ? this.dungeonTile : this.tile;
+    const d = cheb(here.x, here.y, tx, ty);
     if (d > 2) return false;
     const def = ANIMAL_DEFS[a.kind];
-    this.facing = { x: Math.sign(tx - this.tile.x), y: Math.sign(ty - this.tile.y) };
+    this.facing = { x: Math.sign(tx - here.x), y: Math.sign(ty - here.y) };
     a.hp -= this.playerWeaponDamage();
     a.hurtUntil = this.clock.tick + 1;
     if (def.temperament === 'neutral') {
       a.state = 'flee';
-      this.animalStepAway(a, this.tile.x, this.tile.y);
+      this.animalStepAway(a, here.x, here.y);
     }
     if (a.hp <= 0) this.killAnimal(a, true);
     return true;
@@ -4037,8 +4225,10 @@ class Game {
   private punchAnimalNearPlayer(): boolean {
     let prey: Animal | null = null;
     let preyD = Infinity;
+    const here = this.insideDungeon ? this.dungeonTile : this.tile;
     for (const a of this.animals) {
-      const d = cheb(this.tile.x, this.tile.y, a.tile.x, a.tile.y);
+      if (!!a.dungeon !== this.insideDungeon) continue;
+      const d = cheb(here.x, here.y, a.tile.x, a.tile.y);
       if (d <= 2 && d < preyD) { preyD = d; prey = a; }
     }
     if (!prey) return false;
@@ -4046,11 +4236,13 @@ class Game {
   }
 
   /** An animal dies: its loot drops as piles on its tile, and it
-   * is gone. A kill by you earns a little XP. */
+   * is gone. A kill by you earns a little XP. A dungeon kill
+   * drops its loot on the dungeon floor instead. */
   private killAnimal(a: Animal, byPlayer: boolean): void {
     const def = ANIMAL_DEFS[a.kind];
     for (const drop of def.drops) {
-      this.dropGroundItem(drop.id, ITEM_DEFS[drop.id]?.name ?? drop.id, drop.count, a.tile.x, a.tile.y);
+      if (a.dungeon) this.dungeonLoot.push({ id: drop.id, name: ITEM_DEFS[drop.id]?.name ?? drop.id, count: drop.count, x: a.tile.x, y: a.tile.y });
+      else this.dropGroundItem(drop.id, ITEM_DEFS[drop.id]?.name ?? drop.id, drop.count, a.tile.x, a.tile.y);
     }
     this.animals = this.animals.filter((x) => x !== a);
     if (byPlayer) {
@@ -4233,9 +4425,10 @@ class Game {
   /** Draw the animals in view, under Eve and the kids (so you
    * stay on top when you share a tile). A hurt animal flashes
    * red; a dead one is already gone. */
-  private drawAnimals(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number): void {
+  private drawAnimals(ctx: CanvasRenderingContext2D, camX: number, camY: number, visW: number, visH: number, dungeon = false): void {
     const a = this.clock.alpha;
     for (const an of this.animals) {
+      if (!!an.dungeon !== dungeon) continue;
       const def = ANIMAL_DEFS[an.kind];
       const fx = an.prevTile.x + (an.tile.x - an.prevTile.x) * a;
       const fy = an.prevTile.y + (an.tile.y - an.prevTile.y) * a;
@@ -6024,7 +6217,11 @@ class Game {
       settlements: this.settlements.map((s) => ({ ...s })),
       homeSettlement: this.homeSettlement ? { ...this.homeSettlement } : null,
       roads: this.world.roadKeys(),
-      animals: this.animals.map((a) => ({ kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp })),
+      animals: this.animals.map((a) => ({ kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp, dungeon: !!a.dungeon })),
+      dungeonStairs: { ...this.dungeonStairs },
+      insideDungeon: this.insideDungeon,
+      dungeonTile: { ...this.dungeonTile },
+      dungeonLoot: this.dungeonLoot.map((g) => ({ id: g.id, name: g.name, count: g.count, x: g.x, y: g.y })),
       seenAnimalKinds: [...this.seenAnimalKinds],
       activeQuest: this.activeQuest ? { ...this.activeQuest } : null,
       completedQuests: [...this.completedQuests],
@@ -6440,14 +6637,32 @@ class Game {
       if (Array.isArray(save.roads)) this.world.setRoads(save.roads);
       // Animals: restore the saved ones (kind, tile, hp). An old
       // save has none — the constructor spawns a first set below.
-      this.animals = Array.isArray((save as { animals?: { kind: AnimalKind; x: number; y: number; hp: number }[] }).animals)
-        ? ((save as { animals?: { kind: AnimalKind; x: number; y: number; hp: number }[] }).animals as { kind: AnimalKind; x: number; y: number; hp: number }[])
+      this.animals = Array.isArray((save as { animals?: { kind: AnimalKind; x: number; y: number; hp: number; dungeon?: boolean }[] }).animals)
+        ? ((save as { animals?: { kind: AnimalKind; x: number; y: number; hp: number; dungeon?: boolean }[] }).animals as { kind: AnimalKind; x: number; y: number; hp: number; dungeon?: boolean }[])
             .filter((a) => ANIMAL_DEFS[a.kind])
             .map((a) => {
-              const an = this.spawnAnimal(a.kind, a.x, a.y);
+              const an = this.spawnAnimal(a.kind, a.x, a.y, !!a.dungeon);
               an.hp = Math.max(1, Math.min(ANIMAL_DEFS[a.kind].hp, a.hp));
               return an;
             })
+        : [];
+      // The dungeon: where the staircase is, whether you were
+      // down there, and the loot on its floors. An old save has
+      // none of it — the staircase is found and the dungeon
+      // filled the first time such a save loads.
+      const sd = save as { dungeonStairs?: { x: number; y: number }; insideDungeon?: boolean; dungeonTile?: { x: number; y: number }; dungeonLoot?: { id: string; name: string; count: number; x: number; y: number }[] };
+      if (sd.dungeonStairs && typeof sd.dungeonStairs.x === 'number' && typeof sd.dungeonStairs.y === 'number') {
+        this.dungeonStairs = { ...sd.dungeonStairs };
+      } else {
+        this.dungeonStairs = this.findDungeonStairsSpot();
+        this.spawnDungeonContents();
+      }
+      this.insideDungeon = sd.insideDungeon === true;
+      this.dungeonTile = sd.dungeonTile && typeof sd.dungeonTile.x === 'number' && typeof sd.dungeonTile.y === 'number'
+        ? { ...sd.dungeonTile }
+        : { ...this.dungeonLayout().stairs };
+      this.dungeonLoot = Array.isArray(sd.dungeonLoot)
+        ? sd.dungeonLoot.filter((g) => typeof g.id === 'string' && typeof g.x === 'number' && typeof g.y === 'number')
         : [];
       this.seenAnimalKinds = Array.isArray((save as { seenAnimalKinds?: AnimalKind[] }).seenAnimalKinds)
         ? ((save as { seenAnimalKinds?: AnimalKind[] }).seenAnimalKinds as AnimalKind[]).filter((k) => ANIMAL_DEFS[k])
@@ -6481,6 +6696,13 @@ class Game {
     // Animals: a new world starts with them, and an old save
     // (from before animals existed) gets its first animals now.
     if (this.animals.length === 0) this.spawnAnimals();
+    // A new game (not a load — a load restores its own dungeon
+    // state above): find the staircase by the spawn and fill
+    // Stone Soup with its monsters and gold.
+    if (!save) {
+      this.dungeonStairs = this.findDungeonStairsSpot();
+      this.spawnDungeonContents();
+    }
     // Eve is your companion from the start, so she is already in the
     // logbook (met, favor 5) — she is the first person in it.
     this.npcs = [{
@@ -6788,6 +7010,17 @@ class Game {
       interiorSize: (id: string) => { const def = buildingById(id); return def ? this.interiorSize(def) : null; },
       enterBuildingAt: (x: number, y: number) => { const at = this.buildingAt(x, y); return at ? this.enterBuilding(at.b) : false; },
       exitBuilding: () => this.exitBuilding(),
+      // Stone Soup: the dungeon below.
+      dungeonStairs: () => ({ ...this.dungeonStairs }),
+      insideDungeon: () => this.insideDungeon,
+      dungeonTile: () => ({ ...this.dungeonTile }),
+      dungeonLayout: () => { const l = this.dungeonLayout(); return { w: l.w, h: l.h, stairs: { ...l.stairs }, monsterSpawns: l.monsterSpawns.map((s) => ({ ...s })), lootSpawns: l.lootSpawns.map((s) => ({ ...s })) }; },
+      dungeonWalkable: (x: number, y: number) => isDungeonWalkable(this.dungeonLayout(), x, y),
+      enterDungeon: () => this.enterDungeon(),
+      exitDungeon: () => this.exitDungeon(),
+      dungeonLoot: () => this.dungeonLoot.map((g) => ({ ...g })),
+      dungeonMonsters: () => this.animals.filter((a) => a.dungeon).map((a) => ({ id: a.id, kind: a.kind, x: a.tile.x, y: a.tile.y, hp: a.hp })),
+      setDungeonTile: (x: number, y: number) => { this.dungeonTile = { x, y }; return { ...this.dungeonTile }; },
       nearCraftingTable: () => this.nearCraftingTable(),
       basicRecipes: () => RECIPES.filter((r) => BASIC_RECIPES.has(r.id)).map((r) => r.id),
       groundItems: () => this.groundItems.map((g) => ({ ...g })),
@@ -7189,6 +7422,18 @@ class Game {
         if (!downOnHand) return;
         downOnHand = false;
         const stack = this.hands[hand];
+        if (this.insideDungeon) {
+          // Down in the dungeon a hand tap is only ever a swing:
+          // punch the monster in front of you (or select the hand
+          // to swing the weapon in it). No drinking, chopping or
+          // mushroom-picking — the surface is not here. Select
+          // the hand first, so the weapon in it is the one that
+          // swings.
+          this.selectedHand = hand;
+          this.renderHands();
+          this.punchAnimalNearPlayer();
+          return;
+        }
         if (!stack) {
           // An empty hand is a fist. If an animal is within
           // reach (2 tiles), tapping the hand punches it — a
@@ -7456,6 +7701,19 @@ class Game {
         const t = this.tillingTile;
         this.tillingTile = null;
         this.tillAt(t.x, t.y);
+        return;
+      }
+      // In the dungeon: a tap on the stairs climbs back up.
+      // The dungeon has its own zoom and camera (see
+      // renderDungeon), so the tap is converted with those.
+      if (this.insideDungeon) {
+        const { z, camX, camY } = this.dungeonView();
+        const wx = camX + e.clientX / z;
+        const wy = camY + e.clientY / z;
+        const tx = Math.floor(wx / TILE);
+        const ty = Math.floor(wy / TILE);
+        const layout = this.dungeonLayout();
+        if (tx === layout.stairs.x && ty === layout.stairs.y) this.exitDungeon();
         return;
       }
       // Inside a building: a tap on the exit door leaves. The
@@ -7946,6 +8204,15 @@ class Game {
       ctx.fillStyle = '#2a5aaa';
       ctx.fillRect(wx, wy, MINIMAP_SCALE, MINIMAP_SCALE);
     }
+    // The dungeon staircase (a gold square by the spawn).
+    {
+      const sx = (this.dungeonStairs.x - x0) * MINIMAP_SCALE;
+      const sy = (this.dungeonStairs.y - y0) * MINIMAP_SCALE;
+      if (sx >= 0 && sx < MINIMAP_PX && sy >= 0 && sy < MINIMAP_PX) {
+        ctx.fillStyle = '#e8b923';
+        ctx.fillRect(sx, sy, MINIMAP_SCALE, MINIMAP_SCALE);
+      }
+    }
     for (const d of this.dirtPatches) {
       const dx = (d.x - x0) * MINIMAP_SCALE;
       const dy = (d.y - y0) * MINIMAP_SCALE;
@@ -8180,7 +8447,26 @@ class Game {
     const dir = this.waiting ? null : this.input.dir;
     this.steppedThisTick = false;
     let movedTiles = 0;
-    if (this.insideBuilding) {
+    if (this.insideDungeon) {
+      // In the dungeon: you walk its stone grid, one tile a
+      // tick. Walls block; the stairs (entry tile) climb back up
+      // to the surface. The world outside keeps living while you
+      // are down here (below).
+      const layout = this.dungeonLayout();
+      if (dir) {
+        this.facing = dir;
+        const nx = this.dungeonTile.x + dir.x;
+        const ny = this.dungeonTile.y + dir.y;
+        if (isDungeonWalkable(layout, nx, ny)) {
+          this.dungeonTile = { x: nx, y: ny };
+          this.steppedThisTick = true;
+          movedTiles = 1;
+          this.walkFrame = (this.walkFrame + 1) % 6;
+          // Stepping on the stairs climbs back up.
+          if (nx === layout.stairs.x && ny === layout.stairs.y) this.exitDungeon();
+        }
+      }
+    } else if (this.insideBuilding) {
       // Inside a building: you walk its interior room, one tile a
       // tick. The border walls block; the exit door (south-centre)
       // takes you back outside. The world outside keeps living
@@ -8276,17 +8562,26 @@ class Game {
       }
     }
     // Stepping onto a building's door takes you inside it.
-    if (!this.insideBuilding && this.isBuildingDoor(this.tile.x, this.tile.y)) {
+    if (!this.insideBuilding && !this.insideDungeon && this.isBuildingDoor(this.tile.x, this.tile.y)) {
       const at = this.buildingAt(this.tile.x, this.tile.y);
       if (at) this.enterBuilding(at.b);
+    }
+    // Stepping onto the staircase by the spawn takes you down
+    // into Stone Soup.
+    if (!this.insideDungeon && !this.insideBuilding && this.tile.x === this.dungeonStairs.x && this.tile.y === this.dungeonStairs.y) {
+      this.enterDungeon();
     }
     // Walking onto a pile lying on the ground picks it up —
     // except a mushroom you placed. A dropped mushroom stays
     // where you put it until you pick it up by tapping a hand
     // button, the same as a wild one.
-    if (!this.insideBuilding) {
+    if (!this.insideBuilding && !this.insideDungeon) {
       const pile = this.groundItemAt(this.tile.x, this.tile.y);
       if (pile && pile.id !== 'mushroom') this.pickUpGroundItem(this.tile.x, this.tile.y);
+    }
+    // Walking onto dungeon loot picks it up.
+    if (this.insideDungeon) {
+      this.pickUpDungeonLoot(this.dungeonTile.x, this.dungeonTile.y);
     }
     // Constant walking speed: the next tick lands exactly when this
     // step's glide finishes, so the player moves at one speed from
@@ -8534,7 +8829,142 @@ class Game {
     m.fill();
   }
 
+  /** Stone Soup, drawn: the dungeon grid — stone walls and
+   * floors, torches, the stairs, loot, monsters, and you. */
+  private renderDungeon(): void {
+    const ctx = this.ctx;
+    const layout = this.dungeonLayout();
+    const { z, camX, camY } = this.dungeonView();
+    const visW = this.viewW / z, visH = this.viewH / z;
+    ctx.setTransform(this.dpr * z, 0, 0, this.dpr * z, -camX * this.dpr * z, -camY * this.dpr * z);
+    // A dark surround so the dungeon reads as a space of its own.
+    ctx.fillStyle = '#0a0808';
+    ctx.fillRect(camX, camY, visW, visH);
+    for (let y = 0; y < layout.h; y++) {
+      for (let x = 0; x < layout.w; x++) {
+        const px = x * TILE, py = y * TILE;
+        if (layout.tiles[y][x] === '#') {
+          // Stone wall: dark blocks with a lighter top edge.
+          ctx.fillStyle = '#3a3a40';
+          ctx.fillRect(px + 1, py + 1, 30, 30);
+          ctx.fillStyle = '#55555e';
+          ctx.fillRect(px + 1, py + 1, 30, 3);
+          ctx.fillStyle = '#2a2a2e';
+          ctx.fillRect(px + 15, py + 1, 2, 30);
+        } else {
+          // Stone floor: grey slabs, varied by the seed hash.
+          const v = World.hash(x + 5000, y + 5000);
+          ctx.fillStyle = v < 0.33 ? '#5c5c60' : v < 0.66 ? '#646468' : '#56565a';
+          ctx.fillRect(px, py, TILE, TILE);
+          ctx.fillStyle = '#4a4a4e';
+          ctx.fillRect(px, py + 15, TILE, 1);
+          ctx.fillRect(px + 15, py, 1, TILE);
+        }
+      }
+    }
+    // The stairs: stone steps with a gold frame, so they read as
+    // the way back up.
+    const s = layout.stairs;
+    const sx = s.x * TILE, sy = s.y * TILE;
+    ctx.fillStyle = '#2a2a2e';
+    ctx.fillRect(sx, sy, TILE, TILE);
+    ctx.fillStyle = '#8a8a8a';
+    for (let i = 0; i < 4; i++) ctx.fillRect(sx + 4, sy + 5 + i * 6, 24 - i * 4, 4);
+    ctx.fillStyle = '#e8b923';
+    ctx.fillRect(sx + 2, sy + 2, 28, 2);
+    ctx.fillRect(sx + 2, sy + 2, 2, 28);
+    ctx.fillRect(sx + 28, sy + 2, 2, 28);
+    ctx.fillRect(sx + 2, sy + 28, 28, 2);
+    // Torches: a flame on the floor.
+    for (const t of layout.torches) {
+      const cx = (t.x + 0.5) * TILE, cy = (t.y + 0.5) * TILE;
+      ctx.fillStyle = '#6b4a2a';
+      ctx.fillRect(cx - 2, cy - 2, 4, 10);
+      ctx.fillStyle = '#ff9d2e';
+      ctx.beginPath();
+      ctx.arc(cx, cy - 6, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffd75e';
+      ctx.beginPath();
+      ctx.arc(cx, cy - 6, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Loot piles on the floor.
+    for (const g of this.dungeonLoot) {
+      const cx = (g.x + 0.5) * TILE, cy = (g.y + 0.5) * TILE;
+      ctx.font = '16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(DUNGEON_LOOT_EMOJI[g.id] ?? '▣', cx, cy + 6);
+      if (g.count > 1) {
+        ctx.font = 'bold 9px sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(`×${g.count}`, cx, cy + 16);
+      }
+    }
+    // Dungeon monsters, under you (so you stay on top when you
+    // share a tile). They glide like everyone else.
+    this.drawAnimals(ctx, camX, camY, visW, visH, true);
+    // You, standing in the dungeon. drawPlayer takes the pixel centre.
+    const cx = (this.dungeonTile.x + 0.5) * TILE;
+    const cy = (this.dungeonTile.y + 0.5) * TILE;
+    this.drawPlayer(ctx, cx, cy);
+    // The dungeon's name, and how to leave — a bar just below the
+    // dungeon, in the dark space, clear of the HUD, the readout,
+    // and the D-pad.
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const roomW = layout.w * TILE, roomH = layout.h * TILE;
+    const labelW = Math.min(280, this.viewW - 16);
+    const labelX = (this.viewW - labelW) / 2;
+    const labelY = Math.min(this.viewH / 2 + (roomH * z) / 2 + 12, this.viewH - 60);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillRect(labelX, labelY, labelW, 44);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Stone Soup', this.viewW / 2, labelY + 19);
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillStyle = '#e8d9b0';
+    ctx.fillText('Walk to the stairs to climb back up', this.viewW / 2, labelY + 36);
+    ctx.textAlign = 'left';
+    // The minimap shows the dungeon while you are inside.
+    this.drawDungeonMinimap(layout);
+  }
+
+  /** The minimap while you are in the dungeon: the stone grid
+   * with a gold dot for the stairs and a dot for you. */
+  private drawDungeonMinimap(layout: DungeonLayout): void {
+    const m = this.minimapCtx;
+    if (!m) return;
+    m.clearRect(0, 0, 128, 128);
+    m.fillStyle = '#0a0808';
+    m.fillRect(0, 0, 128, 128);
+    const s = Math.min(128 / layout.w, 128 / layout.h);
+    const ox = (128 - layout.w * s) / 2, oy = (128 - layout.h * s) / 2;
+    for (let y = 0; y < layout.h; y++) {
+      for (let x = 0; x < layout.w; x++) {
+        if (layout.tiles[y][x] === '.') {
+          m.fillStyle = '#646468';
+          m.fillRect(ox + x * s, oy + y * s, s, s);
+        }
+      }
+    }
+    m.fillStyle = '#e8b923';
+    m.fillRect(ox + layout.stairs.x * s, oy + layout.stairs.y * s, s, s);
+    m.fillStyle = '#ffffff';
+    m.beginPath();
+    m.arc(ox + (this.dungeonTile.x + 0.5) * s, oy + (this.dungeonTile.y + 0.5) * s, Math.max(2, s * 0.4), 0, Math.PI * 2);
+    m.fill();
+  }
+
   private render(): void {
+    // In the dungeon: Stone Soup is its own little world — stone
+    // floors and walls, torches, monsters, gold, and the stairs
+    // back up. No overworld, no sun shadows while you are down
+    // here.
+    if (this.insideDungeon) {
+      this.renderDungeon();
+      return;
+    }
     // Inside a building: the interior room is its own little world
     // — a floor, walls, an exit door, and you. No overworld, no
     // sun shadows, no minimap terrain while you are in here.
@@ -8713,6 +9143,23 @@ class Game {
       ctx.lineTo(wx + 28, wy + 8);
       ctx.closePath();
       ctx.fill();
+    }
+
+    // The dungeon staircase by the spawn: stone steps going down
+    // into the dark, with a gold frame — walk onto it to descend.
+    {
+      const sx = this.dungeonStairs.x * TILE, sy = this.dungeonStairs.y * TILE;
+      if (!(sx < camX - TILE || sx > camX + visW + TILE || sy < camY - TILE || sy > camY + visH + TILE)) {
+        ctx.fillStyle = '#2a2a2e';
+        ctx.fillRect(sx, sy, TILE, TILE);
+        ctx.fillStyle = '#8a8a8a';
+        for (let i = 0; i < 4; i++) ctx.fillRect(sx + 4, sy + 5 + i * 6, 24 - i * 4, 4);
+        ctx.fillStyle = '#e8b923';
+        ctx.fillRect(sx + 2, sy + 2, 28, 2);
+        ctx.fillRect(sx + 2, sy + 2, 2, 28);
+        ctx.fillRect(sx + 28, sy + 2, 2, 28);
+        ctx.fillRect(sx + 2, sy + 28, 28, 2);
+      }
     }
 
     // Placed wood planks: a wooden floor on the ground. Drawn before
