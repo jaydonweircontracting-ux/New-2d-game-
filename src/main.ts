@@ -11,6 +11,7 @@ import { loadTiles, loadPlayerSprites, playerSprites, loadEveSprites, eveSprites
 import { ANIMAL_DEFS, ANIMAL_START, ANIMAL_CAP, ANIMAL_RESPAWN_EVERY, ANIMAL_MIN_SEPARATION, cheb, type AnimalKind } from './animals';
 import { windSwayAt } from './world';
 import { BUILDINGS, BUILDING_OBJECTS, blueprintId, isBlueprintId, buildingForBlueprint, buildingById } from './buildings';
+import { setupSimView } from './simView';
 
 interface Vec {
   x: number;
@@ -349,8 +350,8 @@ function buildingSprite(id: string): HTMLImageElement | null {
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-const HOLLOWVALE_VERSION = 115;
-const RECENT_UPDATE = 'Stone Soup — a staircase by the spawn leads down into a dungeon under the valley: stone rooms, torches, slimes, bats, a wolf guarding the treasure room, and gold to carry back up.';
+const HOLLOWVALE_VERSION = 116;
+const RECENT_UPDATE = 'The Long Run — a living 2D world that plays itself: watch Hopestrand grow from tents and a wreck into a city of stone houses, markets and castle towers, on a map of six continents or a globe with town lights. 100 settlers, one year per tick, the Burning every 60 years, discoveries, guns, and a chronicle that writes its own story.';
 
 const SAVE_KEY = 'hollowvale-save-v1';
 
@@ -9865,3 +9866,5 @@ if (params.get('testmode') === '1') {
 } else {
   setupStartMenu();
 }
+// The Simulation lives off the start menu and needs no game booted.
+setupSimView();
