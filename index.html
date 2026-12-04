@@ -417,6 +417,79 @@
       body:not(.playing) #dpad,
       body:not(.playing) #hands { display: none; }
       .start-panel h1 { font-size: 30px; }
+      /* The Simulation view: a full-screen night sky over the world
+       * map, parchment scoreboard panels like the video's HUD, and
+       * the chronicle — the story the world writes itself. */
+      #sim-view {
+        position: fixed; inset: 0; z-index: 30;
+        background: #0a0e1a; color: #fff;
+        overflow-y: auto; -webkit-overflow-scrolling: touch;
+      }
+      #sim-view[hidden] { display: none; }
+      .sim-wrap {
+        max-width: 420px; margin: 0 auto; padding: 18px 14px 40px;
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      .sim-wrap h1 { margin: 0; text-align: center; font-size: 26px; letter-spacing: 0.14em; }
+      .sim-sub { color: rgba(255, 255, 255, 0.7); font-size: 13px; text-align: center; line-height: 1.5; }
+      .sim-hud { display: flex; gap: 8px; }
+      .sim-parchment {
+        flex: 1; background: #f3e5c0; color: #1d1d1d;
+        border: 3px solid #6b4a2b; border-radius: 8px;
+        padding: 8px 10px; font-weight: 700; font-size: 15px;
+        display: flex; flex-direction: column; gap: 2px;
+      }
+      .sim-burn { color: #b3261e; font-size: 12px; }
+      .sim-year-box { flex: 0 0 auto; flex-direction: row; align-items: center; gap: 8px; }
+      .sim-dial {
+        width: 34px; height: 34px; flex: none;
+        border: 2px solid #6b4a2b; border-radius: 50%; position: relative;
+      }
+      .sim-dial-hand {
+        position: absolute; left: 50%; top: 50%; width: 2px; height: 14px;
+        margin-left: -1px; background: #b3261e; transform-origin: 50% 0;
+      }
+      #sim-map,
+      #sim-canvas {
+        width: 100%; height: auto;
+        border: 2px solid rgba(255, 255, 255, 0.4); border-radius: 10px;
+        background: #0a0e1a;
+      }
+      #sim-canvas.burning { box-shadow: 0 0 24px rgba(255, 122, 26, 0.9); }
+      .sim-view-row { display: flex; gap: 8px; }
+      .sim-view-row button { flex: 1; padding: 10px 8px; font-size: 14px; }
+      .sim-event {
+        background: #f3e5c0; color: #1d1d1d;
+        border: 3px solid #6b4a2b; border-radius: 8px;
+        padding: 9px 11px; text-align: left;
+      }
+      .sim-event b { display: block; font-size: 14px; letter-spacing: 0.08em; }
+      .sim-event span { font-size: 13px; line-height: 1.45; }
+      .sim-sec-title { color: #ffd75e; font-size: 13px; font-weight: 700; letter-spacing: 0.12em; margin-top: 4px; }
+      #sim-discoveries {
+        background: rgba(0, 0, 0, 0.35);
+        border: 1px solid rgba(255, 215, 94, 0.45); border-radius: 10px;
+        padding: 10px 12px; max-height: 24vh; overflow-y: auto;
+      }
+      .sim-discovery { font-size: 14px; line-height: 1.55; padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+      .sim-discovery b { color: #ffd75e; }
+      .sim-note { color: rgba(255, 255, 255, 0.75); font-size: 13px; text-align: center; }
+      #sim-log {
+        background: rgba(0, 0, 0, 0.35);
+        border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px;
+        padding: 10px 12px; max-height: 38vh; overflow-y: auto;
+      }
+      .sim-entry { font-size: 14px; line-height: 1.55; padding: 6px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+      .sim-entry b { color: #ffd75e; }
+      .sim-btns { display: flex; gap: 10px; }
+      .sim-btns button { flex: 1; }
+      #sim-view button {
+        background: rgba(255, 255, 255, 0.16); border: 2px solid rgba(255, 255, 255, 0.45);
+        border-radius: 10px; color: #fff; font-size: 16px; padding: 12px 16px;
+        cursor: pointer; text-align: center;
+      }
+      #sim-view button:active { background: rgba(255, 255, 255, 0.35); }
+      #sim-view button.active { background: rgba(255, 215, 94, 0.9); color: #222; border-color: #ffd75e; }
       .start-sub {
         color: rgba(255, 255, 255, 0.7); font-size: 14px; text-align: center;
         line-height: 1.5; margin-bottom: 6px;
@@ -433,7 +506,7 @@
         width: 38px; height: 38px; font-size: 20px; padding: 0; flex: none;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-BVkCkLTH.js"></script>
+    <script type="module" crossorigin src="./assets/index-BrrS2E1j.js"></script>
   </head>
   <body>
     <canvas id="game"></canvas>
@@ -614,12 +687,47 @@
     </div>
     <button id="apple-pickup" hidden>Pickup 🍎</button>
     <button id="eve-talk" hidden>Talk 💬</button>
+    <div id="sim-view" hidden>
+      <div class="sim-wrap">
+        <h1>THE LONG RUN</h1>
+        <div class="sim-sub">100 people. One world. Thousands of years. Nobody at the controls.</div>
+        <div class="sim-hud">
+          <div class="sim-parchment"><span id="sim-people">100 PEOPLE</span><span id="sim-burning" class="sim-burn">NEXT BURNING: YEAR 23</span></div>
+          <div class="sim-parchment sim-year-box"><span id="sim-year">YEAR 0</span><div class="sim-dial"><div id="sim-dial-hand" class="sim-dial-hand"></div></div></div>
+        </div>
+        <canvas id="sim-canvas" width="360" height="240"></canvas>
+        <div class="sim-view-row">
+          <button id="sim-view-ground" class="active">🏕️ Ground</button>
+          <button id="sim-view-map">🗺️ Map</button>
+          <button id="sim-view-globe">🌍 Globe</button>
+        </div>
+        <div class="sim-event" id="sim-event"><b id="sim-event-title">YEAR 0</b><span id="sim-event-sub">One hundred settlers come ashore on an empty continent.</span></div>
+        <div class="sim-note" id="sim-dead">0 DEAD</div>
+        <div class="sim-note" id="sim-techs">Knowledge: Copper tools · Iron working</div>
+        <div class="dev-time-row sim-speed-row">
+          <button id="sim-pause">⏸ Pause</button>
+          <button id="sim-1x" class="active">1x</button>
+          <button id="sim-10x">10x</button>
+          <button id="sim-100x">100x</button>
+        </div>
+        <div class="sim-sec-title">✨ DISCOVERIES</div>
+        <div id="sim-discoveries"></div>
+        <div class="sim-sec-title">📜 CHRONICLE</div>
+        <div id="sim-log"></div>
+        <div class="sim-btns">
+          <button id="sim-new">🌍 New World</button>
+          <button id="sim-close">Back to Menu</button>
+        </div>
+      </div>
+    </div>
     <div id="start-menu">
       <div class="panel start-panel">
         <h1>HOLLOWVALE</h1>
         <div class="start-sub">A tiny world, one tick at a time.<br>Every new game grows a different landscape.</div>
         <button id="start-new">New Game</button>
         <button id="start-continue" disabled>Continue</button>
+        <button id="start-sim">Watch the Simulation 🔥</button>
+        <div class="start-sub">100 people. One world. Thousands of years.<br>Nobody at the controls — you just watch.</div>
       </div>
     </div>
     <div id="creator" hidden>
