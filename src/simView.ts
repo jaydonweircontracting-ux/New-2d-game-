@@ -490,11 +490,10 @@ function drawMap(ctx: CanvasRenderingContext2D, W: number, H: number): void {
       continentLabels.push({ name: c.name.toUpperCase(), x: cx - 30, y: ly });
     }
   }
-  // Trade routes: a few thin lines from Hopestrand to the biggest
-  // towns — with 90 towns a line to each one is just a web.
+  // Trade routes exist only between settlements that people have founded.
   ctx.strokeStyle = 'rgba(220, 190, 130, 0.5)';
   ctx.lineWidth = 1;
-  const towns = sim.towns;
+  const towns = sim.towns.filter((town) => town.name);
   const biggest = [...towns].sort((a, b) => b.pop - a.pop).slice(0, 7);
   for (const t of biggest) {
     if (t === towns[0]) continue;
@@ -518,6 +517,7 @@ function drawMap(ctx: CanvasRenderingContext2D, W: number, H: number): void {
   const labelled: { x: number; y: number }[] = [];
   const named = [...towns].sort((a, b) => b.pop - a.pop).slice(0, 6);
   for (const town of towns) {
+    if (!town.name) continue;
     const x = toX(town.x), y = toY(town.y);
     const r = Math.max(2, Math.min(6, 1.5 + Math.sqrt(town.pop) / 40));
     ctx.fillStyle = town.nearChain ? '#ff9a3c' : '#ffd75e';
@@ -613,8 +613,9 @@ function drawGlobe(ctx: CanvasRenderingContext2D, W: number, H: number): void {
     ctx.arc(x, y, 1.8, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Town lights, appearing as the people multiply.
+  // Town lights appear only after people establish named settlements.
   for (const town of sim.towns) {
+    if (!town.name) continue;
     const c = CONTINENTS[town.continent];
     const lon = c.lon + ((town.x - c.x) / 100) * 36;
     const lat = c.lat + ((c.y - town.y) / 100) * 24;
@@ -626,10 +627,11 @@ function drawGlobe(ctx: CanvasRenderingContext2D, W: number, H: number): void {
     ctx.arc(p.x, p.y, size, 0, Math.PI * 2);
     ctx.fill();
   }
-  if (sim.towns[0]) {
+  const firstSettlement = sim.towns.find((town) => town.name);
+  if (firstSettlement) {
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 9px system-ui, sans-serif';
-    ctx.fillText('HOPESTRAND', 12, H - 10);
+    ctx.fillText(firstSettlement.name.toUpperCase(), 12, H - 10);
   }
 }
 
