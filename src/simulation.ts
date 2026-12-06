@@ -181,10 +181,13 @@ export class LongRunSim {
     // The wreck gave them iron — but iron is a loan from a dead
     // ship, and the loan runs out.
     this.techs.push({ id: 'iron', name: 'Iron working', year: 0, lost: false });
+    // The arrivals begin as a temporary camp, not a named town or
+    // kingdom. A permanent settlement is named only after the people
+    // have survived, grown, and established a lasting community.
     const camp: SimTown = {
-      id: this.nextTownId++, name: 'Hopestrand',
+      id: this.nextTownId++, name: '',
       x: 30, y: 62, pop: 100, food: 220, founded: 0,
-      realm: 'Hopestrand', nearChain: false, hasArchive: true,
+      realm: '', nearChain: false, hasArchive: false,
       continent: 0,
     };
     this.towns.push(camp);
@@ -195,7 +198,7 @@ export class LongRunSim {
     this.addNotable('Rosa', 'Jay', 29, 'potter', camp.id, { craft: 0.9, curiosity: 0.6 });
     this.addNotable('Lucy', 'Bray', 14, 'scribe', camp.id, { curiosity: 0.95, cunning: 0.7 });
     this.addNotable('Seth', 'Paige', 33, 'sailor', camp.id, { courage: 0.9, ambition: 0.5 });
-    this.say(0, 'One hundred settlers come ashore on an empty continent. Fifteen families, every one can read. They build their camp above the beach and call it Hopestrand.');
+    this.say(0, 'One hundred settlers come ashore on an empty continent. Fifteen families, every one can read. They build a temporary camp above the beach. It has no town name, borders, or kingdom yet.');
   }
 
   /** Everyone alive, across all towns. */
@@ -312,6 +315,19 @@ export class LongRunSim {
       this.burning(y);
     }
 
+    // The first permanent settlement is named by its people, not by
+    // world generation. Until then the arrivals remain an unnamed camp.
+    const firstCamp = this.towns[0];
+    if (firstCamp && !firstCamp.name && y >= 10 && firstCamp.pop >= 110) {
+      const name = this.pick(TOWN_NAMES);
+      this.usedTownNames.add(name);
+      firstCamp.name = name;
+      firstCamp.realm = name;
+      firstCamp.founded = y;
+      firstCamp.hasArchive = true;
+      this.say(y, `The families make the camp permanent, raise their first lasting homes, and agree on a name: ${name}. It is the first settlement of the new world.`);
+    }
+
     // — Each town lives its year: food, births, deaths. —
     for (const town of [...this.towns]) {
       this.townYear(town);
@@ -378,7 +394,7 @@ export class LongRunSim {
       const starved = Math.min(town.pop - 1, Math.round(-town.food * 0.5) + 1);
       town.food = 0;
       const died = this.killInTown(town, starved, 'starved');
-      if (died >= 20) this.say(this.year, `Hunger in ${town.name}. The stores are empty, and ${died} people starve before the spring.`);
+      if (died >= 20) this.say(this.year, `Hunger in ${town.name || 'the camp'}. The stores are empty, and ${died} people starve before the spring.`);
     }
     const fed = town.food > town.pop ? 1 : 0.7;
     // Crowding: a town can only hold so many. Births slow as the
@@ -403,7 +419,7 @@ export class LongRunSim {
   private foundTowns(): void {
     const cap = townCap(this.knownTechs.length, this.year);
     for (const town of [...this.towns]) {
-      if (town.pop < cap) continue;
+      if (!town.name || town.pop < cap) continue;
       if (this.rand() > 0.5) continue;
       if (this.towns.length >= 90) continue;
       let name = TOWN_NAMES.find((n) => !this.usedTownNames.has(n));
