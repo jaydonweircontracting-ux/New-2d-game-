@@ -306,7 +306,7 @@ export class LongRunSim {
     }
     if (y === 44) {
       this.killNotable('Tim', 'Ellis', 'dies of old age');
-      this.say(44, 'Tim Ellis dies of old age. His family expects to lead Hopestrand; the camp chooses another house instead, and something is said at the meeting house that nobody forgets.');
+      this.say(44, `Tim Ellis dies of old age. His family expects to lead ${this.towns[0]?.name || 'the settlement'}; the people choose another house instead, and something is said at the meeting house that nobody forgets.`);
     }
 
     // — The Burning: every 60 years the fire-chain burns. —
@@ -378,7 +378,7 @@ export class LongRunSim {
       // The second burning: a scribe counts the years between them.
       this.calendarKnown = true;
       const next = y + BURNING_PERIOD;
-      this.sayDiscovery(y, 'calendar', `Lucy Bray reads back through the clay records and finds the burning years: ${BURNING_FIRST_YEAR} and ${y} — sixty years apart. She nails up a calendar: the next burning comes in Year ${next}. Half of Hopestrand doubts it.`);
+      this.sayDiscovery(y, 'calendar', `Lucy Bray reads back through the clay records and finds the burning years: ${BURNING_FIRST_YEAR} and ${y} — sixty years apart. She nails up a calendar: the next burning comes in Year ${next}. Half of ${this.towns[0]?.name || 'the settlement'} doubts it.`);
     }
   }
 
